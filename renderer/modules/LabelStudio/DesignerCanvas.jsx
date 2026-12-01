@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CSS_PX_PER_MM, MIN_SIZE_MM, PX_PER_MM_BASE, SNAP_GUIDE_MM, alignPatches, clampBox,
+  CSS_PX_PER_MM, MIN_SIZE_MM, PX_PER_MM_BASE, SNAP_GUIDE_MM, alignPatches, aspectLockedFor, clampBox,
   distributePatches, elementLabel, fitScale, inPaintOrder, marqueeHits, ptToPx,
   resizeElement, rotatedBounds, scaleSelection, snapMm, smartGuides, toggleSelected,
 } from './designerGeometry.js';
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { priceEntry } from '../../lib/prices.js';
-import { labelLineHeight, labelPriceAmount, labelPriceSource } from './labelFields.js';
+import {
+  CONTENT_TYPES, elementHasContent, elementShown, fittedFontScale, formatDateValue,
+  labelLineHeight, labelPriceSource, labelPriceText,
+} from './labelFields.js';
+import { shapeProps, withOpacity } from './shapeStyle.js';
 
 /**
  * Keep a pointer gesture alive even when the finger/stylus leaves the element
@@ -256,8 +260,9 @@ export function DesignerCanvas({
     onSelect([element.id]);
     if (element.locked) return;
     const start = clientToMm(e.clientX, e.clientY);
-    const aspectLocked = element.type === 'productImage' || element.type === 'logo'
-      || element.type === 'image' || element.type === 'cert' || element.type === 'qr';
+    // The element's own lock (default on for image-like types) — never a fixed
+    // rule per type, so the inspector's toggle can release a logo.
+    const aspectLocked = aspectLockedFor(element);
     let moved = false;
 
     const onMove = (ev) => {
@@ -681,16 +686,18 @@ function ElementPreview({ element, pxPerMm, sample }) {
        "1,234.50", the currency being the element's prefix/suffix. */
     const priceSource = labelPriceSource(field);
     const fromSample = priceSource
-      ? labelPriceAmount(priceEntry(sample, priceSource))
+      ? labelPriceText(element, priceEntry(sample, priceSource))
       : sample?.[field];
-    if (fromSample != null && fromSample !== '') return fromSample;
-    if (element.type === 'date') return '2027-12-31';
+    if (fromSample != null && fromSample !== '') {
+      return element.type === 'date' ? formatDateValue(fromSample, element.dateFormat) : fromSample;
+    }
+    if (element.type === 'date') return formatDateValue('2027-12-31', element.dateFormat);
     if (element.type === 'country') return 'Cambodia';
     if (element.type === 'price') return '9.99';
     if (element.type === 'sku') return 'SAMPLE-001';
     if (element.type === 'barcode') return '123456789012';
     return 'Sample product';
-  }, [element.manualValue, element.field, element.type, sample]);
+  }, [element, sample]);
 
   // Real bwip-js barcode/QR from the main process — the old editor drew a fake
   // "|||| ||| ||" string, which is most of why the preview looked wrong.
@@ -706,6 +713,11 @@ function ElementPreview({ element, pxPerMm, sample }) {
     return () => { cancelled = true; clearTimeout(id); };
   }, [element.type, element.format, value]);
 
+  // Hide-when-empty and the per-element condition, applied to the same fields
+  // the printer checks so the canvas shows exactly what will print.
+  if (CONTENT_TYPES.includes(element.type)
+    && (!elementShown(element, sample) || !elementHasContent(element, sample))) return null;
+
   const text = `${element.prefix || ''}${value ?? ''}${element.suffix || ''}`;
   const common = {
     width: '100%',
@@ -717,13 +729,27 @@ function ElementPreview({ element, pxPerMm, sample }) {
     justifyContent: element.align === 'center' ? 'center' : element.align === 'right' ? 'flex-end' : 'flex-start',
   };
 
-  if (element.type === 'rect' || element.type === 'colorbar') {
+  // Stroke width and radius are print pixels (CSS px at 96dpi); the canvas
+  // draws at pxPerMm, so scale them so the preview matches what prints.
+  const toScreen = (n) => Math.max(0, n) * (pxPerMm / CSS_PX_PER_MM);
+  if (element.type === 'rect' || element.type === 'colorbar' || element.type === 'ellipse') {
+    const s = shapeProps(element);
     return (
-      <div style={{ width: '100%', height: '100%', background: element.fill || '#eef2ff', border: `${Number(element.borderWidth) || 0}px solid ${element.borderColor || '#111827'}`, borderRadius: Number(element.radius) || 0 }} />
+      <div style={{
+        width: '100%', height: '100%',
+        background: withOpacity(s.fill, s.fillOpacity) || 'transparent',
+        border: `${toScreen(s.strokeWidth)}px solid ${s.strokeColor}`,
+        borderRadius: element.type === 'ellipse' ? '50%' : toScreen(s.radius),
+      }} />
     );
   }
-  if (element.type === 'divider') {
-    return <div style={{ width: '100%', borderTop: `${Math.max(0.25, Number(element.thickness) || 1)}px solid ${element.color || '#111827'}` }} />;
+  if (element.type === 'line' || element.type === 'divider') {
+    const s = shapeProps(element);
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center' }}>
+        <div style={{ width: '100%', borderTop: `${Math.max(0.25, toScreen(s.strokeWidth || 1))}px solid ${s.strokeColor}` }} />
+      </div>
+    );
   }
   if (element.type === 'barcode' || element.type === 'qr') {
     return barcodeSrc
@@ -743,9 +769,18 @@ function ElementPreview({ element, pxPerMm, sample }) {
       style={{
         ...common,
         color: element.color || '#111827',
-        fontSize: `${Math.max(1, ptToPx(Number(element.fontSize) || 10, pxPerMm))}px`,
+        // The chosen family first, then the bundled Noto faces so a Latin font
+        // that lacks Khmer/Thai/CJK still falls back to a face that has them —
+        // the same order the print document uses (main/studioRenderer.js).
+        fontFamily: element.fontFamily ? `${element.fontFamily}, "MS Noto Khmer", "MS Noto Thai", "MS Noto SC", "MS Noto JP", "MS Noto KR", "MS Noto", Arial, sans-serif` : undefined,
+        fontSize: `${Math.max(1, ptToPx((Number(element.fontSize) || 10) * fittedFontScale(element, text), pxPerMm))}px`,
         fontWeight: Number(element.fontWeight) || 400,
         fontStyle: element.italic ? 'italic' : 'normal',
+        letterSpacing: Number(element.letterSpacing) > 0 ? `${ptToPx(Number(element.letterSpacing), pxPerMm)}px` : undefined,
+        textDecoration: element.underline ? 'underline' : undefined,
+        WebkitTextStroke: Number(element.outlineWidth) > 0
+          ? `${Math.max(0.1, ptToPx(Number(element.outlineWidth), pxPerMm))}px ${element.outlineColor || '#000000'}`
+          : undefined,
         // 1.45 for Khmer, 1.15 otherwise — the same rule the printer uses.
         lineHeight: labelLineHeight(element, text),
         textAlign: element.align || 'left',

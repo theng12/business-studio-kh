@@ -1,4 +1,5 @@
 import { formatAmount } from '../../lib/currencies.js';
+import { priceEntry } from '../../lib/prices.js';
 /**
  * The label designer's "Product field" list.
  *
@@ -68,9 +69,93 @@ export function labelPriceAmount(entry) {
  * Mirrored in main/studioRenderer.js (`labelLineHeight`) so the designer and
  * the printed label agree; test/studiosAudit.test.js pins the two together.
  */
+/* Element types that draw a product field (and so can be hidden when it is
+ * empty or shown only on a condition). Shapes and images have no field. */
+export const CONTENT_TYPES = ['text', 'sku', 'price', 'date', 'country', 'barcode', 'qr'];
+
+/** A price element's number: explicit decimals/grouping when set, else the
+ *  currency's own format (the app-wide rule). Mirrored in studioRenderer. */
+export function labelPriceText(element, entry) {
+  if (!entry || entry.amount == null) return '';
+  const raw = element?.numberDecimals;
+  const explicit = raw != null && raw !== '' && Number.isFinite(Number(raw));
+  const grouping = element?.numberThousands !== false;
+  if (!explicit) {
+    const text = labelPriceAmount(entry);
+    return grouping ? text : text.replace(/,/g, '');
+  }
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: Number(raw), maximumFractionDigits: Number(raw), useGrouping: grouping,
+  }).format(Number(entry.amount));
+}
+
+/** A stored date as the element asks it to read: ISO, D/M/Y or M/D/Y. */
+export function formatDateValue(value, mode) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  if (!m) return String(value ?? '');
+  const [, y, mo, d] = m;
+  if (mode === 'dmy') return `${d}/${mo}/${y}`;
+  if (mode === 'mdy') return `${mo}/${d}/${y}`;
+  return `${y}-${mo}-${d}`;
+}
+
+/** Does the product have a value for this field (a price counts when it has
+ *  an amount)? Used by the "show only when" condition. */
+export function hasFieldValue(product, field) {
+  if (!field) return false;
+  const source = labelPriceSource(field);
+  if (source) { const entry = priceEntry(product, source); return !!entry && entry.amount != null; }
+  const value = product?.[field];
+  return value != null && String(value).trim() !== '';
+}
+
+/** The per-element show condition (empty = always shown). */
+export function elementShown(element, product) {
+  if (!element?.showIfField) return true;
+  const has = hasFieldValue(product, element.showIfField);
+  return element.showIfWhen === 'empty' ? !has : has;
+}
+
+/** Hide an element whose own value is empty, when it asks to. */
+export function elementHasContent(element, product) {
+  if (!element?.hideWhenEmpty) return true;
+  if (element.manualValue != null && element.manualValue !== '') return true;
+  return hasFieldValue(product, element.field || 'name');
+}
+
 export const KHMER_RE = /[\u1780-\u17FF\u19E0-\u19FF]/;
 export function labelLineHeight(element, text) {
   const explicit = Number(element?.lineHeight);
   if (Number.isFinite(explicit) && explicit > 0) return explicit;
   return KHMER_RE.test(String(text ?? '')) ? 1.45 : 1.15;
+}
+
+/**
+ * The font-size multiplier for a text box that asks to shrink to fit.
+ *
+ * Pure and mirrored in main/studioRenderer.js so the canvas and the printer
+ * scale by exactly the same amount. It estimates the average glyph advance at
+ * 0.55 em (or the element's letter spacing); a real metric read is not
+ * available in the static print document.
+ *
+ * shortcut: average glyph width, upgrade to measured metrics if labels need
+ * exact fitting for unusual fonts.
+ */
+export function fittedFontScale(el, text) {
+  if (!el?.shrinkToFit) return 1;
+  const raw = String(text ?? '');
+  if (!raw) return 1;
+  const fontSize = Math.max(1, Number(el.fontSize) || 10);
+  const widthPt = (Math.max(0, Number(el.width) || 0) / 25.4) * 72;
+  const heightPt = (Math.max(0, Number(el.height) || 0) / 25.4) * 72;
+  if (!(widthPt > 0) || !(heightPt > 0)) return 1;
+  const spacing = Math.max(0, Number(el.letterSpacing) || 0);
+  const lineHeight = labelLineHeight(el, raw);
+  const lines = raw.split('\n');
+  const longest = Math.max(...lines.map((line) => line.length));
+  const advance = 0.55 * fontSize + spacing;
+  const charsPerLine = Math.max(1, Math.floor(widthPt / Math.max(advance, 0.1)));
+  const estimatedLines = Math.max(lines.length, Math.ceil(longest / charsPerLine));
+  const heightNeeded = estimatedLines * fontSize * lineHeight;
+  return Math.max(0.3, Math.min(1, heightPt / heightNeeded));
 }

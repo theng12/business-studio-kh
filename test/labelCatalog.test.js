@@ -290,3 +290,22 @@ test('the card-field list offers price groups and custom fields', () => {
   assert.match(controls, /onClick=\{\(\) => moveField\(f\.key, -1\)\}/, 'fields reorder');
   assert.match(controls, /onChange=\{\(e\) => patchField\(f\.key, \{ label: e\.target\.value \}\)\}/, 'labels are editable');
 });
+
+/* ── the label font picker reaches the printer ─────────────────────── */
+
+test('a chosen font family is written into the printed label', async () => {
+  const html = await studio.labelsDocument({
+    template: {
+      widthMm: 50, heightMm: 30,
+      elements: [
+        { id: 'f', type: 'text', manualValue: 'Georgia label', fontFamily: 'Georgia', x: 0, y: 0, width: 40, height: 8 },
+        { id: 'd', type: 'text', manualValue: 'Plain label', x: 0, y: 10, width: 40, height: 8 },
+      ],
+    },
+    products: [PRODUCT],
+  });
+  assert.match(html, /font-family:Georgia,"MS Noto Khmer"/,
+    'the picked font comes first, then the bundled fallbacks for scripts it lacks');
+  const plain = html.slice(html.indexOf('Plain label'));
+  assert.ok(!plain.includes('font-family:Georgia'), 'an element with no font must not inherit the previous choice');
+});

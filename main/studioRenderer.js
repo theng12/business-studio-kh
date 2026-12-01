@@ -6,6 +6,12 @@ const { priceEntry, formatPriceEntry } = require('./util/prices');
 const { formatAmount } = require('./util/currencies');
 const { normalizeCatalogConfig, catalogPageMarginsMm } = require('./util/catalogModel');
 
+/* The Mac's own fonts, then the bundled Noto faces. An element may name any
+ * font installed on this Mac (the label inspector's picker); it goes first, and
+ * the bundled faces after it so a Latin font that lacks Khmer/Thai/CJK glyphs
+ * still renders them. Mirrored in the designer canvas (DesignerCanvas.jsx). */
+const FONT_STACK = '"MS Noto Khmer","MS Noto Thai","MS Noto SC","MS Noto JP","MS Noto KR","MS Noto",Arial,sans-serif';
+
 /* Default line height for a label text box — 1.45 when the text has any Khmer
  * (stacked subscripts and below-vowels ran into the next line at 1.15), 1.15
  * otherwise. Mirrored in renderer/modules/LabelStudio/labelFields.js so the
@@ -15,6 +21,28 @@ function labelLineHeight(el, text) {
   const explicit = Number(el?.lineHeight);
   if (Number.isFinite(explicit) && explicit > 0) return explicit;
   return KHMER_RE.test(String(text ?? '')) ? 1.45 : 1.15;
+}
+
+/* Mirror of fittedFontScale in renderer/modules/LabelStudio/labelFields.js —
+ * the canvas and the printer must shrink a text box by the same amount.
+ * shortcut: average 0.55 em glyph advance; see the renderer copy. */
+function fittedFontScale(el, text) {
+  if (!el?.shrinkToFit) return 1;
+  const raw = String(text ?? '');
+  if (!raw) return 1;
+  const fontSize = Math.max(1, Number(el.fontSize) || 10);
+  const widthPt = (Math.max(0, Number(el.width) || 0) / 25.4) * 72;
+  const heightPt = (Math.max(0, Number(el.height) || 0) / 25.4) * 72;
+  if (!(widthPt > 0) || !(heightPt > 0)) return 1;
+  const spacing = Math.max(0, Number(el.letterSpacing) || 0);
+  const lineHeight = labelLineHeight(el, raw);
+  const lines = raw.split('\n');
+  const longest = Math.max(...lines.map((line) => line.length));
+  const advance = 0.55 * fontSize + spacing;
+  const charsPerLine = Math.max(1, Math.floor(widthPt / Math.max(advance, 0.1)));
+  const estimatedLines = Math.max(lines.length, Math.ceil(longest / charsPerLine));
+  const heightNeeded = estimatedLines * fontSize * lineHeight;
+  return Math.max(0.3, Math.min(1, heightPt / heightNeeded));
 }
 
 /* v0.1.25: resolved lazily rather than at module load.
@@ -96,6 +124,33 @@ function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+}
+
+/* The one shape model — mirror of renderer/modules/LabelStudio/shapeStyle.js,
+ * compared by test/labelShapes.test.js. Reads the legacy prop names old
+ * templates carry and reports one canonical shape for every shape type. */
+const SHAPE_TYPES = ['rect', 'colorbar', 'ellipse', 'line', 'divider'];
+function shapeProps(el) {
+  const type = el?.type;
+  const fill = el?.fill != null && el.fill !== ''
+    ? el.fill
+    : type === 'colorbar' ? '#4f46e5' : type === 'ellipse' ? '#eef2ff' : '';
+  const rawOpacity = el?.fillOpacity;
+  const fillOpacity = rawOpacity != null && Number.isFinite(Number(rawOpacity))
+    ? Math.max(0, Math.min(1, Number(rawOpacity))) : 1;
+  const strokeWidth = Math.max(0, Number(el?.strokeWidth ?? el?.borderWidth ?? el?.thickness) || 0);
+  const strokeColor = el?.strokeColor || el?.borderColor || el?.color || '#111827';
+  const radius = Math.max(0, Number(el?.radius) || 0);
+  return { fill, fillOpacity, strokeWidth, strokeColor, radius };
+}
+function withOpacity(color, opacity) {
+  const alpha = Math.max(0, Math.min(1, Number(opacity)));
+  const text = String(color || '').trim();
+  if (!text || alpha >= 1) return text;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
+  if (!hex) return text;
+  const h = hex[1].length === 3 ? hex[1].split('').map((c) => c + c).join('') : hex[1];
+  return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${alpha})`;
 }
 
 function assetDataUri(rel) {
@@ -193,6 +248,61 @@ function labelPriceAmount(entry) {
   return formatAmount(entry.amount, entry.currency);
 }
 
+const CONTENT_TYPES = ['text', 'sku', 'price', 'date', 'country', 'barcode', 'qr'];
+
+function labelPriceText(element, entry) {
+  if (!entry || entry.amount == null) return '';
+  const raw = element?.numberDecimals;
+  const explicit = raw != null && raw !== '' && Number.isFinite(Number(raw));
+  const grouping = element?.numberThousands !== false;
+  if (!explicit) {
+    const text = labelPriceAmount(entry);
+    return grouping ? text : text.replace(/,/g, '');
+  }
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: Number(raw), maximumFractionDigits: Number(raw), useGrouping: grouping,
+  }).format(Number(entry.amount));
+}
+
+function formatDateValue(value, mode) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  if (!m) return String(value ?? '');
+  const [, y, mo, d] = m;
+  if (mode === 'dmy') return `${d}/${mo}/${y}`;
+  if (mode === 'mdy') return `${mo}/${d}/${y}`;
+  return `${y}-${mo}-${d}`;
+}
+
+function hasFieldValue(product, field) {
+  if (!field) return false;
+  const source = priceSourceFor(field);
+  if (source) { const entry = priceEntry(product, source); return !!entry && entry.amount != null; }
+  const value = product?.[field];
+  return value != null && String(value).trim() !== '';
+}
+
+function elementShown(element, product) {
+  if (!element?.showIfField) return true;
+  const has = hasFieldValue(product, element.showIfField);
+  return element.showIfWhen === 'empty' ? !has : has;
+}
+
+function elementHasContent(element, product) {
+  if (!element?.hideWhenEmpty) return true;
+  if (element.manualValue != null && element.manualValue !== '') return true;
+  return hasFieldValue(product, element.field || 'name');
+}
+
+/** A content element's text with its own price/date formatting and its own
+ *  field as the source. Mirrors the canvas (DesignerCanvas ElementPreview). */
+function elementFieldText(el, product) {
+  const field = el.field || 'name';
+  const source = priceSourceFor(field);
+  if (source) return labelPriceText(el, priceEntry(product, source));
+  const value = productValue(product, field);
+  return el.type === 'date' ? formatDateValue(value, el.dateFormat) : value;
+}
+
 function productValue(product, field) {
   if (!field) return '';
   if (field.startsWith('custom.')) return product.customFields?.[field.slice(7)] ?? '';
@@ -231,13 +341,20 @@ async function renderLabel(template, product, brand = null, preview = false) {
   const parts = [];
   for (const el of template.elements || []) {
     if (el.visible === false) continue;
+    // Hide-when-empty and the per-element condition apply to field elements
+    // only — a shape or image has no field to be empty.
+    if (CONTENT_TYPES.includes(el.type) && (!elementShown(el, product) || !elementHasContent(el, product))) continue;
     const style = elementStyle(el);
-    if (el.type === 'rect' || el.type === 'colorbar' || el.type === 'strip') {
-      parts.push(`<div style="${style};background:${esc(el.fill || '#e2e8f0')};border:${Number(el.borderWidth) || 0}px solid ${esc(el.borderColor || '#111827')};border-radius:${Number(el.radius) || 0}px"></div>`);
+    if (['rect', 'colorbar', 'strip', 'ellipse'].includes(el.type)) {
+      const s = shapeProps(el);
+      const bg = s.fill ? withOpacity(s.fill, s.fillOpacity) : 'transparent';
+      const radius = el.type === 'ellipse' ? '50%' : `${s.radius}px`;
+      parts.push(`<div style="${style};background:${esc(bg)};border:${s.strokeWidth}px solid ${esc(s.strokeColor)};border-radius:${radius}"></div>`);
       continue;
     }
-    if (el.type === 'divider') {
-      parts.push(`<div style="${style};height:0;border-top:${Math.max(0.25, Number(el.thickness) || 1)}px solid ${esc(el.color || '#111827')}"></div>`);
+    if (el.type === 'divider' || el.type === 'line') {
+      const s = shapeProps(el);
+      parts.push(`<div style="${style};height:0;border-top:${Math.max(0.25, s.strokeWidth || 1)}px solid ${esc(s.strokeColor)}"></div>`);
       continue;
     }
     if (el.type === 'productImage' || el.type === 'logo' || el.type === 'image' || el.type === 'cert') {
@@ -255,11 +372,16 @@ async function renderLabel(template, product, brand = null, preview = false) {
     }
     // A cleared "Manual text" box is '' — that means "use the product field",
     // as its placeholder says and as the designer canvas draws it.
-    let value = el.manualValue != null && el.manualValue !== '' ? el.manualValue : productValue(product, el.field || 'name');
-    if (el.type === 'date' && !value) value = new Date().toLocaleDateString('en-CA');
+    let value = el.manualValue != null && el.manualValue !== '' ? el.manualValue : elementFieldText(el, product);
+    if (el.type === 'date' && !value) value = formatDateValue(new Date().toLocaleDateString('en-CA'), el.dateFormat);
     if (el.type === 'country' && !value) value = product.countryOfOrigin || '';
     value = `${el.prefix || ''}${value ?? ''}${el.suffix || ''}`;
-    parts.push(`<div style="${style};display:flex;align-items:${el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center'};justify-content:${el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start'};font-size:${Number(el.fontSize) || 10}pt;font-weight:${Number(el.fontWeight) || 400};font-style:${el.italic ? 'italic' : 'normal'};text-align:${el.align || 'left'};line-height:${labelLineHeight(el, value)};color:${esc(el.color || '#111827')};overflow:hidden;white-space:${el.wrap === false ? 'nowrap' : 'normal'}">${esc(value)}</div>`);
+    const family = el.fontFamily ? `font-family:${esc(el.fontFamily)},${FONT_STACK};` : '';
+    const fontSize = (Number(el.fontSize) || 10) * fittedFontScale(el, value);
+    const spacing = Number(el.letterSpacing) > 0 ? `letter-spacing:${Number(el.letterSpacing)}pt;` : '';
+    const decoration = el.underline ? 'text-decoration:underline;' : '';
+    const stroke = Number(el.outlineWidth) > 0 ? `-webkit-text-stroke:${Number(el.outlineWidth)}pt ${esc(el.outlineColor || '#000000')};` : '';
+    parts.push(`<div style="${style};display:flex;align-items:${el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center'};justify-content:${el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start'};${family}${spacing}${decoration}${stroke}font-size:${fontSize}pt;font-weight:${Number(el.fontWeight) || 400};font-style:${el.italic ? 'italic' : 'normal'};text-align:${el.align || 'left'};line-height:${labelLineHeight(el, value)};color:${esc(el.color || '#111827')};overflow:hidden;white-space:${el.wrap === false ? 'nowrap' : 'normal'}">${esc(value)}</div>`);
   }
   return `<section class="label" style="width:${template.widthMm}mm;height:${template.heightMm}mm;background:${esc(template.backgroundColor || '#fff')}">${parts.join('')}</section>`;
 }
@@ -405,4 +527,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, productValue, labelLineHeight };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };

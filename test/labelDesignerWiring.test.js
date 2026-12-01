@@ -112,3 +112,21 @@ test('the geometry module keeps its promises (no DOM, no React)', () => {
     assert.ok(GEOMETRY.includes(`function ${fn}`) || GEOMETRY.includes(`export function ${fn}`), `${fn} is missing`);
   }
 });
+
+test('the font picker is wired through canvas, inspector and printer', () => {
+  const STUDIO = read('main/studioRenderer.js');
+  assert.ok(MODULE.includes('FontFamilyPicker'), 'the inspector needs the font picker');
+  assert.match(MODULE, /set\('fontFamily', v\)/, 'the choice is stored on the element');
+  assert.ok(CANVAS.includes('element.fontFamily'), 'the canvas preview must use the chosen font');
+  assert.ok(STUDIO.includes('el.fontFamily'), 'the print document must use the chosen font');
+  // Font size must follow the box while typing, not only on blur.
+  assert.match(MODULE, /<NumberField live [^>]*value=\{element\.fontSize/,
+    'the font-size field must update the canvas as it is typed');
+});
+
+test('the resize lock is the element’s, not a hard-coded type list', () => {
+  assert.ok(CANVAS.includes('aspectLockedFor(element)'), 'the canvas must read the element’s own lock');
+  assert.ok(!CANVAS.includes("const aspectLocked = element.type ==="),
+    'the old fixed per-type lock must be gone');
+  assert.ok(MODULE.includes('Lock aspect ratio'), 'the inspector needs a visible lock toggle');
+});

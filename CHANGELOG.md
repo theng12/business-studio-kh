@@ -1,5 +1,12 @@
 # What's new
 
+## 0.1.129 — 2026-12-01
+
+- NEW — A label text element now has a Font family picker: pick any font installed on this Mac (the list is searchable) or keep a custom stack. The canvas preview and the printed/exported label both use the chosen font, and a font that is not installed here is called out instead of quietly falling back.
+- FIX — Brand logos and other images no longer keep a locked shape when you drag them. "Lock aspect ratio" is a checkbox in the inspector, on by default for images; untick it to stretch width and height freely, and the Width/Height boxes follow the lock.
+- FIX — Changing a text element's font size updates the label canvas as you type, not only after you click away.
+- Internal — The font list and picker are shared with Overlay Studio; the print renderer writes the chosen family first, then the bundled Noto faces so Khmer/Thai/CJK text still renders.
+
 ## 0.1.128 — 2026-12-01
 
 - NEW — The sidebar has a new default shape: a full-width header with the app name, the company switcher and the collapse control, then a narrow column of module icons on the left with that module's pages listed beside it. Click an icon and its pages appear without going back Home; hover an icon to see the module's name. Settings → General → Sidebar switches back to the old single list and lets you hide modules or pages you don't use — hidden pages still open from Search, shortcuts and links.

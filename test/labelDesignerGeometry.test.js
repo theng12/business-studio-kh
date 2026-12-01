@@ -222,3 +222,36 @@ test('a stored element list is repaired before the designer can select it', () =
   const stable = G.normalizeElements([{ id: 'a', type: 'text' }, { id: 'b', type: 'rect' }]);
   assert.deepEqual(stable.map((el) => el.id), ['a', 'b']);
 });
+
+/* ── aspect-ratio lock: a logo may be stretched, on request ─────────── */
+
+test('image-like elements are aspect-locked by default, text is not', () => {
+  for (const type of ['productImage', 'logo', 'image', 'cert', 'qr']) {
+    assert.equal(G.aspectLockedFor({ type }), true, `${type} should start locked`);
+  }
+  for (const type of ['text', 'sku', 'price', 'rect', 'divider', 'barcode']) {
+    assert.equal(G.aspectLockedFor({ type }), false, `${type} should resize freely`);
+  }
+});
+
+test('the element’s own lock wins over the type default', () => {
+  assert.equal(G.aspectLockedFor({ type: 'logo', lockAspect: false }), false, 'a logo the user unlocked must resize freely');
+  assert.equal(G.aspectLockedFor({ type: 'text', lockAspect: true }), true, 'a lock the user set must hold');
+});
+
+test('an unlocked logo drags width and height independently', () => {
+  const logo = { x: 0, y: 0, width: 20, height: 10, type: 'logo', lockAspect: false };
+  const patch = G.resizeElement(logo, 'se', 10, 3, { aspectLocked: G.aspectLockedFor(logo) });
+  assert.equal(patch.width, 30);
+  assert.equal(patch.height, 13, 'height must follow the pointer, not the old ratio');
+  assert.notEqual(patch.width / patch.height, 2, 'the ratio is free to change');
+});
+
+test('typed Width and Height keep the shape while the lock is on', () => {
+  const logo = { width: 20, height: 10, type: 'logo' }; // ratio 2, locked by default
+  assert.deepEqual(G.aspectPatch(logo, { width: 30 }), { width: 30, height: 15 });
+  assert.deepEqual(G.aspectPatch(logo, { height: 15 }), { width: 30, height: 15 });
+  // Unlocked: only the typed box changes, the other stays as it was.
+  assert.deepEqual(G.aspectPatch({ ...logo, lockAspect: false }, { width: 30 }), { width: 30 });
+  assert.deepEqual(G.aspectPatch({ ...logo, lockAspect: false }, { height: 4 }), { height: 4 });
+});

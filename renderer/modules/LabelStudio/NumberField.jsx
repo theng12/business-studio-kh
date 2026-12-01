@@ -68,8 +68,14 @@ export function numberFieldRetarget({ session, target, draft, edited, min, max, 
  * target captured at FOCUS, and when the target changes under a focused field
  * the pending edit is committed to the old target at once, with the previous
  * render's `onCommit` (audit 2026-10: typing X for A, then clicking B, moved B).
+ *
+ * `live` commits each valid keystroke instead of waiting for blur — for fields
+ * whose effect must be seen while typing (a font size on the label canvas).
+ * It keeps the same guard: an empty or half-typed value is thrown away, so
+ * clearing the box to retype never commits 0. The baseline follows the live
+ * value, so blur does not commit a second time.
  */
-export function NumberField({ value, onCommit, target, min, max, integer = false, onKeyDown, onBlur, onFocus, ...rest }) {
+export function NumberField({ value, onCommit, target, min, max, integer = false, live = false, onKeyDown, onBlur, onFocus, ...rest }) {
   const [draft, setDraft] = useState(numberDraft(value));
   const focused = useRef(false);
   const edited = useRef(false);   // typed since focus — see numberFieldExit
@@ -108,7 +114,17 @@ export function NumberField({ value, onCommit, target, min, max, integer = false
       max={max}
       {...rest}
       value={draft}
-      onChange={(e) => { edited.current = true; setDraft(e.target.value); }}
+      onChange={(e) => {
+        edited.current = true;
+        const text = e.target.value;
+        setDraft(text);
+        if (!live) return;
+        const next = parseNumberDraft(text, { min, max, integer });
+        if (next == null) return;         // empty / half-typed: keep the last good value
+        const to = session.current.target;
+        session.current = { target: to, baseline: next };
+        onCommit(next, to);
+      }}
       onFocus={(e) => { focused.current = true; edited.current = false; session.current = { target, baseline: value }; onFocus?.(e); }}
       onBlur={(e) => { focused.current = false; commit(); onBlur?.(e); }}
       onKeyDown={(e) => {

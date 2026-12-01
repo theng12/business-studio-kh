@@ -10,7 +10,9 @@ import { parseConflictError, resolveSaveConflict } from '../../components/Confli
 import { DesignerCanvas } from './DesignerCanvas.jsx';
 import { DesignerLayers } from './DesignerLayers.jsx';
 import { useDesignerHistory } from './useDesignerHistory.js';
-import { alignPatches, distributePatches, normalizeElements } from './designerGeometry.js';
+import { alignPatches, aspectLockedFor, aspectPatch, distributePatches, normalizeElements } from './designerGeometry.js';
+import { FontFamilyPicker } from '../OverlayStudio/FontFamilyPicker.jsx';
+import { isLineType, shapeProps } from './shapeStyle.js';
 import { keepTypedName } from './editorRules.js';
 import { NumberField } from './NumberField.jsx';
 import { ProductCombobox } from '../AIStudio/ProductCombobox.jsx';
@@ -18,13 +20,25 @@ import { ProductCombobox } from '../AIStudio/ProductCombobox.jsx';
 const TYPES = [
   ['text', 'Text'], ['sku', 'SKU'], ['price', 'Price'], ['barcode', 'Barcode'], ['qr', 'QR code'],
   ['productImage', 'Product image'], ['logo', 'Brand logo'], ['image', 'Image'], ['cert', 'Cert badge'],
-  ['date', 'Date'], ['country', 'Country'], ['rect', 'Rectangle'], ['colorbar', 'Color bar'], ['divider', 'Divider'],
+  ['date', 'Date'], ['country', 'Country'], ['shape', 'Shapes'],
 ];
+/* The shapes a label actually needs, in one place: the toolbar menu and the
+ * element factory below both read it. Rounded rectangle is the rectangle with
+ * a corner radius preset — the radius control then edits it. */
+const SHAPES = [
+  ['rect', 'Rectangle', {}],
+  ['rect', 'Rounded rectangle', { radius: 8 }],
+  ['ellipse', 'Ellipse', {}],
+  ['line', 'Line', {}],
+  ['divider', 'Divider', {}],
+  ['colorbar', 'Color bar', {}],
+];
+const TYPE_LABELS = Object.fromEntries([...TYPES, ...SHAPES].filter(([t]) => t !== 'shape').map(([t, l]) => [t, l]));
 /* v0.1.79: the field list now comes from labelFields.js so the company's own
  * price groups can be chosen here — the renderer resolved `price.<key>` all
  * along, so printing a VIP price was possible from the API and impossible from
  * this screen. */
-import { fieldOptions } from './labelFields.js';
+import { CONTENT_TYPES, fieldOptions } from './labelFields.js';
 
 /** True while a modal dialog is open (the shared Modal / confirm() mark
  *  themselves `role="dialog" aria-modal="true"`). Designer shortcuts stand
@@ -41,6 +55,8 @@ function makeElement(type, n) {
   if (type === 'barcode') return { ...base, width: 42, height: 14, showText: true, format: 'code128' };
   if (type === 'qr') return { ...base, field: 'sku', width: 18, height: 18, format: 'qr' };
   if (type === 'rect' || type === 'colorbar') return { ...base, width: type === 'colorbar' ? 52 : 24, height: type === 'colorbar' ? 3 : 14, fill: type === 'colorbar' ? '#4f46e5' : '#eef2ff', borderColor: '#c7d2fe', borderWidth: 1, radius: type === 'colorbar' ? 0 : 6 };
+  if (type === 'ellipse') return { ...base, width: 26, height: 18, fill: '#eef2ff', strokeColor: '#c7d2fe', strokeWidth: 1, radius: 0 };
+  if (type === 'line') return { ...base, width: 40, height: 4, color: '#111827', thickness: 1 };
   if (type === 'divider') return { ...base, width: 35, height: 1, color: '#111827', thickness: 1 };
   return base;
 }
@@ -104,7 +120,8 @@ const ALIGN_MODES = [
   ['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom'],
 ];
 
-const NON_TEXT_TYPES = ['rect', 'colorbar', 'divider', 'productImage', 'logo', 'image', 'cert', 'barcode', 'qr'];
+const NON_TEXT_TYPES = ['rect', 'colorbar', 'divider', 'ellipse', 'line', 'productImage', 'logo', 'image', 'cert', 'barcode', 'qr'];
+const SHAPE_INSPECTED = ['rect', 'colorbar', 'ellipse', 'line', 'divider', 'strip'];
 
 function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, onFieldFocus, onRemove, onPickImage, onDuplicate, onLayer }) {
   if (!element && selectionCount > 1) {
@@ -136,7 +153,7 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, on
   // it blurs — the canvas selects on pointerdown (audit 2026-10).
   const set = (key, value, id = element.id) => onChange({ [key]: value }, key, id);
   // Any field gaining focus starts a new edit: its first change pushes history.
-  return <aside className="studio-inspector" onFocusCapture={onFieldFocus}><div className="inspector-title"><div><span>{element.type}</span><strong>{TYPES.find(([id]) => id === element.type)?.[1] || element.type}</strong></div><Button variant="danger" size="sm" onClick={onRemove}>Remove</Button></div>
+  return <aside className="studio-inspector" onFocusCapture={onFieldFocus}><div className="inspector-title"><div><span>{element.type}</span><strong>{TYPE_LABELS[element.type] || element.type}</strong></div><Button variant="danger" size="sm" onClick={onRemove}>Remove</Button></div>
     {!['rect', 'colorbar', 'divider', 'productImage', 'logo', 'image', 'cert'].includes(element.type) ? <>
       <label>Product field<Select value={element.field || 'name'} onChange={(e) => set('field', e.target.value)}>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
       <label>Manual text<Input value={element.manualValue || ''} placeholder="Uses product field when empty" onChange={(e) => set('manualValue', e.target.value)} /></label>
@@ -149,10 +166,50 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, on
     {['image', 'cert'].includes(element.type) ? <Button variant="ghost" onClick={onPickImage}>{element.src ? 'Replace image…' : 'Choose image…'}</Button> : null}
     {/* Numbers commit on blur / Enter, so clearing a box to type "12" no longer
         moves the element to 0 first (NumberField). */}
-    <div className="inspector-grid"><label>X (mm)<NumberField step="0.1" value={element.x} target={element.id} onCommit={(v, id) => set('x', v, id)} /></label><label>Y (mm)<NumberField step="0.1" value={element.y} target={element.id} onCommit={(v, id) => set('y', v, id)} /></label><label>Width<NumberField step="0.1" min={0.5} value={element.width} target={element.id} onCommit={(v, id) => set('width', v, id)} /></label><label>Height<NumberField step="0.1" min={0.5} value={element.height} target={element.id} onCommit={(v, id) => set('height', v, id)} /></label></div>
+    <div className="inspector-grid"><label>X (mm)<NumberField step="0.1" value={element.x} target={element.id} onCommit={(v, id) => set('x', v, id)} /></label><label>Y (mm)<NumberField step="0.1" value={element.y} target={element.id} onCommit={(v, id) => set('y', v, id)} /></label><label>Width<NumberField step="0.1" min={0.5} value={element.width} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { width: v }), 'width', id)} /></label><label>Height<NumberField step="0.1" min={0.5} value={element.height} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { height: v }), 'height', id)} /></label></div>
+    {['productImage', 'logo', 'image', 'cert', 'qr'].includes(element.type) ? <label className="ld-aspect-lock"><input type="checkbox" checked={aspectLockedFor(element)} onChange={(e) => set('lockAspect', e.target.checked)} /> Lock aspect ratio</label> : null}
     <label>Rotation<NumberField min={-180} max={180} value={element.rotation || 0} target={element.id} onCommit={(v, id) => set('rotation', v, id)} /></label>
-    {!NON_TEXT_TYPES.includes(element.type) ? <div className="inspector-grid"><label>Font size<NumberField min={1} max={200} step="0.5" value={element.fontSize || 10} target={element.id} onCommit={(v, id) => set('fontSize', v, id)} /></label><label>Weight<Select value={element.fontWeight || 400} onChange={(e) => set('fontWeight', Number(e.target.value))}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label><label>Color<Input type="color" value={element.color || '#111827'} onChange={(e) => set('color', e.target.value)} /></label><label>Align<Select value={element.align || 'left'} onChange={(e) => set('align', e.target.value)}><option>left</option><option>center</option><option>right</option></Select></label></div> : null}
-    {['rect', 'colorbar'].includes(element.type) ? <label>Fill<Input type="color" value={element.fill || '#eef2ff'} onChange={(e) => set('fill', e.target.value)} /></label> : null}
+    {!NON_TEXT_TYPES.includes(element.type) ? <label>Font family<FontFamilyPicker value={element.fontFamily || ''} onChange={(v) => set('fontFamily', v)} /></label> : null}
+    {!NON_TEXT_TYPES.includes(element.type) ? <div className="inspector-grid"><label>Font size<NumberField live min={1} max={200} step="0.5" value={element.fontSize || 10} target={element.id} onCommit={(v, id) => set('fontSize', v, id)} /></label><label>Weight<Select value={element.fontWeight || 400} onChange={(e) => set('fontWeight', Number(e.target.value))}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label><label>Color<Input type="color" value={element.color || '#111827'} onChange={(e) => set('color', e.target.value)} /></label><label>Align<Select value={element.align || 'left'} onChange={(e) => set('align', e.target.value)}><option>left</option><option>center</option><option>right</option></Select></label></div> : null}
+    {!NON_TEXT_TYPES.includes(element.type) ? <>
+      <div className="inspector-grid">
+        <label>Letter spacing<NumberField min={0} max={20} step="0.1" value={Number(element.letterSpacing) || 0} target={element.id} onCommit={(v, id) => set('letterSpacing', v, id)} /></label>
+        <label>Line height<NumberField min={0.8} max={3} step="0.05" value={Number(element.lineHeight) || ''} placeholder="Auto" target={element.id} onCommit={(v, id) => set('lineHeight', v, id)} /></label>
+        <label>Vertical align<Select value={element.verticalAlign || 'center'} onChange={(e) => set('verticalAlign', e.target.value)}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
+        <label>Outline width<NumberField min={0} max={10} step="0.1" value={Number(element.outlineWidth) || 0} target={element.id} onCommit={(v, id) => set('outlineWidth', v, id)} /></label>
+        <label>Outline colour<Input type="color" value={element.outlineColor || '#000000'} onChange={(e) => set('outlineColor', e.target.value)} /></label>
+      </div>
+      <div className="ld-check-row">
+        <label className="ld-check"><input type="checkbox" checked={!!element.italic} onChange={(e) => set('italic', e.target.checked)} /> Italic</label>
+        <label className="ld-check"><input type="checkbox" checked={!!element.underline} onChange={(e) => set('underline', e.target.checked)} /> Underline</label>
+        <label className="ld-check"><input type="checkbox" checked={!!element.shrinkToFit} onChange={(e) => set('shrinkToFit', e.target.checked)} /> Shrink to fit</label>
+      </div>
+    </> : null}
+    {/^(priceRetail|priceWholesale|price\.)/.test(element.field || '') ? <div className="inspector-grid">
+      <label>Decimals<Select value={element.numberDecimals ?? 'auto'} onChange={(e) => set('numberDecimals', e.target.value === 'auto' ? undefined : Number(e.target.value))}><option value="auto">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></Select></label>
+      <label className="ld-check"><input type="checkbox" checked={element.numberThousands !== false} onChange={(e) => set('numberThousands', e.target.checked)} /> Thousands separator</label>
+    </div> : null}
+    {element.type === 'date' ? <label>Date format<Select value={element.dateFormat || 'iso'} onChange={(e) => set('dateFormat', e.target.value)}><option value="iso">2026-12-01</option><option value="dmy">01/12/2026</option><option value="mdy">12/01/2026</option></Select></label> : null}
+    {CONTENT_TYPES.includes(element.type) ? <>
+      <div className="ld-check-row">
+        <label className="ld-check"><input type="checkbox" checked={!!element.hideWhenEmpty} onChange={(e) => set('hideWhenEmpty', e.target.checked)} /> Hide when empty</label>
+      </div>
+      <div className="inspector-grid">
+        <label>Show only when<Select value={element.showIfField || ''} onChange={(e) => set('showIfField', e.target.value)}><option value="">Always</option>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+        <label>Condition<Select value={element.showIfWhen || 'present'} onChange={(e) => set('showIfWhen', e.target.value)} disabled={!element.showIfField}><option value="present">Has a value</option><option value="empty">Is empty</option></Select></label>
+      </div>
+    </> : null}
+    {SHAPE_INSPECTED.includes(element.type) ? <>
+      {!isLineType(element.type) ? <div className="inspector-grid">
+        <label>Fill<Input type="color" value={shapeProps(element).fill || '#eef2ff'} onChange={(e) => set('fill', e.target.value)} /></label>
+        <label>Fill opacity<NumberField live min={0} max={100} step="5" value={Math.round(shapeProps(element).fillOpacity * 100)} target={element.id} onCommit={(v, id) => set('fillOpacity', v / 100, id)} /></label>
+      </div> : null}
+      <div className="inspector-grid">
+        <label>Line colour<Input type="color" value={shapeProps(element).strokeColor} onChange={(e) => set('strokeColor', e.target.value)} /></label>
+        <label>Line thickness<NumberField min={0} max={20} step="0.5" value={shapeProps(element).strokeWidth} target={element.id} onCommit={(v, id) => set('strokeWidth', v, id)} /></label>
+      </div>
+      {element.type === 'rect' || element.type === 'colorbar' ? <label>Corner radius<NumberField min={0} max={40} step="1" value={Number(element.radius) || 0} target={element.id} onCommit={(v, id) => set('radius', v, id)} /></label> : null}
+    </> : null}
     {element.type === 'barcode' ? <label>Format<Select value={element.format || 'code128'} onChange={(e) => set('format', e.target.value)}><option value="code128">Code 128</option><option value="ean13">EAN-13</option><option value="upca">UPC-A</option><option value="code39">Code 39</option></Select></label> : null}
     <div className="inspector-actions"><Button variant="ghost" onClick={onDuplicate}>Duplicate</Button><Button variant="ghost" onClick={() => onLayer(-1)}>Send back</Button><Button variant="ghost" onClick={() => onLayer(1)}>Bring front</Button></div>
   </aside>;
@@ -176,6 +233,7 @@ export function LabelTemplates() {
   // first product, as before; a deleted product falls back the same way.
   const [sampleId, setSampleId] = useState('');
   const [snap, setSnap] = useState(true);
+  const [shapeMenu, setShapeMenu] = useState(null);   // {x,y} of the Shapes menu
   const history = useDesignerHistory();
   const productList = Array.isArray(products) ? products : [];
   const sample = productList.find((p) => p.id === sampleId) || productList[0];
@@ -330,10 +388,10 @@ export function LabelTemplates() {
   }
   function commit() { history.push(draft.elements); }
 
-  function addElementAt(type, x, y) {
+  function addElementAt(type, x, y, preset) {
     history.push(draft.elements);
     const el = makeElement(type, draft.elements.length);
-    const placed = { ...el, x: Math.max(0, Math.round(x ?? el.x)), y: Math.max(0, Math.round(y ?? el.y)) };
+    const placed = { ...el, ...(preset || {}), x: Math.max(0, Math.round(x ?? el.x)), y: Math.max(0, Math.round(y ?? el.y)) };
     setElements([...draft.elements, placed]);
     setSelectedIds([placed.id]);
   }
@@ -536,7 +594,20 @@ export function LabelTemplates() {
             <Input aria-label="Template name" value={draft.name} onChange={(e) => change({ name: e.target.value })} />
           </div>
           <div className="designer-toolbar__tools">
-            {TYPES.map(([type, label]) => (
+            {TYPES.map(([type, label]) => (type === 'shape' ? (
+              <button
+                type="button"
+                key="shape"
+                className={shapeMenu ? 'is-open' : undefined}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setShapeMenu({ x: r.left, y: r.bottom + 4 });
+                }}
+                title="Add a shape — rectangle, ellipse, line, divider or colour bar"
+              >
+                <span>+</span>{label}
+              </button>
+            ) : (
               <button
                 type="button"
                 key={type}
@@ -550,7 +621,7 @@ export function LabelTemplates() {
               >
                 <span>+</span>{label}
               </button>
-            ))}
+            )))}
           </div>
           <div className="designer-toolbar__size">
             <NumberField aria-label="Label width (mm)" min={5} max={500} step="0.5" value={draft.widthMm} onCommit={(v) => change({ widthMm: v })} />
@@ -624,6 +695,24 @@ export function LabelTemplates() {
             onLayer={(direction) => reorderElement(selectedIds[0], direction)}
           />
         </div>
+
+        {shapeMenu ? (
+          <>
+            <div className="ld-menu" style={{ left: shapeMenu.x, top: shapeMenu.y }}>
+              {SHAPES.map(([type, label, preset]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => { addElementAt(type, undefined, undefined, preset); setShapeMenu(null); }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="ld-menu-scrim" onPointerDown={() => setShapeMenu(null)} />
+          </>
+        ) : null}
       </section>
     );
   }

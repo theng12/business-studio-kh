@@ -195,8 +195,14 @@ test('NumberField: a commit after a selection change targets the ORIGINAL elemen
 
   const editor = read('renderer/modules/LabelStudio/LabelTemplates.jsx');
   assert.match(editor, /const set = \(key, value, id = element\.id\) => onChange\(\{ \[key\]: value \}, key, id\)/);
-  for (const key of ['x', 'y', 'width', 'height', 'rotation', 'fontSize']) {
+  for (const key of ['x', 'y', 'rotation', 'fontSize']) {
     assert.match(editor, new RegExp(`target=\\{element\\.id\\} onCommit=\\{\\(v, id\\) => set\\('${key}', v, id\\)\\}`), `${key} routes by element id`);
+  }
+  // Width/Height apply the aspect lock while still committing to the element
+  // the box was typed for — the id is what keeps a retarget from moving B.
+  for (const key of ['width', 'height']) {
+    assert.ok(editor.includes(`target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { ${key}: v }), '${key}', id)}`),
+      `${key} routes by element id`);
   }
   assert.match(editor, /const changeFromInspector = useCallback\(\(patch, key = Object\.keys\(patch\)\.join\(','\), targetId = null\) => \{\s*(\/\/[^\n]*\s*)*const id = targetId \|\| selectedIds\[0\];/);
 

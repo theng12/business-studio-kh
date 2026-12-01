@@ -67,7 +67,7 @@ test('the designer canvas resolves a group price from the sample product', () =>
   // Since 2026-10-02 every label price (retail, wholesale, a group) is the bare
   // amount, the currency being the element's prefix/suffix — see
   // labelPriceAmount in main/studioRenderer.js and test/labelCatalog.test.js.
-  assert.match(canvas, /labelPriceAmount\(priceEntry\(sample, priceSource\)\)/,
-    'and resolves them through the shared mirror, the way the renderer does');
+  assert.match(canvas, /labelPriceText\(element, priceEntry\(sample, priceSource\)\)/,
+    'and resolves them through the shared mirror (including per-element decimals), the way the renderer does');
   assert.match(canvas, /from '\.\.\/\.\.\/lib\/prices\.js'/, 'using the mirrored price rule');
 });
