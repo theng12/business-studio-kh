@@ -9,7 +9,7 @@ bytes: 256394221
 scan: sha256=9a923601a9d123ed063dffbe5076b151253a8cc18aa23c881524fce9b2ff41c7 clean — scan-dmg/2026-11-20, exit 0, 503 files, 2 excused licence/credit addresses, 0 owner hits
 gate config: $HOME/Developer/_orchestra/tools/gate-configs/media-0129.sh
 gate exit: 0 — GATE PASS media 654d231736719d182e36820adb44a28028e81250 2026-12-01T16:40:21Z
-feed readback: UNMEASURED — the row is System's to write; the release and the appcast are published
+feed readback: 0.1.129 + sha256 9a923601a9d123ed063dffbe5076b151253a8cc18aa23c881524fce9b2ff41c7, PASS signature (Ed25519, 27390 feed bytes / 64 signature bytes, fleet key), published 2026-12-01T16:46:57.723Z — read from https://theng12.github.io/kh-releases/release.json
 page state: not applicable — the page mirror is retired; the GitHub release asset is the artifact
 dirty: false
 retired: 0.1.127 → $HOME/Desktop/_trash/business-studio-kh/2026-12-01 retention/ with a manifest, 244.5 MB
