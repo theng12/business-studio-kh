@@ -576,7 +576,12 @@ app.whenReady().then(() => {
       logEvent('update-hold', message);
       onHoldLog(message);
     });
-    require('./updateHold').startListener();
+    // Hidden/test runs (the shutdown fixture) may take their own port so a
+    // gate can run while the owner's app holds 13181; a real launch always
+    // uses the contract port, whatever the environment says.
+    const hiddenRun = process.argv.includes('--hidden') || process.argv.includes('--test-mode');
+    const holdPort = hiddenRun ? Number(process.env.BUSINESS_STUDIO_HOLD_PORT) : 0;
+    require('./updateHold').startListener(holdPort > 0 ? { port: holdPort } : undefined);
   } catch (err) {
     logEvent('update-hold:failed', err.message);
   }

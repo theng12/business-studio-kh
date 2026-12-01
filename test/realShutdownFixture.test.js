@@ -26,12 +26,15 @@ test('hidden app refuses quit with live work and resumes queued work safely', { 
   fs.writeFileSync(path.join(profile, 'export-recovery.json'), JSON.stringify([
     { id: 'interrupted-export', target: data, startedAt: 123456, status: 'running' },
   ]), { mode: 0o600 });
-  const probe = net.createServer();
-  await new Promise((resolve, reject) => probe.once('error', reject).listen(13181, '127.0.0.1', resolve));
-  await new Promise((resolve) => probe.close(resolve));
+  // Its own port: the owner's live app may hold 13181 while a gate runs.
+  const holdPort = await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => { const p = probe.address().port; probe.close(() => resolve(p)); });
+  });
   const child = spawn(electron, [fixture, '--test-mode', `--user-data-dir=${profile}`], {
     env: { ...process.env, HOME: root, TMPDIR: tmp, BUSINESS_FIXTURE_PROFILE: profile,
-      BUSINESS_FIXTURE_DATA: data, BUSINESS_STUDIO_HOLD_TOKEN_FILE: tokenFile, ELECTRON_RUN_AS_NODE: '' },
+      BUSINESS_FIXTURE_DATA: data, BUSINESS_STUDIO_HOLD_TOKEN_FILE: tokenFile, BUSINESS_STUDIO_HOLD_PORT: String(holdPort), ELECTRON_RUN_AS_NODE: '' },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   let output = '';
@@ -66,7 +69,7 @@ test('hidden app refuses quit with live work and resumes queued work safely', { 
   }
   function request(method, suffix = '') {
     return new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: 13181, path: `/api/maintenance/hold${suffix}`,
+      const req = http.request({ host: '127.0.0.1', port: holdPort, path: `/api/maintenance/hold${suffix}`,
         method, headers: { 'X-Hub-Token': token } }, (res) => {
         let text = '';
         res.on('data', (chunk) => { text += chunk; });
