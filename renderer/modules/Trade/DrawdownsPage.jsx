@@ -17,8 +17,8 @@ import { usePager } from '../People/hrHooks.js';
 import { LoadError } from '../Fuel/FuelShared.jsx';
 import { useTradeContext, useTradeTick } from './tradeHooks.js';
 import {
-  daysLabel, errText, formatMinor, formatRate, minorToInput, newClientId, parseAmount,
-  statusLabel, statusTone, todayISO,
+  addDaysISO, daysLabel, errText, formatMinor, formatRate, impliedDaysForAmount, interestMinor,
+  minorToInput, newClientId, parseAmount, statusLabel, statusTone, tenorDaysBetween, todayISO,
 } from './tradeModel.js';
 
 function facilityOf(facilities, id) {
@@ -37,13 +37,40 @@ function NewOrEditDrawdown({ drawdownId, isNew, facilities, today, onBack, onSav
 
   const set = useCallback((key, value) => setForm((f) => ({ ...f, [key]: value })), []);
 
+  // Tenor and maturity stay in step: typing either one updates the other.
+  const setValueDate = useCallback((value) => setForm((f) => {
+    const n = Number(f.tenor);
+    return { ...f, valueDate: value, maturityDate: Number.isInteger(n) && n > 0 ? addDaysISO(value, n) : f.maturityDate };
+  }), []);
+  const setTenor = useCallback((value) => setForm((f) => {
+    const n = Number(value);
+    return { ...f, tenor: value, maturityDate: Number.isInteger(n) && n > 0 ? addDaysISO(f.valueDate, n) : f.maturityDate };
+  }), []);
+  const setMaturityDate = useCallback((value) => setForm((f) => {
+    const days = value && f.valueDate ? tenorDaysBetween(f.valueDate, value) : null;
+    return { ...f, maturityDate: value, tenor: days != null && days > 0 ? String(days) : f.tenor };
+  }), []);
+  function setFacility(id) {
+    const f = facilityOf(facilities, id);
+    const tenor = f?.termDays ? String(f.termDays) : '180';
+    setForm((prev) => ({
+      ...prev, facilityId: id, tenor,
+      maturityDate: f?.hasMaturity === false ? '' : addDaysISO(prev.valueDate, Number(tenor)),
+    }));
+  }
+
   const blank = useCallback(() => {
     const f = facilities[0] || null;
+    const valueDate = today || todayISO();
+    // The owner knows the tenor (178–180 days), not the maturity date, so the
+    // date is derived from the facility's term and stays editable.
+    const tenor = f?.termDays ? String(f.termDays) : '180';
     return {
       facilityId: f?.id || '',
       principal: '',
-      valueDate: today || todayISO(),
-      maturityDate: '',
+      valueDate,
+      tenor,
+      maturityDate: f?.hasMaturity === false ? '' : addDaysISO(valueDate, Number(tenor)),
       rate: f ? String(f.rate ?? '') : '',
       reference: '',
       settleCurrency: '',
@@ -60,9 +87,11 @@ function NewOrEditDrawdown({ drawdownId, isNew, facilities, today, onBack, onSav
       .then((d) => {
         if (!alive) return;
         setRow(d);
+        const tenor = d.maturityDate ? tenorDaysBetween(d.valueDate, d.maturityDate) : null;
         setForm({
           facilityId: d.facilityId, principal: minorToInput(d.principalMinor, d.currency),
-          valueDate: d.valueDate, maturityDate: d.maturityDate || '', rate: String(d.rate ?? ''),
+          valueDate: d.valueDate, tenor: tenor != null && tenor > 0 ? String(tenor) : '180',
+          maturityDate: d.maturityDate || '', rate: String(d.rate ?? ''),
           reference: d.reference || '', settleCurrency: d.settleCurrency || '',
           fxRate: d.fxRate == null ? '' : String(d.fxRate), note: d.note || '',
         });
@@ -92,7 +121,8 @@ function NewOrEditDrawdown({ drawdownId, isNew, facilities, today, onBack, onSav
     const principal = parseAmount(form.principal, currency);
     if (!principal.ok || principal.minor <= 0) { setError(principal.ok ? 'Enter the amount drawn.' : principal.error); return; }
     if (!form.valueDate) { setError('Enter the value date.'); return; }
-    if (facility?.hasMaturity !== false && !form.maturityDate) { setError('Enter the maturity date.'); return; }
+    if (form.tenor !== '' && (!Number.isInteger(Number(form.tenor)) || Number(form.tenor) <= 0)) { setError('Tenor must be a whole number of days.'); return; }
+    if (facility?.hasMaturity !== false && !form.maturityDate) { setError('Enter the maturity date, or a tenor.'); return; }
     if (form.maturityDate && form.maturityDate <= form.valueDate) { setError('Maturity must be after the value date.'); return; }
     const rate = Number(form.rate || 0);
     if (!Number.isFinite(rate) || rate < 0) { setError('Enter the annual interest rate.'); return; }
@@ -190,9 +220,11 @@ function NewOrEditDrawdown({ drawdownId, isNew, facilities, today, onBack, onSav
         </div>
       ) : null}
 
+      {!isNew && row ? <BankBill row={row} currency={currency} /> : null}
+
       <div className="form-grid">
         <Field label="Facility" required>
-          <Select value={form.facilityId} onChange={(e) => set('facilityId', e.target.value)} disabled={busy || locked}>
+          <Select value={form.facilityId} onChange={(e) => setFacility(e.target.value)} disabled={busy || locked}>
             <option value="">Choose a facility…</option>
             {facilityOptions.map((f) => <option key={f.id} value={f.id}>{f.bankName} — {f.name} ({f.currency})</option>)}
           </Select>
@@ -201,10 +233,18 @@ function NewOrEditDrawdown({ drawdownId, isNew, facilities, today, onBack, onSav
           <Input inputMode="decimal" value={form.principal} onChange={(e) => set('principal', e.target.value)} disabled={busy || locked} />
         </Field>
         <Field label="Value date" required>
-          <Input type="date" value={form.valueDate} onChange={(e) => set('valueDate', e.target.value)} disabled={busy || locked} />
+          <Input type="date" value={form.valueDate} onChange={(e) => setValueDate(e.target.value)} disabled={busy || locked} />
         </Field>
-        <Field label="Maturity" hint={facility?.hasMaturity === false ? 'This facility does not require one.' : 'The date the bank expects repayment.'}>
-          <Input type="date" value={form.maturityDate} onChange={(e) => set('maturityDate', e.target.value)} disabled={busy || locked} />
+        <Field
+          label="Tenor (days)"
+          hint={form.maturityDate && form.valueDate
+            ? `Matures ${form.maturityDate} · ${Math.max(0, tenorDaysBetween(form.valueDate, form.maturityDate))} days from the value date.`
+            : 'Type the tenor and the maturity date is filled in.'}
+        >
+          <Input inputMode="numeric" value={form.tenor} onChange={(e) => setTenor(e.target.value)} disabled={busy || locked} placeholder="180" />
+        </Field>
+        <Field label="Maturity" hint={facility?.hasMaturity === false ? 'This facility does not require one.' : 'Change either the tenor or this date — the other follows.'}>
+          <Input type="date" value={form.maturityDate} onChange={(e) => setMaturityDate(e.target.value)} disabled={busy || locked} />
         </Field>
         <Field label="Annual interest rate (%)" required>
           <Input inputMode="decimal" value={form.rate} onChange={(e) => set('rate', e.target.value)} disabled={busy || locked} />
@@ -232,6 +272,153 @@ function NewOrEditDrawdown({ drawdownId, isNew, facilities, today, onBack, onSav
 
       {!isNew && row ? <Repayments row={row} currency={currency} today={today} onChanged={(d) => { setRow(d); addToast('Repayment recorded', 'success'); }} /> : null}
     </div>
+  );
+}
+
+/**
+ * The bank's own figure, recorded beside our estimate. The owner's question —
+ * "42,236.84 came out, why is that below 1,267?" — is answered by the period
+ * the bank charged and the equivalent days at this drawdown's rate. The
+ * estimate is never replaced.
+ */
+function BankBill({ row, currency }) {
+  const addToast = useAppStore((s) => s.addToast);
+  const [bills, setBills] = useState([]);
+  const [fees, setFees] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    periodStart: row.valueDate,
+    periodEnd: row.maturityDate || todayISO(),
+    amount: '',
+    note: '',
+  });
+  const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+
+  const load = useCallback(() => {
+    Promise.all([
+      window.api.trade.reconciliation.list(),
+      window.api.trade.fees.list({ limit: 500 }),
+    ]).then(([list, feeList]) => {
+      setBills((Array.isArray(list) ? list : []).filter((r) => r.drawdownId === row.id));
+      setFees((Array.isArray(feeList) ? feeList : []).filter((f) => f.drawdownId === row.id));
+      setError('');
+    }).catch((err) => setError(errText(err)));
+  }, [row.id]);
+  useEffect(() => { load(); }, [load]);
+
+  async function add() {
+    setError('');
+    if (!form.periodStart || !form.periodEnd) { setError('Enter the period the bank charged for.'); return; }
+    if (form.periodEnd < form.periodStart) { setError('The period must end on or after it starts.'); return; }
+    const amount = parseAmount(form.amount, currency);
+    if (!amount.ok) { setError(amount.error); return; }
+    setBusy(true);
+    try {
+      await window.api.trade.reconciliation.add({
+        facilityId: row.facilityId,
+        drawdownId: row.id,
+        periodStart: form.periodStart,
+        periodEnd: form.periodEnd,
+        amountMinor: amount.minor,
+        note: form.note.trim() || null,
+      });
+      setForm((f) => ({ ...f, amount: '', note: '' }));
+      load();
+      addToast("Bank's bill recorded", 'success');
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const termDays = row.maturityDate ? tenorDaysBetween(row.valueDate, row.maturityDate) : null;
+  const termEstimate = termDays && termDays > 0
+    ? interestMinor({ principalMinor: row.principalMinor, ratePct: row.rate, days: termDays, dayCount: row.dayCount })
+    : 0;
+  const latest = bills[0] || null;
+  const feesMinor = fees.filter((f) => f.currency === currency).reduce((s, f) => s + f.amountMinor, 0);
+  const implied = latest
+    ? impliedDaysForAmount({ principalMinor: row.principalMinor, ratePct: row.rate, dayCount: row.dayCount, amountMinor: latest.bankMinor })
+    : null;
+  const periodDays = latest ? latest.days : null;
+
+  return (
+    <section className="finance-section">
+      <h2 className="section-title">The bank's bill</h2>
+      {error ? <p className="field__error">{error}</p> : null}
+
+      <div className="tf-cards">
+        <div className="tf-card">
+          <span className="tf-card__label">Our estimate{termDays ? `, ${termDays} days` : ''}</span>
+          <span className="tf-card__value">{formatMinor(termEstimate, currency)}</span>
+          <span className="muted">at {formatRate(row.rate)} on a {row.dayCount}-day basis</span>
+        </div>
+        {latest ? (
+          <div className="tf-card">
+            <span className="tf-card__label">The bank billed</span>
+            <span className="tf-card__value">{formatMinor(latest.bankMinor, currency)}</span>
+            <span className="muted">{latest.periodStart} → {latest.periodEnd}</span>
+          </div>
+        ) : null}
+        {latest ? (
+          <div className="tf-card">
+            <span className="tf-card__label">Difference from our estimate</span>
+            <span className="tf-card__value">{formatMinor(latest.bankMinor - termEstimate, currency)}</span>
+            <span className="muted">Our figure for the bank's own period: {formatMinor(latest.oursMinor, currency)}</span>
+          </div>
+        ) : null}
+      </div>
+
+      {latest ? (
+        <p className="muted finance-hint">
+          {implied != null ? `The bank's figure is about ${Math.round(implied)} days at ${formatRate(row.rate)} on a ${row.dayCount}-day basis. ` : ''}
+          {periodDays != null ? `It charged ${latest.periodStart} → ${latest.periodEnd} (${periodDays} days). ` : ''}
+          {Math.abs(latest.bankMinor - latest.oursMinor) <= Math.max(100, Math.abs(latest.oursMinor) * 0.01)
+            ? 'That matches our estimate for the same period — the gap to the full-term figure is the shorter period.'
+            : `For that same period our estimate is ${formatMinor(latest.oursMinor, currency)} — ${formatMinor(Math.abs(latest.bankMinor - latest.oursMinor), currency)} ${latest.bankMinor > latest.oursMinor ? 'more' : 'less'}, so the rate, day count or fees differ.`}
+        </p>
+      ) : null}
+      {feesMinor ? <p className="muted finance-hint">Fees billed separately: {formatMinor(feesMinor, currency)} — not interest.</p> : null}
+
+      {bills.length ? (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead><tr><th>Period</th><th className="is-num">Days</th><th className="is-num">Bank billed</th><th className="is-num">Our estimate</th><th className="is-num">Difference</th><th>Result</th></tr></thead>
+            <tbody>
+              {bills.map((b) => (
+                <tr key={b.id}>
+                  <td>{b.periodStart} → {b.periodEnd}</td>
+                  <td className="is-num">{b.days}</td>
+                  <td className="is-num">{formatMinor(b.bankMinor, currency)}</td>
+                  <td className="is-num">{formatMinor(b.oursMinor, currency)}</td>
+                  <td className="is-num">{formatMinor(b.varianceMinor, currency)}</td>
+                  <td><Badge tone={b.status === 'match' ? 'emerald' : b.status === 'minor' ? 'amber' : 'rose'}>{b.status === 'match' ? 'Matches' : b.status === 'minor' ? 'Small difference' : 'Review'}</Badge></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="muted">No bill recorded yet. Our figure stays an estimate until you record one.</p>}
+
+      <div className="tf-repayment-form">
+        <Field label="Charged from">
+          <Input type="date" value={form.periodStart} onChange={(e) => set('periodStart', e.target.value)} disabled={busy} />
+        </Field>
+        <Field label="Charged to">
+          <Input type="date" value={form.periodEnd} onChange={(e) => set('periodEnd', e.target.value)} disabled={busy} />
+        </Field>
+        <Field label={`Interest charged (${currency})`}>
+          <Input inputMode="decimal" value={form.amount} onChange={(e) => set('amount', e.target.value)} disabled={busy} />
+        </Field>
+        <Field label="Note">
+          <Input value={form.note} onChange={(e) => set('note', e.target.value)} disabled={busy} maxLength={500} placeholder="What the statement says" />
+        </Field>
+        <Button variant="primary" onClick={add} disabled={busy}>{busy ? 'Saving…' : "Record the bank's bill"}</Button>
+      </div>
+      <p className="muted finance-hint">A bill is recorded beside our estimate, never in place of it.</p>
+    </section>
   );
 }
 

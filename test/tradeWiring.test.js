@@ -96,6 +96,30 @@ test('the schema is additive and the DB is registered', () => {
   assert.match(read('main/ipc.js'), /tradeDomain\.register\(helpers\)/);
 });
 
+test('Tenor → maturity and the implied days behind a bank bill (0.1.129)', () => {
+  const m = load('renderer/modules/Trade/tradeModel.js');
+  assert.equal(m.addDaysISO('2026-03-01', 180), '2026-08-28');
+  assert.equal(m.addDaysISO('2026-03-01', 178), '2026-08-26');
+  assert.equal(m.addDaysISO('2024-02-28', 2), '2024-03-01', 'a leap day counts once');
+  assert.equal(m.addDaysISO('not-a-date', 30), '');
+  assert.equal(m.tenorDaysBetween('2026-03-01', '2026-08-28'), 180);
+  assert.equal(m.tenorDaysBetween('2026-03-01', '2026-08-26'), 178);
+  assert.equal(m.tenorDaysBetween('2026-03-01', '2026-02-28'), -1);
+  assert.equal(m.tenorDaysBetween('', '2026-03-01'), null);
+
+  // Owner's case: a 236.84 bill on 42,000 at 6% (360-day) is ~33.8 days.
+  const days = m.impliedDaysForAmount({ principalMinor: 4_200_000, ratePct: 6, dayCount: 360, amountMinor: 23_684 });
+  assert.ok(Math.abs(days - 33.83) < 0.01);
+  assert.equal(m.impliedDaysForAmount({ principalMinor: 0, ratePct: 6, dayCount: 360, amountMinor: 1 }), null);
+
+  // The renderer mirror of interestMinor agrees with the main helper.
+  const main = require('../main/util/tradeMath');
+  for (const args of [
+    { principalMinor: 4_200_000, ratePct: 6, days: 181, dayCount: 360 },
+    { principalMinor: 10_000_000, ratePct: 7.5, days: 90, dayCount: 365 },
+  ]) assert.equal(m.interestMinor(args), main.interestMinor(args));
+});
+
 test('Facilities UI shows commitment fee period and clarifies Movements vs Drawdowns (0.1.126)', () => {
   const tradeModel = load('renderer/modules/Trade/tradeModel.js');
   assert.equal(tradeModel.formatCommitmentFee(11250, 'USD', 'quarterly'), '$112.50 / quarter');

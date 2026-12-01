@@ -256,6 +256,21 @@ function ensureTradeFinanceSchema(db) {
   // Phase C: a drawdown's reminders can be snoozed until a date.
   const { addColumnIfMissing } = require('./index');
   addColumnIfMissing(db, 'tf_drawdowns', 'snooze_until', 'TEXT');
+
+  // 0.1.129: a bank is more than a name — where it is, its currency, the
+  // account you pay from, who to call, and its margin. Additive.
+  for (const [column, type] of [
+    ['country', 'TEXT'],
+    ['currency', "TEXT NOT NULL DEFAULT 'USD'"],
+    ['account_name', 'TEXT'],
+    ['account_number', 'TEXT'],
+    ['swift_code', 'TEXT'],
+    ['branch_name', 'TEXT'],
+    ['contact_name', 'TEXT'],
+    ['contact_phone', 'TEXT'],
+    ['contact_email', 'TEXT'],
+    ['margin_rate', 'REAL NOT NULL DEFAULT 0'],
+  ]) addColumnIfMissing(db, 'tf_banks', column, type);
 }
 
 module.exports = { ensureTradeFinanceSchema };
