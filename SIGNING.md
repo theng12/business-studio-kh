@@ -16,6 +16,14 @@ password, key-access or trust prompt to the owner.
   substitutes the shared identity and fails loudly if it is missing. There is no ad-hoc fallback.
 - `hardenedRuntime` is off and `timestamp` is `none`, as with the earlier ad-hoc builds (offline,
   no Developer ID).
+- **The certificate is replaced from time to time, and the leaf moves with it (2026-12-01).** The
+  build keychain `~/Library/Keychains/kh-studio-signing-20261127.keychain-db` holds no
+  `KH Studio Local Signing` alias; it holds `KH Studio Local Signing 2026-11-27`, whose leaf is
+  `H"8fcd7da6…"`. electron-builder's default lookup found nothing and signing failed with
+  "found 0", so the gate config sets `MEDIA_SIGNING_IDENTITY` to that exact alias. 0.1.127 was
+  signed with leaf `ee03a7e8…`, so this release's designated requirement differs from the
+  installed app: macOS may re-ask for permissions once after installing 0.1.128. Signing still
+  refuses any identity that does not match exactly one certificate with its private key.
 - Check a build: `python3 -I scripts/verify-macos-signing.py '<app-or-dmg>' --receipt <r.json>`
   (add `--previous-receipt <older.json>` to require unchanged requirements for the app, its main
   executable and all four helper apps across two differing builds). It also starts the packaged
