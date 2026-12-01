@@ -1,5 +1,14 @@
 # What's new
 
+## 0.1.130 — 2026-12-02
+
+- NEW — Images on a label have a fit mode (fill the box, fit inside it, or stretch), rotate in 90° steps, and say so when the photo is too small to print crisply at the size you gave it.
+- NEW — Barcodes can show or hide the number underneath, choose its size and side, and set the blank margin either end. QR codes take an error-correction level, a margin and a module size.
+- NEW — The label canvas has a millimetre ruler with guides you drag out and snap to, bleed and safe-area guides that are off until you ask for them, and a grid size that matches snapping.
+- NEW — Copy and paste elements, nudge them with the arrow keys, group elements so they move and turn together, and change one property across several selected elements at once.
+- NEW — Generate & Print lays out a sheet: labels per row and column, the gap between them, and copies per run.
+- Internal — Every new property is written by the canvas and the print renderer both, saved templates keep opening unchanged, and the pure maths (fit modes, resolution check, guide snapping, sheet packing) has its own tests.
+
 ## 0.1.129 — 2026-12-01
 
 - NEW — A product opens as its own full page now, with tabs across the top: Details, Pricing, Logistics, Images, Barcodes and Custom fields. Every field has room to breathe, and Delete and Duplicate moved into the page's "…" menu.
