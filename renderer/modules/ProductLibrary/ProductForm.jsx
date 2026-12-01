@@ -1770,7 +1770,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                 ⋯
               </Button>
               {moreMenuOpen ? (
-                <div className="copy-menu__panel copy-menu__panel--up" role="menu">
+                <div className="copy-menu__panel copy-menu__panel--up copy-menu__panel--start" role="menu">
                   {/* 0.1.94: Duplicate moved in here — the footer needed
                       ~414px in a ≤400px panel and Save was clipped. */}
                   <button

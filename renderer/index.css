@@ -6049,6 +6049,14 @@ button.save-status.save-status--error:hover { background: rgba(185, 28, 28, 0.12
   top: auto;
   bottom: calc(100% + 4px);
 }
+/* 0.1.129: the "⋯" button is the first thing in the panel footer, so a
+   right-aligned 280px panel opened off the panel's left edge and was clipped
+   by `.lib-panel { overflow: hidden }` — a sliver of text over the grid.
+   In the footer the menu grows to the right, inside the panel. */
+.copy-menu__panel--start {
+  left: 0;
+  right: auto;
+}
 /* v0.1.85: destructive item. Red enough to read as "this is the dangerous one"
    without the solid danger fill a button gets — the warning belongs to the
    confirmation that follows, not to a menu row the user is still reading. */
