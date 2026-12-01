@@ -16,6 +16,7 @@ import { createCompaniesSlice } from './companies.js';
 import { createProductsSlice } from './products.js';
 import { createBrandsSlice } from './brands.js';
 import { createCategoriesSlice } from './categories.js';
+import { createProductOptionsSlice } from './productOptions.js';
 import { createDashboardSlice } from './dashboard.js';
 import { createExportsSlice } from './exports.js';
 import { createWorkspaceSlice } from './workspace.js';
@@ -31,6 +32,7 @@ export const useAppStore = create((set, get) => ({
   ...createProductsSlice(set, get),
   ...createBrandsSlice(set, get),
   ...createCategoriesSlice(set, get),
+  ...createProductOptionsSlice(set, get),
   ...createDashboardSlice(set, get),
   ...createExportsSlice(set, get),
   ...createWorkspaceSlice(set, get),

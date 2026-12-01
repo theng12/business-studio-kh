@@ -58,15 +58,15 @@ test('selection survives slot renumbering and remove sends the confirmed identit
   const e = await editor({ confirm: () => confirm.promise, images: { setMainImage: async () => [{ ...photos('A')[1], filepath: 'A/1.jpg' }, { ...photos('A')[0], filepath: 'A/2.jpg' }], removeFromProduct: async (...a) => { removed.push(a); return []; } } });
   try { e.tiles()[1].props.onToggleSelected(); e.render(); const removing = e.tiles()[0].props.onRemove(); await e.tiles()[1].props.onSetMain(); e.render(); e.render(); assert.equal(e.tiles()[0].props.selected, true); assert.equal(e.tiles()[1].props.selected, false); confirm.resolve(true); await removing; assert.deepEqual(removed[0], ['A', 'A-1', 'A-1-hash', { withEntry: true }]); } finally { e.hook.cleanup(); }
 });
-test('queue serializes advancing tokens and navigation flush includes edits typed during a save', async () => {
-  const first = deferred(); const second = deferred(); const writes = [];
-  const e = await editor({ store: { updateProduct: (id, patch) => { writes.push({ id, patch }); return writes.length === 1 ? first.promise : second.promise; } } });
-  try { e.edit('First'); const saving = e.save(); await settle(); e.edit('Latest'); const leaving = e.flush(); assert.equal(writes.length, 1); first.resolve({ ...A, name: 'First', updatedAt: 8 }); await settle(); assert.equal(writes.length, 2); assert.equal(writes[1].patch.name, 'Latest'); assert.equal(writes[1].patch.expectedUpdatedAt, 8); second.resolve({ ...A, name: 'Latest', updatedAt: 9 }); await Promise.all([saving, leaving]); } finally { e.hook.cleanup(); }
+test('the deliberate Save commits once; an edit typed during a save stays unsaved and leaving discards it after a confirm', async () => {
+  const first = deferred(); const writes = [];
+  const e = await editor({ store: { updateProduct: (id, patch) => { writes.push({ id, patch }); return writes.length === 1 ? first.promise : Promise.resolve({ ...A, ...patch, updatedAt: 9 }); } } });
+  try { e.edit('First'); const saving = e.save(); await settle(); e.edit('Latest'); assert.equal(writes.length, 1, 'no autosave: the second edit is not written by itself'); const leaving = e.flush(); first.resolve({ ...A, name: 'First', updatedAt: 8 }); await Promise.all([saving, leaving]); assert.equal(writes.length, 1, 'leaving asks to discard; it never writes'); } finally { e.hook.cleanup(); }
 });
-test('failed flush retains a retryable draft and rejects navigation', async () => {
+test('a failed Save keeps the draft and reports the error; a retry succeeds', async () => {
   let fail = true; const writes = [];
   const e = await editor({ store: { updateProduct: async (id, patch) => { writes.push(patch); if (fail) throw new Error('Link unavailable'); return { ...A, ...patch, updatedAt: 8 }; } } });
-  try { e.edit('Keep me'); await assert.rejects(e.flush(), /Link unavailable/); e.render(); assert.equal(field(e.output(), 'Name').value, 'Keep me'); assert.ok(e.toasts.some((t) => t[0].includes('Link unavailable'))); fail = false; await e.flush(); assert.equal(writes.at(-1).name, 'Keep me'); assert.equal(writes.at(-1).expectedUpdatedAt, 7); } finally { e.hook.cleanup(); }
+  try { e.edit('Keep me'); await e.save(); e.render(); assert.equal(field(e.output(), 'Name').value, 'Keep me'); assert.ok(e.toasts.some((t) => t[0].includes('Link unavailable'))); fail = false; await e.save(); e.render(); assert.equal(writes.at(-1).name, 'Keep me'); assert.equal(writes.at(-1).expectedUpdatedAt, 7); } finally { e.hook.cleanup(); }
 });
 test('image remove explains recovery and uses one-based position copy', () => {
   const source = fs.readFileSync(path.join(root, 'renderer/modules/ProductLibrary/ProductForm.jsx'), 'utf8');
@@ -155,8 +155,10 @@ test('a failed explicit Product overwrite keeps ordinary later writes tokened', 
     e.edit('Force once'); const saving = e.save(); await settle(); assert.equal(writes.length, 2);
     assert.equal(writes[0].expectedUpdatedAt, 7); assert.equal(writes[1].expectedUpdatedAt, undefined);
     overwrite.reject(new Error('Link unavailable')); await saving; e.render();
-    e.edit('Later ordinary edit'); await assert.rejects(e.flush(), /CONFLICT\|/);
-    assert.equal(writes[2].expectedUpdatedAt, 7); e.render(); assert.equal(field(e.output(), 'Name').value, 'Later ordinary edit');
+    e.edit('Later ordinary edit'); const laterSaving = e.save(); await settle();
+    assert.equal(writes[2].expectedUpdatedAt, 7, 'the overwrite bypass is consumed; the next save is tokened again');
+    e.render(); assert.equal(field(e.output(), 'Name').value, 'Later ordinary edit');
+    await laterSaving;
   } finally { e.hook.cleanup(); }
 });
 for (const outcome of ['success', 'failure']) test(`old Company overwrite ${outcome} preserves the next Company's draft and busy state`, async () => {
@@ -194,14 +196,15 @@ for (const outcome of ['success', 'failure']) test(`old Company overwrite ${outc
   } finally { parentHook.cleanup(); formHook.cleanup(); }
 });
 
-test('a hidden mounted product editor does not consume Escape and keeps its draft/flush', async () => {
+test('a hidden mounted product editor does not consume Escape and keeps its draft', async () => {
   const e = await editor();
   try {
     let closed = 0; e.props.onClose = () => { closed++; };
     e.edit('Hidden draft'); e.props.visible = false; e.render();
     assert.equal(e.listeners.has('keydown'), false);
     assert.equal(field(e.output(), 'Name').value, 'Hidden draft');
-    await e.flush(); assert.equal(e.writes.at(-1).patch.name, 'Hidden draft');
+    await e.flush(); // leaving with edits confirms discard; it never autosaves
+    assert.equal(e.writes.length, 0, 'no autosave and no write when the discard is confirmed');
     e.props.visible = true; e.render();
     e.listeners.get('keydown')({ key: 'Escape', stopPropagation() {} });
     assert.equal(closed, 1);

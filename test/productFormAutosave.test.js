@@ -45,18 +45,20 @@ const PRODUCT_EFFECT = blockAfter(FORM, 'useEffect(() => {\n    selectionGen.cur
 const SAVE = blockAfter(FORM, 'async function handleSave()');
 const DUPLICATE = blockAfter(FORM, 'async function handleDuplicate()');
 
-test('autosave, explicit Save and navigation share the latest-save queue', () => {
+test('the deliberate Save writes through the latest-save queue; the page does not autosave', () => {
   assert.match(FORM, /createLatestSaveQueue/);
   assert.match(FLUSH, /await saveQueue\.current\?\.flush\(\(\) => autoSavePayload\.current\)/);
   assert.doesNotMatch(FLUSH, /autoSavePayload\.current = null|catch/);
   assert.match(SAVE, /await flushOwed\(\)/);
-  assert.match(FORM, /saveQueue\.current\?\.enqueue\(owed\)/);
+  assert.doesNotMatch(FORM, /enqueue\(owed\)/, 'the product page must not autosave — Save is deliberate');
   assert.match(blockAfter(FORM, 'persist: (draft, expectedUpdatedAt) =>'), /return updateProduct\(id/);
 });
 
-test('selection and all navigation exits await persistence before repointing or unmounting', () => {
-  assert.match(FORM, /registerCompanySwitchFlusher\(flushOwed\)/);
-  assert.match(FORM, /onRegisterFlush\?\.\(flushOwed\)/);
+test('selection and all navigation exits ask before discarding unsaved edits', () => {
+  assert.match(FORM, /registerCompanySwitchFlusher\(confirmLeave\)/);
+  assert.match(FORM, /onRegisterFlush\?\.\(confirmLeave\)/);
+  assert.match(FORM, /Discard unsaved changes\?/);
+  assert.match(FORM, /if \(!ok\) throw new Error\('Unsaved changes kept\.'\)/);
   assert.match(LIBRARY, /await panelFlush\.current\?\.\(\)/);
   for (const marker of ['const handleOpen = useCallback', 'const startNewProduct = useCallback', 'const closePanel = useCallback']) {
     assert.match(blockAfter(LIBRARY, marker), /await beforePanelChange\(\)/);

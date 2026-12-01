@@ -137,10 +137,10 @@ test('the Library filter column retracts to a rail through the independent persi
   assert.match(LIBRARY, /Hide filters/, 'the hide tooltip is missing');
   assert.match(LIBRARY, /Show filters/, 'the show tooltip is missing');
   assert.match(LIBRARY, /ProductLibrary\.filtersVisible/, 'independent filter preference missing');
-  // 0.1.94: Details shows only while a product is open (showDetails =
-  // panelVisible && editing); hidden, the form stays mounted with its draft.
-  assert.match(LIBRARY, /lib-inspector" hidden=\{!showDetails\}/, 'hiding details must preserve the mounted draft');
-  assert.match(LIBRARY, /const showDetails = panelVisible && editing !== null;/, 'Details must follow an open product');
+  // 0.1.129: Add/Edit is a full page — opening a product renders the editor
+  // in place of the list (closePanel flushes the draft before it unmounts).
+  assert.match(LIBRARY, /const showDetails = editing !== null;/, 'the editor must follow an open product');
+  assert.match(LIBRARY, /\{showDetails \? \(/, 'the editor replaces the list as a full page');
   assert.match(LIBRARY, /shortcutBlocked\(e\.target, globalThis\.document\)/, 'filter shortcut must leave inputs/dialogs alone');
   // The keyboard shortcut the tooltips advertise.
   assert.match(LIBRARY, /e\.key !== 'b' && e\.key !== 'B'/, 'the ⌘B shortcut is missing');

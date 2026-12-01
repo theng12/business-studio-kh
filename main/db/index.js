@@ -567,6 +567,19 @@ function runMigrations(database) {
     );
     CREATE INDEX IF NOT EXISTS idx_categories_company ON categories(company_id);
 
+    -- 0.1.129: pick-lists the owner manages from the product editor —
+    -- color/finish, unit, country of origin. One table with a kind column.
+    CREATE TABLE IF NOT EXISTS product_options (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE (company_id, kind, name COLLATE NOCASE)
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_options_company ON product_options(company_id, kind);
+
     CREATE TABLE IF NOT EXISTS products (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

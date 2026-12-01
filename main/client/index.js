@@ -1025,6 +1025,7 @@ const PROXIED_CHANNELS = [
   'brands:list',
   'brands:get',
   'categories:list',
+  'productOptions:list',
   // v0.14.4 — second wave: dashboard, exports list, AI Studio reads,
   // Overlay template reads.
   'dashboard:stats',
@@ -1071,6 +1072,7 @@ const PROXIED_CHANNELS = [
   'audit:historyStats', 'audit:clearHistory',
   'brands:create',    'brands:update',    'brands:remove',
   'categories:create','categories:update','categories:remove',
+  'productOptions:create','productOptions:remove',
   // v0.49.46: OPERATIONS — suppliers CRUD. Pure DB operations on the
   // server, no local filesystem access needed, so straight RPC works.
   // POs and cost components added in v0.49.47.

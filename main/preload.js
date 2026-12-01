@@ -317,6 +317,11 @@ contextBridge.exposeInMainWorld('api', {
     update: (id, patch)         => invoke('categories:update', { id, patch }),
     remove: (id)                => invoke('categories:remove', id),
   },
+  productOptions: {
+    list:   (companyId)         => invoke('productOptions:list', companyId),
+    create: (input)             => invoke('productOptions:create', input),
+    remove: (id)                => invoke('productOptions:remove', id),
+  },
   /** v0.49.46: OPERATIONS — suppliers (Phase 1). POs follow in v0.49.47. */
   suppliers: {
     list:      (companyId, filters) => invoke('suppliers:list', { companyId, filters }),

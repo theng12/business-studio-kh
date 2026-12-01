@@ -202,13 +202,10 @@ export function ProductLibrary() {
   const [view, setViewRaw] = useState(loadView);
   const setView = (v) => { setViewRaw(v); saveView(v); };
   const [gridSize, setGridSize] = useState(loadGridSize); // 'compact' | 'comfortable' | 'roomy' | 'large'
-  const [panelVisible, setPanelVisible] = useState(loadPanelVisible);
   const [filtersVisible, setFiltersVisible] = useState(() => loadPanelVisible(FILTER_VISIBLE_STORAGE_KEY));
-  const revealPanel = useCallback(() => { setPanelVisible(true); savePanelVisible(true); }, []);
-  /* 0.1.94: the Details column shows only while a product (or a new one) is
-   * open — an empty "No product selected" column took ~400px of a 1280px
-   * window for nothing. `panelVisible` stays the user's preference. */
-  const showDetails = panelVisible && editing !== null;
+  /* 0.1.129: Add/Edit is a full page now — opening a product (or a new one)
+   * renders the editor in place of the list; Back/Close returns to the list. */
+  const showDetails = editing !== null;
   const [filtersPinned, setFiltersPinned] = useState(loadFiltersPinned);
   const layoutRef = useRef(null);
   const [layoutWidth, setLayoutWidth] = useState(null);
@@ -239,10 +236,6 @@ export function ProductLibrary() {
   }
   const toggleFiltersRef = useRef(toggleFilters);
   toggleFiltersRef.current = toggleFilters;
-  async function togglePanel() {
-    if (!await beforePanelChange()) return;
-    setPanelVisible((prev) => { savePanelVisible(!prev); return !prev; });
-  }
   // v0.1.67: per-group open/closed state, persisted in localStorage.
   const [filterGroups, setFilterGroups] = useState(loadFilterGroups);
   const isGroupOpen = (label) => filterGroups[label] !== false;
@@ -666,16 +659,14 @@ export function ProductLibrary() {
   const handleOpen = useCallback(async (p) => {
     if (!await beforePanelChange()) return;
     useAppStore.getState().clearPendingLibraryNav?.();
-    revealPanel();
     setEditing((cur) => cur && cur !== 'new' && p && cur.id === p.id ? cur : p);
-  }, [beforePanelChange, revealPanel]);
+  }, [beforePanelChange]);
   const startNewProduct = useCallback(async () => {
     if (!await beforePanelChange()) return;
     useAppStore.getState().clearPendingLibraryNav?.();
-    revealPanel();
     setEditing('new');
     setCreateNonce((n) => n + 1);
-  }, [beforePanelChange, revealPanel]);
+  }, [beforePanelChange]);
   useEffect(() => {
     if (!pendingLibraryProductId || !activeCompanyId) return;
     let cancelled = false;
@@ -687,7 +678,6 @@ export function ProductLibrary() {
         const current = useAppStore.getState();
         if (cancelled || intent !== selectionIntent.current || current.activeCompanyId !== activeCompanyId || current.pendingLibraryProductId !== pendingLibraryProductId) return;
         if (!product || product.companyId !== activeCompanyId) throw new Error('This product is no longer in the active company.');
-        revealPanel();
         setEditing(product);
         current.clearPendingLibraryNav();
       } catch (err) {
@@ -698,7 +688,7 @@ export function ProductLibrary() {
       }
     })();
     return () => { cancelled = true; };
-  }, [pendingLibraryProductId, activeCompanyId, beforePanelChange, revealPanel]);
+  }, [pendingLibraryProductId, activeCompanyId, beforePanelChange]);
   // "Process →" now opens a small destination picker — Image Workspace or
   // AI Studio. The actual store call happens inside the modal callbacks
   // below. Kept the function name + signature so existing call sites
@@ -816,6 +806,21 @@ export function ProductLibrary() {
           />
         </div>
       ) : null}
+      {showDetails ? (
+        <ProductForm
+          visible
+          product={editingProduct}
+          isCreating={isCreatingProduct}
+          createKey={createNonce}
+          onClose={closePanel}
+          onStartCreate={startNewProduct}
+          onProcess={handleProcess}
+          onPreview={previewEditing}
+          onDuplicated={handleDuplicated}
+          onRegisterFlush={registerPanelFlush}
+        />
+      ) : (
+      <>
       {/* UI pass, 2026-10: the header carries only page-level actions
           (secondary menus, then the one primary at the far right); the
           search · view · filters · columns controls moved to the house
@@ -920,15 +925,6 @@ export function ProductLibrary() {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11l-4.25 5v4l-2.5 1.25V8.5z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
           <span>Filters</span>
         </button>
-        <button type="button" className={`lib-toolbar-btn lib-panel-toggle${panelVisible ? ' is-active' : ''}`}
-          onClick={togglePanel}
-          title={panelVisible
-            ? (showDetails ? 'Hide product details' : 'Hide product details (they open with a product)')
-            : 'Show product details when a product is open'}
-          aria-label={panelVisible ? 'Hide product details' : 'Show product details'} aria-pressed={panelVisible}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" stroke="currentColor" strokeWidth="1.4" /><path d="M10 3v10" stroke="currentColor" strokeWidth="1.4" /></svg>
-          <span>Details</span>
-        </button>
         {view === 'table' ? (
           // v0.22.7: column picker — only meaningful for the
           // table view (grid card content is curated). Lives in
@@ -952,7 +948,7 @@ export function ProductLibrary() {
         </div>
       </div>
 
-      <div ref={layoutRef} className={`lib-layout${showDetails ? ' lib-layout--has-panel' : ''}${filtersShown ? '' : ' lib-layout--filters-collapsed'}`}>
+      <div ref={layoutRef} className={`lib-layout${filtersShown ? '' : ' lib-layout--filters-collapsed'}`}>
         <aside className={`lib-filters${filtersShown ? '' : ' is-collapsed'}`} aria-label="Filters">
           <div className="lib-filters__head">
             <button type="button" className="lib-filters__collapse" onClick={toggleFilters}
@@ -1243,22 +1239,9 @@ export function ProductLibrary() {
             </>
           )}
         </section>
-
-        <div className="lib-inspector" hidden={!showDetails}>
-          <ProductForm
-            visible={showDetails}
-            product={editingProduct}
-            isCreating={isCreatingProduct}
-            createKey={createNonce}
-            onClose={closePanel}
-            onStartCreate={startNewProduct}
-            onProcess={handleProcess}
-            onPreview={previewEditing}
-            onDuplicated={handleDuplicated}
-            onRegisterFlush={registerPanelFlush}
-          />
-        </div>
       </div>
+      </>
+      )}
 
       <AutoMatchModal open={autoMatchOpen} onClose={() => setAutoMatchOpen(false)} />
       <DuplicateMergeModal open={dedupOpen} onClose={() => setDedupOpen(false)} />

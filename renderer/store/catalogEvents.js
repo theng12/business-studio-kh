@@ -105,6 +105,11 @@ export function applyCatalogEvent(get, evt) {
       scheduleSliceRefresh('categories', () => get().refreshCategories());
       scheduleProductsRefresh(get);
       break;
+    case 'productOption':
+      // 0.1.129: Color / Unit / Country pick-lists changed (here or on another
+      // Mac) — refetch so every open editor sees the new option.
+      scheduleSliceRefresh('productOptions', () => get().refreshProductOptions?.());
+      break;
     case 'purchaseOrder':
     case 'supplier':
       // A received/edited PO changes landed costs; the Library's Cost column
