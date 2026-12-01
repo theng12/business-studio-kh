@@ -16,6 +16,8 @@
 
   /* Layout */
   --sidebar-width: 248px;
+  /* 0.1.128: the Modules rail column, beside the classic page list. */
+  --rail-width: 60px;
   --titlebar-height: 38px;
   /* Radii — THE scale (UI pass, 2026-10). The later "studio shell" block
      hard-codes 7/9/11/12/13/15/16/17px; page packages map those onto these:
@@ -374,6 +376,73 @@ input, textarea, select {
 .sidebar.is-collapsed .sidebar__footer {
   padding-left: var(--s-2);
   padding-right: var(--s-2);
+}
+
+/* 0.1.128: Modules rail layout (the default). The aside becomes two columns —
+   a narrow module-icon rail, then the unchanged classic page list beside it.
+   `.sidebar__panel` wraps that list so both layouts share one markup. */
+.sidebar__panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.sidebar--rail {
+  width: calc(var(--rail-width) + var(--sidebar-width));
+  flex-direction: row;
+}
+.sidebar--rail.is-collapsed {
+  width: calc(var(--rail-width) + 56px);
+}
+.rail {
+  width: var(--rail-width);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: calc(var(--titlebar-height) + var(--s-2)) 6px var(--s-3);
+  border-right: 1px solid var(--c-border);
+  overflow-y: auto;
+  -webkit-app-region: no-drag;
+}
+.rail__list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+.rail__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--c-text-muted);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.rail__btn:hover {
+  background: var(--c-hover-bg);
+  color: var(--c-text);
+}
+.rail__btn.is-active {
+  background: var(--c-active-bg);
+  color: var(--c-text);
+}
+.rail__btn.is-active .rail__icon { opacity: 1; }
+.rail__btn.is-disabled { opacity: 0.4; cursor: default; }
+.rail__icon {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  opacity: 0.75;
 }
 
 .sidebar__brand {
@@ -9395,6 +9464,35 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+}
+
+/* 0.1.128: Settings → General → Sidebar. Module rows with their pages nested. */
+.sidebar-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sidebar-prefs__module {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+.sidebar-prefs__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.sidebar-prefs__pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 12px;
+  margin: 6px 0 0 4px;
+}
+.sidebar-prefs__row--page {
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
 }
 
 .settings-tokens {

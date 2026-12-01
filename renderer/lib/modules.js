@@ -334,24 +334,35 @@ export function moduleOfPage(pageId) {
   return page ? MODULE_INDEX.get(page.moduleId) : null;
 }
 
+/** The owner's display preferences as a lookup: module ids and page ids. */
+function hiddenIds(hidden) {
+  if (hidden instanceof Set) return hidden;
+  return new Set(Array.isArray(hidden) ? hidden : []);
+}
+
 /**
  * The sidebar sections of a module for this account: hidden pages and pages
  * the account lacks the caps for are dropped, and so is a section left empty.
+ * `hidden` is the owner's display-only list (Settings → General → Sidebar): a
+ * hidden module id hides its pages, a hidden page id hides just that page.
  */
-export function visibleSections(mod, caps) {
+export function visibleSections(mod, caps, hidden = []) {
   if (!mod) return [];
+  const hide = hiddenIds(hidden);
+  if (hide.has(mod.id)) return [];
   return mod.sections
-    .map((s) => ({ label: s.label || null, pages: s.pages.filter((p) => !p.hidden && hasAnyCap(caps, p.caps)) }))
+    .map((s) => ({ label: s.label || null, pages: s.pages.filter((p) => !p.hidden && !hide.has(p.id) && hasAnyCap(caps, p.caps)) }))
     .filter((s) => s.pages.length > 0);
 }
 
-export function visiblePages(mod, caps) {
-  return visibleSections(mod, caps).flatMap((s) => s.pages);
+export function visiblePages(mod, caps, hidden = []) {
+  return visibleSections(mod, caps, hidden).flatMap((s) => s.pages);
 }
 
 /** Modules with at least one page this account may open — the Home tiles. */
-export function visibleModules(caps, modules = APP_MODULES) {
-  return modules.filter((m) => visiblePages(m, caps).length > 0);
+export function visibleModules(caps, hidden = [], modules = APP_MODULES) {
+  const hide = hiddenIds(hidden);
+  return modules.filter((m) => !hide.has(m.id) && visiblePages(m, caps, hide).length > 0);
 }
 
 /* ── last page per module ─────────────────────────────────────────────── */
@@ -384,8 +395,8 @@ export function rememberPage(pageId, current = loadLastPages(), storage = global
  * still open it (and it is available — most pages need a company), otherwise
  * its first such page. Null when none is available yet.
  */
-export function entryPage(mod, { caps, isAvailable = () => true, lastPages = {} } = {}) {
-  const pages = visiblePages(mod, caps).filter((p) => isAvailable(p.id));
+export function entryPage(mod, { caps, isAvailable = () => true, lastPages = {}, hidden = [] } = {}) {
+  const pages = visiblePages(mod, caps, hidden).filter((p) => isAvailable(p.id));
   if (!pages.length) return null;
   const last = lastPages?.[mod.id];
   return pages.find((p) => p.id === last)?.id || pages[0].id;
@@ -398,9 +409,51 @@ export function entryPage(mod, { caps, isAvailable = () => true, lastPages = {} 
  * capabilities) lands on the Dashboard; anyone with one more module gets Home.
  */
 export function startPage({ caps, isAvailable = () => true, lastPages = {}, modules = APP_MODULES } = {}) {
-  const mods = visibleModules(caps, modules).filter((m) => m.id !== 'system');
+  const mods = visibleModules(caps, [], modules).filter((m) => m.id !== 'system');
   if (mods.length !== 1) return HOME_PAGE;
   return entryPage(mods[0], { caps, isAvailable, lastPages }) || HOME_PAGE;
+}
+
+/* ── sidebar display preferences ──────────────────────────────────────── */
+
+export const SIDEBAR_LAYOUT_KEY = 'Sidebar.layout';
+export const SIDEBAR_HIDDEN_KEY = 'Sidebar.hidden';
+/* Fired after a save so the Sidebar and the Settings panel, both mounted,
+ * agree without a reload. */
+export const SIDEBAR_PREFS_EVENT = 'sidebar-prefs-changed';
+
+/**
+ * `{ layout: 'rail' | 'classic', hidden: [moduleId | pageId] }`. Defaults are
+ * the Modules rail with everything shown; a blocked or empty storage reads as
+ * the defaults. localStorage lives in the app's userData folder, which an app
+ * update replaces the .app around but never touches.
+ */
+export function loadSidebarPrefs(storage = globalThis.localStorage) {
+  const prefs = { layout: 'rail', hidden: [] };
+  try {
+    if (storage?.getItem(SIDEBAR_LAYOUT_KEY) === 'classic') prefs.layout = 'classic';
+    const parsed = JSON.parse(storage?.getItem(SIDEBAR_HIDDEN_KEY) || '[]');
+    if (Array.isArray(parsed)) prefs.hidden = parsed.filter((id) => typeof id === 'string');
+  } catch { /* first run / blocked storage: defaults */ }
+  return prefs;
+}
+
+export function saveSidebarPrefs(prefs, storage = globalThis.localStorage) {
+  const next = {
+    layout: prefs?.layout === 'classic' ? 'classic' : 'rail',
+    hidden: Array.isArray(prefs?.hidden) ? [...new Set(prefs.hidden.filter((id) => typeof id === 'string'))] : [],
+  };
+  try {
+    storage?.setItem(SIDEBAR_LAYOUT_KEY, next.layout);
+    storage?.setItem(SIDEBAR_HIDDEN_KEY, JSON.stringify(next.hidden));
+  } catch { /* memory only for this session */ }
+  try { globalThis.dispatchEvent?.(new Event(SIDEBAR_PREFS_EVENT)); } catch { /* no DOM (tests) */ }
+  return next;
+}
+
+/** Add an id to the hidden list, or take it out. */
+export function toggleHiddenId(id, hidden = []) {
+  return hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id];
 }
 
 /* ── shortcuts ────────────────────────────────────────────────────────── */

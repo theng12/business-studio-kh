@@ -16,6 +16,7 @@ import { DeletedItemsPanel } from './DeletedItemsPanel.jsx';
 import { PriceGroupsPanel } from './PriceGroupsPanel.jsx';
 import { RolesPanel } from './RolesPanel.jsx';
 import { ExchangeRateControl } from './ExchangeRateControl.jsx';
+import { SidebarSettings } from './SidebarSettings.jsx';
 import { KioskModePanel } from '../Kiosk/KioskModeSettings.jsx';
 import { BackupReminder } from '../../components/BackupReminder.jsx';
 import { ConnectionStatus } from '../../components/ConnectionStatus.jsx';
@@ -541,6 +542,10 @@ export function Settings() {
             folder looked like part of Price groups. */}
         <h2 className="section-title">Price groups</h2>
         <PriceGroupsPanel />
+
+        {/* 0.1.128: the sidebar layout + what it lists. Display-only. */}
+        <h2 className="section-title">Sidebar</h2>
+        <SidebarSettings caps={caps} />
 
         </div>
         )}

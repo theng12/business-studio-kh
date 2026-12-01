@@ -246,6 +246,42 @@ test('the UI crawl reaches every listed page through its own module', () => {
   }
 });
 
+test('the Modules rail filters the sidebar, display-only (Settings → General → Sidebar)', () => {
+  const store = memoryStorage();
+  // Default: the rail, everything shown. A blocked storage reads the same.
+  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'rail', hidden: [] });
+  assert.deepEqual(reg.loadSidebarPrefs(throwingStorage), { layout: 'rail', hidden: [] });
+  // Round trip; an unusable layout falls back to the rail, junk hidden entries drop.
+  reg.saveSidebarPrefs({ layout: 'classic', hidden: ['fuel', 'fuelfills'] }, store);
+  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'classic', hidden: ['fuel', 'fuelfills'] });
+  assert.deepEqual(reg.saveSidebarPrefs({ layout: 'nope', hidden: 'junk' }, store), { layout: 'rail', hidden: [] });
+
+  const fuel = reg.getModule('fuel');
+  const before = reg.visibleModules(['*']).map((m) => m.id);
+
+  // Hiding a module hides it, and its pages, from the sidebar lists.
+  assert.deepEqual(reg.visibleModules(['*'], ['fuel']).map((m) => m.id), before.filter((id) => id !== 'fuel'));
+  assert.deepEqual(reg.visibleSections(fuel, ['*'], ['fuel']), []);
+
+  // Hiding a page — even the entry page — leaves the module reachable via another.
+  assert.deepEqual(reg.visiblePages(fuel, ['*'], ['fueloverview']).map((p) => p.id), ['fuelassets', 'fuelfills', 'fueltanks', 'fuelprices', 'fuelreports']);
+  assert.equal(reg.entryPage(fuel, { caps: ['*'], hidden: ['fueloverview'] }), 'fuelassets');
+  assert.equal(reg.entryPage(fuel, { caps: ['*'], lastPages: { fuel: 'fueloverview' }, hidden: ['fueloverview'] }), 'fuelassets', 'a hidden remembered page falls back');
+
+  // Display-only: ⌘K, shortcuts and direct ids still reach a hidden page.
+  assert.deepEqual(reg.searchNav('fill', ['*']).map((r) => r.id), ['fuelfills']);
+  assert.equal(reg.shortcutMap()['1'].module, 'dashboard');
+
+  // Caps still gate on top of the preference.
+  assert.deepEqual(reg.visibleModules(['fuel.record'], ['fuel']).map((m) => m.id), ['products', 'system']);
+
+  // Reset restores everything.
+  assert.deepEqual(reg.toggleHiddenId('fuel', []), ['fuel']);
+  assert.deepEqual(reg.toggleHiddenId('fuel', ['fuel', 'fuelfills']), ['fuelfills']);
+  assert.deepEqual(reg.visibleModules(['*'], []).map((m) => m.id), before);
+  assert.match(read('renderer/modules/Settings/index.jsx'), /<SidebarSettings caps=\{caps\} \/>/);
+});
+
 /* ── review follow-ups (2026-10-08) ─────────────────────────────────────── */
 
 /** Render Home to static HTML with a stub store — no Electron, no zustand. */

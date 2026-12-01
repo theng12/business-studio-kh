@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.128 — 2026-12-01
+
+- NEW — The sidebar has a new default shape: a narrow column of module icons on the left, with that module's pages listed beside it. Click an icon and its pages appear without going back Home; hover an icon to see the module's name. Settings → General → Sidebar switches back to the old single list and lets you hide modules or pages you don't use — hidden pages still open from Search, shortcuts and links.
+- Internal — Sidebar layout and hidden ids persist in localStorage (userData; survives an update). The filtering lives in renderer/lib/modules.js — `visibleModules` / `visibleSections` / `entryPage` take a `hidden` list — and the rail reuses the existing store navigation.
+
 ## 0.1.127 — 2026-11-25
 
 - FIX — Installed copies check for updates again at launch instead of silently skipping the feed. The check now waits until this app's own hold endpoint is listening, after startup work has finished.

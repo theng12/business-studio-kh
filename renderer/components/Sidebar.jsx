@@ -5,7 +5,7 @@ import { useAppStore } from '../store/index.js';
 import { hasCap } from '../lib/capabilities.js';
 import { WhatsNewModal } from './WhatsNewModal.jsx';
 import { hasUnseenWhatsNew, loadLastSeenVersion, saveLastSeenVersion } from '../lib/whatsNewSeen.js';
-import { HOME_PAGE, entryPage, getPage, moduleOfPage, noCompanyReason, visibleModules, visibleSections } from '../lib/modules.js';
+import { HOME_PAGE, SIDEBAR_PREFS_EVENT, entryPage, getPage, loadLastPages, loadSidebarPrefs, moduleOfPage, noCompanyReason, visibleModules, visibleSections } from '../lib/modules.js';
 import { IconHome, NavIcon } from './navIcons.jsx';
 
 /**
@@ -157,6 +157,22 @@ export function Sidebar({ onSearch }) {
   const currentModule = moduleOfPage(activeModule);
   const onHome = activeModule === HOME_PAGE || !currentModule;
   const openModule = useAppStore((s) => s.openModule);
+  // 0.1.128: Modules rail (Settings → General → Sidebar). Default is the rail;
+  // the classic one-module list is the alternative. Display-only: a hidden
+  // page still opens from ⌘K, a shortcut or a hand-off.
+  const [prefs, setPrefs] = useState(loadSidebarPrefs);
+  useEffect(() => {
+    const refresh = () => setPrefs(loadSidebarPrefs());
+    window.addEventListener(SIDEBAR_PREFS_EVENT, refresh);
+    return () => window.removeEventListener(SIDEBAR_PREFS_EVENT, refresh);
+  }, []);
+  const rail = prefs.layout === 'rail';
+  const hidden = prefs.hidden;
+
+  function openRailModule(mod) {
+    const page = entryPage(mod, { caps, isAvailable: isModuleAvailable, lastPages: loadLastPages(), hidden });
+    if (page) setActiveModule(page);
+  }
   const homeKeys = platform === 'darwin' ? '⌘⇧H' : 'Ctrl+Shift+H';
   // "Create a company first" on a first run, "Choose …" once one exists.
   const companyCount = useAppStore((s) => s.companies.length);
@@ -195,8 +211,8 @@ export function Sidebar({ onSearch }) {
       return (
         <div className="sidebar__section">
           <div className="sidebar__section-label">Modules</div>
-          {visibleModules(caps).map((mod) => {
-            const disabled = !entryPage(mod, { caps, isAvailable: isModuleAvailable });
+          {visibleModules(caps, hidden).map((mod) => {
+            const disabled = !entryPage(mod, { caps, isAvailable: isModuleAvailable, hidden });
             return (
               <button
                 key={mod.id}
@@ -215,7 +231,7 @@ export function Sidebar({ onSearch }) {
         </div>
       );
     }
-    const sections = visibleSections(currentModule, caps);
+    const sections = visibleSections(currentModule, caps, hidden);
     return (
       <div className="sidebar__section" data-module={currentModule.id}>
         <div className="sidebar__section-label sidebar__module-label">{currentModule.name}</div>
@@ -229,9 +245,49 @@ export function Sidebar({ onSearch }) {
     );
   }
 
+  function renderRail() {
+    return (
+      <nav className="rail" aria-label="Modules">
+        <button
+          type="button"
+          className={`rail__btn${onHome ? ' is-active' : ''}`}
+          onClick={() => setActiveModule(HOME_PAGE)}
+          title={`Home — all modules (${homeKeys})`}
+          aria-label="Home — all modules"
+          aria-current={onHome ? 'page' : undefined}
+        >
+          <IconHome className="rail__icon" />
+        </button>
+        <div className="rail__list">
+          {visibleModules(caps, hidden).map((mod) => {
+            const disabled = !entryPage(mod, { caps, isAvailable: isModuleAvailable, hidden });
+            const active = currentModule?.id === mod.id;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                data-module={mod.id}
+                className={`rail__btn${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
+                onClick={() => openRailModule(mod)}
+                title={disabled ? lockedReason : mod.name}
+                aria-label={mod.name}
+                aria-current={active ? 'page' : undefined}
+                disabled={disabled}
+              >
+                <NavIcon name={mod.icon} className="rail__icon" />
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  }
+
   return (
     <>
-      <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
+      <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}${rail ? ' sidebar--rail' : ''}`}>
+        {rail ? renderRail() : null}
+        <div className="sidebar__panel">
         <div className="sidebar__brand">
           <div className="sidebar__brand-mark">MS</div>
           <div className="sidebar__brand-name">Business Studio KH</div>
@@ -318,6 +374,7 @@ export function Sidebar({ onSearch }) {
             </div>
           </div>
         </div>
+        </div>{/* /.sidebar__panel */}
       </aside>
 
       <WhatsNewModal open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
