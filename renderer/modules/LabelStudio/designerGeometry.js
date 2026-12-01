@@ -381,7 +381,8 @@ export function elementLabel(el) {
   if (el?.name) return el.name;
   const type = { text: 'Text', sku: 'SKU', price: 'Price', qr: 'QR code', barcode: 'Barcode',
     productImage: 'Product image', logo: 'Logo', image: 'Image', cert: 'Cert badge',
-    date: 'Date', country: 'Country', rect: 'Rectangle', colorbar: 'Color bar', divider: 'Divider' }[el?.type] || el?.type || 'Element';
+    date: 'Date', country: 'Country', rect: 'Rectangle', colorbar: 'Color bar', divider: 'Divider',
+    ellipse: 'Ellipse', line: 'Line' }[el?.type] || el?.type || 'Element';
   const value = el?.manualValue || el?.field;
   return value ? `${type} · ${value}` : type;
 }

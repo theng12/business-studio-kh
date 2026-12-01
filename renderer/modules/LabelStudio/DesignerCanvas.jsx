@@ -7,6 +7,7 @@ import {
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { priceEntry } from '../../lib/prices.js';
 import { labelLineHeight, labelPriceAmount, labelPriceSource } from './labelFields.js';
+import { shapeProps, withOpacity } from './shapeStyle.js';
 
 /**
  * Keep a pointer gesture alive even when the finger/stylus leaves the element
@@ -718,13 +719,27 @@ function ElementPreview({ element, pxPerMm, sample }) {
     justifyContent: element.align === 'center' ? 'center' : element.align === 'right' ? 'flex-end' : 'flex-start',
   };
 
-  if (element.type === 'rect' || element.type === 'colorbar') {
+  // Stroke width and radius are print pixels (CSS px at 96dpi); the canvas
+  // draws at pxPerMm, so scale them so the preview matches what prints.
+  const toScreen = (n) => Math.max(0, n) * (pxPerMm / CSS_PX_PER_MM);
+  if (element.type === 'rect' || element.type === 'colorbar' || element.type === 'ellipse') {
+    const s = shapeProps(element);
     return (
-      <div style={{ width: '100%', height: '100%', background: element.fill || '#eef2ff', border: `${Number(element.borderWidth) || 0}px solid ${element.borderColor || '#111827'}`, borderRadius: Number(element.radius) || 0 }} />
+      <div style={{
+        width: '100%', height: '100%',
+        background: withOpacity(s.fill, s.fillOpacity) || 'transparent',
+        border: `${toScreen(s.strokeWidth)}px solid ${s.strokeColor}`,
+        borderRadius: element.type === 'ellipse' ? '50%' : toScreen(s.radius),
+      }} />
     );
   }
-  if (element.type === 'divider') {
-    return <div style={{ width: '100%', borderTop: `${Math.max(0.25, Number(element.thickness) || 1)}px solid ${element.color || '#111827'}` }} />;
+  if (element.type === 'line' || element.type === 'divider') {
+    const s = shapeProps(element);
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center' }}>
+        <div style={{ width: '100%', borderTop: `${Math.max(0.25, toScreen(s.strokeWidth || 1))}px solid ${s.strokeColor}` }} />
+      </div>
+    );
   }
   if (element.type === 'barcode' || element.type === 'qr') {
     return barcodeSrc

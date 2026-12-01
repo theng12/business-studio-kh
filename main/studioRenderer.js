@@ -104,6 +104,33 @@ function esc(value) {
   }[c]));
 }
 
+/* The one shape model — mirror of renderer/modules/LabelStudio/shapeStyle.js,
+ * compared by test/labelShapes.test.js. Reads the legacy prop names old
+ * templates carry and reports one canonical shape for every shape type. */
+const SHAPE_TYPES = ['rect', 'colorbar', 'ellipse', 'line', 'divider'];
+function shapeProps(el) {
+  const type = el?.type;
+  const fill = el?.fill != null && el.fill !== ''
+    ? el.fill
+    : type === 'colorbar' ? '#4f46e5' : type === 'ellipse' ? '#eef2ff' : '';
+  const rawOpacity = el?.fillOpacity;
+  const fillOpacity = rawOpacity != null && Number.isFinite(Number(rawOpacity))
+    ? Math.max(0, Math.min(1, Number(rawOpacity))) : 1;
+  const strokeWidth = Math.max(0, Number(el?.strokeWidth ?? el?.borderWidth ?? el?.thickness) || 0);
+  const strokeColor = el?.strokeColor || el?.borderColor || el?.color || '#111827';
+  const radius = Math.max(0, Number(el?.radius) || 0);
+  return { fill, fillOpacity, strokeWidth, strokeColor, radius };
+}
+function withOpacity(color, opacity) {
+  const alpha = Math.max(0, Math.min(1, Number(opacity)));
+  const text = String(color || '').trim();
+  if (!text || alpha >= 1) return text;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
+  if (!hex) return text;
+  const h = hex[1].length === 3 ? hex[1].split('').map((c) => c + c).join('') : hex[1];
+  return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${alpha})`;
+}
+
 function assetDataUri(rel) {
   if (rel == null || rel === '') return '';
   const image = readArtwork(getDataDir(), rel);
@@ -238,12 +265,16 @@ async function renderLabel(template, product, brand = null, preview = false) {
   for (const el of template.elements || []) {
     if (el.visible === false) continue;
     const style = elementStyle(el);
-    if (el.type === 'rect' || el.type === 'colorbar' || el.type === 'strip') {
-      parts.push(`<div style="${style};background:${esc(el.fill || '#e2e8f0')};border:${Number(el.borderWidth) || 0}px solid ${esc(el.borderColor || '#111827')};border-radius:${Number(el.radius) || 0}px"></div>`);
+    if (['rect', 'colorbar', 'strip', 'ellipse'].includes(el.type)) {
+      const s = shapeProps(el);
+      const bg = s.fill ? withOpacity(s.fill, s.fillOpacity) : 'transparent';
+      const radius = el.type === 'ellipse' ? '50%' : `${s.radius}px`;
+      parts.push(`<div style="${style};background:${esc(bg)};border:${s.strokeWidth}px solid ${esc(s.strokeColor)};border-radius:${radius}"></div>`);
       continue;
     }
-    if (el.type === 'divider') {
-      parts.push(`<div style="${style};height:0;border-top:${Math.max(0.25, Number(el.thickness) || 1)}px solid ${esc(el.color || '#111827')}"></div>`);
+    if (el.type === 'divider' || el.type === 'line') {
+      const s = shapeProps(el);
+      parts.push(`<div style="${style};height:0;border-top:${Math.max(0.25, s.strokeWidth || 1)}px solid ${esc(s.strokeColor)}"></div>`);
       continue;
     }
     if (el.type === 'productImage' || el.type === 'logo' || el.type === 'image' || el.type === 'cert') {
@@ -412,4 +443,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, productValue, labelLineHeight };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, productValue, labelLineHeight, shapeProps, withOpacity, SHAPE_TYPES };
