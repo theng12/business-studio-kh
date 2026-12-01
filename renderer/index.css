@@ -13468,3 +13468,10 @@ tr.is-retired { opacity: 0.6; }
    state) but must actually hide — the author `.form-grid` display rule would
    otherwise beat the UA `[hidden]` rule. */
 .product-editor__body [hidden] { display: none; }
+
+/* 0.1.129 (owner): no spinner arrows on number fields — the arrows invite
+   misclicks. Product-page number fields are text inputs via numberField(); this
+   is the safety net for any remaining type=number elsewhere. */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }

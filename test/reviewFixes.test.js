@@ -244,10 +244,13 @@ test('search: LIKE wildcards are literal, U+2060 / U+00AD are invisible, queries
   assert.doesNotMatch(src, /LIKE \? COLLATE NOCASE/);
 });
 
-test('company switch with a half-typed new product says it was discarded', () => {
+test('leaving a half-typed product asks to discard it (in-app), for a new and an existing product', () => {
   const form = read('renderer/modules/ProductLibrary/ProductForm.jsx');
-  assert.match(form, /if \(!isCreating\) return undefined;\s*return registerCompanySwitchFlusher\(/);
-  assert.match(form, /Unsaved new product discarded/);
+  assert.match(form, /const confirmLeave = useCallback\(/);
+  assert.match(form, /Discard unsaved changes\?/);
+  assert.match(form, /newProductDraftHasContent\(next\)/);
+  assert.match(form, /registerCompanySwitchFlusher\(confirmLeave\)/);
+  assert.doesNotMatch(form, /window\.prompt\(/);
 });
 
 /* ── 10. the rule file says what auto-match does now ────────────────── */

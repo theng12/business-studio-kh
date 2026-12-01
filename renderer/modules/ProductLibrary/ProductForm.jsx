@@ -18,6 +18,7 @@ import { ConnImg } from '../../components/ConnImg.jsx';
 import { entryIdsFrom, undoImageDeletes, undoProductDeletes } from './undoDelete.js';
 import { importableImageFiles, extOfImageFile, pasteTargetIsTextField } from './imageDrop.js';
 import { PageHeader } from '../../components/PageHeader.jsx';
+import { numberField } from '../../lib/numberField.js';
 import {
   BARCODE_FORMATS, GS1_PREFIXES, generateUnusedBarcode, isValidEan13, isValidUpca,
 } from './barcodeGen.mjs';
@@ -213,6 +214,10 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   const [saving, setSaving] = useState(false);
   const [saveState, setSaveState] = useState('saved');
   const [savedAt, setSavedAt] = useState(null);
+  /* 0.1.129 (owner): the product page saves deliberately, not on autosave.
+   * This holds the last saved/loaded form snapshot; a current form that differs
+   * is shown as "Unsaved changes" and asks before it is discarded on leave. */
+  const baselineRef = useRef(null);
   const autoSaveTimer = useRef(null);
   /** The un-written autosave payload, retained until acknowledged, including a failed navigation flush. */
   const autoSavePayload = useRef(null);
@@ -340,24 +345,34 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     }
     await saveQueue.current?.flush(() => autoSavePayload.current);
   }, [addToast]);
-  useEffect(() => registerCompanySwitchFlusher(flushOwed), [flushOwed]);
-  /* A NEW product is not created until its first Save, so a company switch
-   * while one is half-typed drops it with the panel. Say so instead of
-   * letting it vanish silently. */
+  /* 0.1.129 (owner): deliberate save — no autosave. Leaving (Close, switching
+   * product, switching company) with edits asks before discarding them, in-app.
+   * These flushers run before the Library/sidebar changes anything; throwing
+   * aborts the leave. */
   const latestForm = useRef(form);
   latestForm.current = form;
-  useEffect(() => {
-    if (!isCreating) return undefined;
-    return registerCompanySwitchFlusher(async () => {
-      if (newProductDraftHasContent(latestForm.current)) {
-        addToast('Unsaved new product discarded — it was never saved, so the company switch closed it.', 'info');
-      }
+  const confirmLeave = useCallback(async () => {
+    const next = latestForm.current;
+    const dirtyNow = activeProductIdRef.current
+      ? (baselineRef.current != null && JSON.stringify(next) !== baselineRef.current)
+      : newProductDraftHasContent(next);
+    if (!dirtyNow) return;
+    const ok = await confirm({
+      title: 'Discard unsaved changes?',
+      message: activeProductIdRef.current
+        ? "This product has changes you haven't saved. Leaving now discards them."
+        : 'This new product has not been created yet. Leaving now discards it.',
+      detail: 'Press Save first if you want to keep them.',
+      danger: true,
+      confirmLabel: 'Discard',
     });
-  }, [isCreating, addToast]);
+    if (!ok) throw new Error('Unsaved changes kept.');
+  }, []);
+  useEffect(() => registerCompanySwitchFlusher(confirmLeave), [confirmLeave]);
   useEffect(() => {
-    onRegisterFlush?.(flushOwed);
+    onRegisterFlush?.(confirmLeave);
     return () => onRegisterFlush?.(null);
-  }, [flushOwed, onRegisterFlush]);
+  }, [confirmLeave, onRegisterFlush]);
 
   useEffect(() => {
     selectionGen.current += 1;
@@ -373,8 +388,10 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       const stored = (listed || []).find((p) => p.id === product.id)
         || (allProducts || []).find((p) => p.id === product.id);
       const source = stored && Number(stored.updatedAt) > Number(product.updatedAt) ? stored : product;
+      const initialForm = productToForm(source);
       skipNextAutoSave.current = true;
-      setForm(productToForm(source));
+      setForm(initialForm);
+      baselineRef.current = JSON.stringify(initialForm);
       lastSavedUpdatedAt.current = source.updatedAt ?? null;
       saveQueue.current = makeSaveQueue(product.id, gen, source.updatedAt);
       autoSavePayload.current = null;
@@ -389,6 +406,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       saveQueue.current = null;
       autoSavePayload.current = null;
       setForm(emptyForm());
+      baselineRef.current = null;
       setImages([]);
       setActiveProductId(null);
       activeProductIdRef.current = null;
@@ -530,6 +548,13 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         const c = await createCategory({ name });
         setForm((f) => ({ ...f, categoryId: c.id }));
         addToast(`Category "${c.name}" added`, 'success');
+      } else if (pending.kind === 'supplier') {
+        // Same path the Suppliers module uses; then select the new supplier.
+        if (!activeCompanyId) throw new Error('Select a company first');
+        const s = await window.api.suppliers.create({ companyId: activeCompanyId, name });
+        setSuppliers((list) => [...list, s].sort((a, b) => a.name.localeCompare(b.name)));
+        setForm((f) => ({ ...f, supplierId: s.id }));
+        addToast(`Supplier "${s.name}" added`, 'success');
       } else if (pending.kind === 'subcategory') {
         // A subcategory is a category row under the chosen category.
         const c = await createCategory({ name, parentId: form.categoryId || null });
@@ -559,6 +584,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       color_finish: 'New color / finish',
       unit: 'New unit',
       country: 'New country',
+      supplier: 'New supplier name',
     }[kind] ?? 'New option';
     return (
       <div className="field__row pf-inline-create">
@@ -629,9 +655,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       setSkuError('SKU is required');
       return;
     }
-    // Save writes the same payload the debounce would, so it supersedes it —
-    // leaving the timer armed meant a second write right behind this one, sent
-    // with the token this one is about to replace (a CONFLICT).
+    // Deliberate save: capture what is being persisted; on success this becomes
+    // the baseline, so a keystroke typed during the save stays "Unsaved".
+    const snapshot = JSON.stringify(form);
     clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = null;
     const gen = selectionGen.current;
@@ -649,15 +675,22 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         setActiveProductId(created.id);
         activeProductIdRef.current = created.id;
         lastSavedUpdatedAt.current = created.updatedAt ?? null;
+        baselineRef.current = snapshot;
         saveQueue.current = makeSaveQueue(created.id, gen, created.updatedAt);
         setSaveState('saved');
         setSavedAt(Date.now());
         setSkuError(null);
       } else {
-        autoSavePayload.current ??= { id, payload: buildPayload() };
+        // Deliberate save always sends the CURRENT form (never a stale draft
+        // left by an earlier failed attempt).
+        autoSavePayload.current = { id, payload: buildPayload() };
         try {
           await flushOwed();
-          if (current()) addToast(`Saved ${form.sku}`, 'success');
+          if (current()) {
+            baselineRef.current = snapshot;
+            setSaveState('saved');
+            addToast(`Saved ${form.sku}`, 'success');
+          }
         } catch (err) {
           const conflict = parseConflictError(err);
           if (!conflict) throw err;
@@ -668,9 +701,11 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             const fresh = await window.api.products.get(id);
             if (!fresh) throw new Error('This product was removed. Your draft is still here.', { cause: err });
             if (!current()) return;
+            const freshForm = productToForm(fresh);
             skipNextAutoSave.current = true;
             autoSavePayload.current = null;
-            setForm(productToForm(fresh));
+            setForm(freshForm);
+            baselineRef.current = JSON.stringify(freshForm);
             lastSavedUpdatedAt.current = fresh.updatedAt ?? null;
             saveQueue.current.setRevision(fresh.updatedAt);
             conflictToasted.current = false;
@@ -681,7 +716,11 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             // Explicit owner choice is the only path that omits the token.
             autoSavePayload.current.overwriteOnce = true;
             await flushOwed();
-            if (current()) addToast(`Overwrote ${form.sku}`, 'success');
+            if (current()) {
+              baselineRef.current = snapshot;
+              setSaveState('saved');
+              addToast(`Overwrote ${form.sku}`, 'success');
+            }
           } else setSaveState('dirty');
         }
       }
@@ -696,25 +735,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     }
   }
 
-  // Existing products auto-save after 500ms of quiet typing. The explicit
-  // Save button remains and writes the same payload for deliberate commits.
-  useEffect(() => {
-    if (isEmpty || isCreate || !activeProductId) return undefined;
-    if (skipNextAutoSave.current) { skipNextAutoSave.current = false; return undefined; }
-    clearTimeout(autoSaveTimer.current);
-    setSaveState('dirty');
-    autoSavePayload.current = { id: activeProductId, payload: buildPayload() };
-    autoSaveTimer.current = setTimeout(() => {
-      const owed = autoSavePayload.current;
-      if (owed?.payload.sku.trim()) saveQueue.current?.enqueue(owed);
-    }, 500);
-    return () => clearTimeout(autoSaveTimer.current);
-    // Form is the intentional trigger; the store actions are stable.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form]);
-
-  // All authorized exits await the flusher before unmounting. Cleanup only
-  // disarms the debounce: a rejected write must never be silently discarded.
+  // 0.1.129 (owner): no autosave on the product page — a typo must not save
+  // itself. Edits stay in local state; the header Save (or ⌘S) commits them.
+  // Leaving with edits is guarded by `confirmLeave` registered above.
   useEffect(() => () => clearTimeout(autoSaveTimer.current), []);
 
   /**
@@ -1422,6 +1445,11 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     ['custom', 'Custom fields'],
   ];
   const pageTitle = isCreate ? 'New product' : (form.name?.trim() || form.sku?.trim() || 'Product');
+  // 0.1.129: deliberate save — "Unsaved changes" while the form differs from
+  // the last saved/loaded snapshot (a new product: once anything is typed).
+  const dirty = isCreate
+    ? newProductDraftHasContent(form)
+    : baselineRef.current != null && JSON.stringify(form) !== baselineRef.current;
   const customEntries = Object.entries(form.customFields ?? {});
 
   if (isEmpty) {
@@ -1470,7 +1498,10 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         backTo={{ label: 'Product Library', onClick: onClose }}
         actions={(
           <>
-            {!isCreate ? <SaveStatus state={saveState} savedAt={savedAt} /> : null}
+            <SaveStatus
+              state={isCreate ? (dirty ? 'dirty' : 'idle') : (saving ? 'saving' : dirty ? 'dirty' : saveState)}
+              savedAt={savedAt}
+            />
             {!isCreate && product?.updatedAt ? (
               <button
                 type="button"
@@ -1661,7 +1692,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             <Field label="Retail price">
               {({ id }) => (
                 <div className="price-row">
-                  <Input id={id} type="number" step="any" value={form.priceRetail} onChange={setField('priceRetail')} placeholder="0.00" />
+                  <Input id={id} {...numberField({ step: 0.01, min: 0 })} value={form.priceRetail} onChange={setField('priceRetail')} placeholder="0.00" />
                   <Select
                     value={form.priceRetailCurrency || 'USD'}
                     onChange={(e) => setForm((f) => ({ ...f, priceRetailCurrency: e.target.value }))}
@@ -1677,7 +1708,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             <Field label="Wholesale price">
               {({ id }) => (
                 <div className="price-row">
-                  <Input id={id} type="number" step="any" value={form.priceWholesale} onChange={setField('priceWholesale')} placeholder="0.00" />
+                  <Input id={id} {...numberField({ step: 0.01, min: 0 })} value={form.priceWholesale} onChange={setField('priceWholesale')} placeholder="0.00" />
                   <Select
                     value={form.priceWholesaleCurrency || 'USD'}
                     onChange={(e) => setForm((f) => ({ ...f, priceWholesaleCurrency: e.target.value }))}
@@ -1698,8 +1729,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                     <div className="price-row">
                       <Input
                         id={id}
-                        type="number"
-                        step="any"
+                        {...numberField({ step: 0.01, min: 0 })}
                         value={cur.amount ?? ''}
                         placeholder="0.00"
                         onChange={(e) => setForm((f) => ({
@@ -1747,15 +1777,24 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             </Field>
 
             <Field label="Default supplier">
-              {({ id }) => (
-                <Select id={id} value={form.supplierId} onChange={setField('supplierId')}>
-                  <option value="">— none —</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}{s.status === 'archived' ? ' (archived)' : ''}
-                    </option>
-                  ))}
-                </Select>
+              {({ id }) => inlineCreateField('supplier') ?? (
+                <div className="field__row">
+                  <SearchableSelect
+                    id={id}
+                    value={form.supplierId || ''}
+                    options={suppliers}
+                    getLabel={(s) => s.name}
+                    getValue={(s) => s.id}
+                    getSecondary={(s) => (s.status === 'archived' ? 'archived' : null)}
+                    onChange={(v) => setForm((f) => ({ ...f, supplierId: v }))}
+                    emptyLabel="— none —"
+                    emptyValue=""
+                    placeholder="Pick a supplier"
+                  />
+                  <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'supplier', name: '' })} title="Create new supplier" aria-label="Create new supplier">
+                    +
+                  </button>
+                </div>
               )}
             </Field>
 
@@ -1768,23 +1807,23 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             </Field>
 
             <Field label="Units per carton">
-              {({ id }) => <Input id={id} type="number" min="0" step="1" value={form.cartonQty} onChange={setField('cartonQty')} />}
+              {({ id }) => <Input id={id} {...numberField({ step: 1, min: 0, allowDecimal: false })} value={form.cartonQty} onChange={setField('cartonQty')} />}
             </Field>
 
             <Field label="Carton W (cm)">
-              {({ id }) => <Input id={id} type="number" min="0" step="0.1" value={form.cartonWCm} onChange={setField('cartonWCm')} />}
+              {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonWCm} onChange={setField('cartonWCm')} />}
             </Field>
 
             <Field label="Carton H (cm)">
-              {({ id }) => <Input id={id} type="number" min="0" step="0.1" value={form.cartonHCm} onChange={setField('cartonHCm')} />}
+              {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonHCm} onChange={setField('cartonHCm')} />}
             </Field>
 
             <Field label="Carton D (cm)">
-              {({ id }) => <Input id={id} type="number" min="0" step="0.1" value={form.cartonDCm} onChange={setField('cartonDCm')} />}
+              {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonDCm} onChange={setField('cartonDCm')} />}
             </Field>
 
             <Field label="Weight per unit (kg)">
-              {({ id }) => <Input id={id} type="number" min="0" step="0.001" value={form.weightPerUnitKg} onChange={setField('weightPerUnitKg')} />}
+              {({ id }) => <Input id={id} {...numberField({ step: 0.001, min: 0 })} value={form.weightPerUnitKg} onChange={setField('weightPerUnitKg')} />}
             </Field>
 
             <Field label="Reorder point">
@@ -1796,7 +1835,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             </Field>
 
             <Field label="Stock on hand" hint="How many you have now. Leave blank if you don't count it.">
-              {({ id }) => <Input id={id} type="number" step="any" value={form.stockQty} onChange={setField('stockQty')} placeholder="e.g. 24" />}
+              {({ id }) => <Input id={id} {...numberField({ step: 1, min: 0 })} value={form.stockQty} onChange={setField('stockQty')} placeholder="e.g. 24" />}
             </Field>
 
             <Field label="Variant attributes">
