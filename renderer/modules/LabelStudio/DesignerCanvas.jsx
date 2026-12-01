@@ -64,7 +64,7 @@ function capturePointer(e) {
  */
 export function DesignerCanvas({
   template, elements, selectedIds, setElements, commit, onSelect,
-  zoom, onZoomChange, snap, onSnapChange, sample, onAction,
+  zoom, onZoomChange, snap, onSnapChange, sample, onAction, onCanvasChange,
 }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
@@ -86,6 +86,67 @@ export function DesignerCanvas({
   const canvasW = template.widthMm * pxPerMm;
   const canvasH = template.heightMm * pxPerMm;
   const ordered = useMemo(() => inPaintOrder(elements), [elements]);
+
+  /* Designer workspace settings live on the template (template.canvas) so they
+   * save with it and travel to another Mac. A template written before they
+   * existed has none and gets the defaults: 1 mm grid, no guides, no bleed,
+   * no safe area. */
+  const canvasCfg = template.canvas && typeof template.canvas === 'object' ? template.canvas : {};
+  const guideLines = useMemo(() => (Array.isArray(canvasCfg.guides) ? canvasCfg.guides : []), [canvasCfg.guides]);
+  const gridMm = Number(canvasCfg.gridMm) > 0 ? Number(canvasCfg.gridMm) : 1;
+  const bleedMm = Math.max(0, Number(canvasCfg.bleedMm) || 0);
+  const safeAreaMm = Math.max(0, Number(canvasCfg.safeAreaMm) || 0);
+  const setCanvasCfg = useCallback((patch) => onCanvasChange?.(patch), [onCanvasChange]);
+
+  /* A guide being dragged from a ruler (index null) or moved (index set).
+   * It lives in local state until the pointer is released, so one drag is one
+   * saved change, not one per pixel. */
+  const [guideDrag, setGuideDrag] = useState(null);
+
+  const startGuideDrag = useCallback((e, axis, index = null) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    capturePointer(e);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const at = (ev) => (axis === 'x' ? (ev.clientX - rect.left) / pxPerMm : (ev.clientY - rect.top) / pxPerMm);
+    setGuideDrag({ axis, value: snapMm(at(e), true, gridMm), index });
+    const onMove = (ev) => setGuideDrag({ axis, value: snapMm(at(ev), true, gridMm), index });
+    const onUp = (ev) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      const value = snapMm(at(ev), true, gridMm);
+      const inside = axis === 'x'
+        ? value >= 0 && value <= template.widthMm
+        : value >= 0 && value <= template.heightMm;
+      const next = [...guideLines];
+      if (index == null) {
+        if (inside) next.push({ axis, value });
+      } else if (inside) {
+        next[index] = { axis, value };
+      } else {
+        next.splice(index, 1);   // dragged off the label: the guide is gone
+      }
+      setGuideDrag(null);
+      setCanvasCfg({ guides: next });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }, [pxPerMm, gridMm, guideLines, template.widthMm, template.heightMm, setCanvasCfg]);
+
+  const removeGuide = useCallback((index) => {
+    setCanvasCfg({ guides: guideLines.filter((_, i) => i !== index) });
+  }, [guideLines, setCanvasCfg]);
+
+  /* Millimetre marks every 10 mm on each ruler. */
+  const rulerMarks = (upTo) => {
+    const marks = [];
+    for (let mm = 0; mm <= upTo + 0.001; mm += 10) marks.push(Math.round(mm));
+    return marks;
+  };
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -195,14 +256,21 @@ export function DesignerCanvas({
       onSelect(toggleSelected(selectedIds, element.id));
       return;
     }
-    // What the gesture moves: the whole selection when this element is already
-    // part of one (or is being shift-added to it), otherwise just this element.
+    // What the gesture moves: a grouped element brings its whole group, the
+    // whole selection when this element is already part of one (or is being
+    // shift-added to it), otherwise just this element.
+    const groupIds = element.groupId
+      ? elements.filter((el) => el.groupId === element.groupId).map((el) => el.id)
+      : [];
     let moveIds;
     if (additive) {
-      moveIds = [...selectedIds, element.id];   // shift-add and drag the group
+      moveIds = Array.from(new Set([...selectedIds, element.id, ...groupIds]));   // shift-add and drag the group
       onSelect(moveIds);
     } else if (wasSelected && selectedIds.length > 1) {
       moveIds = selectedIds;                    // plain click keeps the group
+    } else if (groupIds.length > 1) {
+      moveIds = groupIds;                       // a grouped element moves as one
+      onSelect(moveIds);
     } else {
       moveIds = [element.id];                   // plain click on an unselected box
       onSelect(moveIds);
@@ -222,11 +290,11 @@ export function DesignerCanvas({
 
       if (movers.length === 1) {
         const init = initials.get(element.id);
-        let x = Math.max(0, snapMm(init.x + dx, snap));
-        let y = Math.max(0, snapMm(init.y + dy, snap));
-        const guided = smartGuides({ x, y, width: element.width, height: element.height }, others);
-        x = snapMm(guided.x, snap);
-        y = snapMm(guided.y, snap);
+        let x = Math.max(0, snapMm(init.x + dx, snap, gridMm));
+        let y = Math.max(0, snapMm(init.y + dy, snap, gridMm));
+        const guided = smartGuides({ x, y, width: element.width, height: element.height }, others, SNAP_GUIDE_MM, guideLines);
+        x = snapMm(guided.x, snap, gridMm);
+        y = snapMm(guided.y, snap, gridMm);
         setGuides(guided.guides);
         patchElement(element.id, { x, y });
       } else {
@@ -234,7 +302,7 @@ export function DesignerCanvas({
         setGuides([]);
         patchMany(movers.map((m) => {
           const init = initials.get(m.id);
-          return { id: m.id, patch: { x: Math.max(0, snapMm(init.x + dx, snap)), y: Math.max(0, snapMm(init.y + dy, snap)) } };
+          return { id: m.id, patch: { x: Math.max(0, snapMm(init.x + dx, snap, gridMm)), y: Math.max(0, snapMm(init.y + dy, snap, gridMm)) } };
         }));
       }
     };
@@ -248,7 +316,7 @@ export function DesignerCanvas({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
-  }, [elements, selectedIds, onSelect, clientToMm, snap, patchElement, patchMany, commit, isPanGesture]);
+  }, [elements, selectedIds, onSelect, clientToMm, snap, gridMm, guideLines, patchElement, patchMany, commit, isPanGesture]);
 
   /* ── resize one element ───────────────────────────────────────────── */
   const startResize = useCallback((e, element, dir) => {
@@ -496,6 +564,32 @@ export function DesignerCanvas({
         onPointerDown={onStagePointerDown}
         style={{ backgroundImage: 'repeating-conic-gradient(rgba(15,23,42,.05) 0% 25%, transparent 25% 50%)', backgroundSize: '16px 16px' }}
       >
+        <div className="ld-canvas-frame" style={{ width: canvasW, height: canvasH }}>
+          {/* Millimetre rulers. Dragging off one pulls a guide onto the label;
+              dragging a guide back onto either ruler removes it. */}
+          <div
+            className="ld-ruler ld-ruler--x"
+            style={{ width: canvasW }}
+            title="Drag down from here to add a vertical guide"
+            onPointerDown={(e) => startGuideDrag(e, 'x')}
+          >
+            {rulerMarks(template.widthMm).map((mm) => <span key={mm} style={{ left: mm * pxPerMm }}>{mm}</span>)}
+          </div>
+          <div
+            className="ld-ruler ld-ruler--y"
+            style={{ height: canvasH }}
+            title="Drag right from here to add a horizontal guide"
+            onPointerDown={(e) => startGuideDrag(e, 'y')}
+          >
+            {rulerMarks(template.heightMm).map((mm) => <span key={mm} style={{ top: mm * pxPerMm }}>{mm}</span>)}
+          </div>
+          {bleedMm > 0 ? (
+            <div
+              className="ld-bleed"
+              title={`${bleedMm} mm bleed beyond the cut edge — this much extra must print for trimming`}
+              style={{ left: -bleedMm * pxPerMm, top: -bleedMm * pxPerMm, width: canvasW + bleedMm * pxPerMm * 2, height: canvasH + bleedMm * pxPerMm * 2 }}
+            />
+          ) : null}
         <div
           ref={canvasRef}
           className="ld-canvas"
@@ -517,9 +611,16 @@ export function DesignerCanvas({
             backgroundImage: snap && !exact
               ? 'linear-gradient(to right, rgba(15,23,42,.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(15,23,42,.05) 1px, transparent 1px)'
               : undefined,
-            backgroundSize: snap && !exact ? `${pxPerMm}px ${pxPerMm}px` : undefined,
+            backgroundSize: snap && !exact ? `${pxPerMm * gridMm}px ${pxPerMm * gridMm}px` : undefined,
           }}
         >
+          {safeAreaMm > 0 ? (
+            <div
+              className="ld-safe-area"
+              title={`${safeAreaMm} mm safe area — keep text and barcodes inside it`}
+              style={{ left: safeAreaMm * pxPerMm, top: safeAreaMm * pxPerMm, width: canvasW - safeAreaMm * pxPerMm * 2, height: canvasH - safeAreaMm * pxPerMm * 2 }}
+            />
+          ) : null}
           {exact && exactHtml ? (
             <iframe
               title="Exact label preview"
@@ -597,6 +698,25 @@ export function DesignerCanvas({
               }}
             />
           ) : null}
+
+          {/* The user's own guides, over everything, draggable. A live drag is
+              drawn by the same element from local state. */}
+          {(guideDrag && guideDrag.index == null ? [...guideLines, guideDrag] : guideLines).map((g, i) => {
+            const live = guideDrag?.index === i || (guideDrag?.index == null && i === guideLines.length);
+            return (
+              <div
+                key={`ug-${g.axis}-${i}`}
+                className={`ld-guide ld-guide--user ld-guide--${g.axis}${live ? ' is-dragging' : ''}`}
+                style={g.axis === 'x'
+                  ? { left: g.value * pxPerMm - 2, top: 0, width: 5, height: canvasH }
+                  : { top: g.value * pxPerMm - 2, left: 0, height: 5, width: canvasW }}
+                title={`Guide at ${Number(g.value).toFixed(1)} mm — drag to move, double-click to remove`}
+                onPointerDown={(e) => startGuideDrag(e, g.axis, guideDrag?.index == null && i === guideLines.length ? null : i)}
+                onDoubleClick={() => { if (i < guideLines.length) removeGuide(i); }}
+              />
+            );
+          })}
+        </div>
         </div>
       </div>
 

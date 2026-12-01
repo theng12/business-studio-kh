@@ -10,7 +10,7 @@ import { parseConflictError, resolveSaveConflict } from '../../components/Confli
 import { DesignerCanvas } from './DesignerCanvas.jsx';
 import { DesignerLayers } from './DesignerLayers.jsx';
 import { useDesignerHistory } from './useDesignerHistory.js';
-import { alignPatches, aspectLockedFor, aspectPatch, distributePatches, normalizeElements, rotateBy } from './designerGeometry.js';
+import { alignPatches, aspectLockedFor, aspectPatch, distributePatches, normalizeElements, rotateBy, rotateSelection } from './designerGeometry.js';
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { FontFamilyPicker } from '../OverlayStudio/FontFamilyPicker.jsx';
 import { isLineType, shapeProps } from './shapeStyle.js';
@@ -70,9 +70,17 @@ function editableTemplate(template, expectedUpdatedAt) {
     heightMm: template.heightMm,
     backgroundColor: template.backgroundColor,
     elements: template.elements,
+    // Designer workspace settings — omitted when the template has none, so an
+    // older one is never sent a null that would wipe it.
+    ...(template.canvas && typeof template.canvas === 'object' ? { canvas: template.canvas } : {}),
     ...(expectedUpdatedAt == null ? {} : { expectedUpdatedAt }),
   };
 }
+
+/* ⌘C / ⌘V within one designer session: the copied elements, detached from the
+ * template (a pasted copy is a new object with its own id, and leaves any
+ * group it was in). */
+let elementClipboard = [];
 
 /* UI pass, 2026-10: the house card (docs/UI_GUIDE.md) — preview, then name +
  * size, then Open (primary) · Duplicate · Delete (danger, pushed to the end).
@@ -158,10 +166,22 @@ function ImageResolutionHint({ element, sample }) {
   );
 }
 
-function Inspector({ element, selectionCount = 0, priceGroups = [], sample, onChange, onFieldFocus, onRemove, onPickImage, onDuplicate, onLayer }) {
+function Inspector({
+  element, selectionCount = 0, selectionElements = [], priceGroups = [], sample,
+  onChange, onChangeShared, onFieldFocus, onRemove, onPickImage, onDuplicate, onLayer,
+  onGroup, onUngroup, onRotate,
+}) {
   if (!element && selectionCount > 1) {
-    // v0.1.64: with several elements selected the single-element form would be a
-    // lie. Say what is selected and point at the tools that act on a group.
+    // With several elements selected the single-element form would be a lie.
+    // It shows one property at a time across the whole selection instead, plus
+    // the actions that only make sense for more than one element.
+    const sel = Array.isArray(selectionElements) ? selectionElements : [];
+    const textLike = sel.length > 0 && sel.every((el) => !NON_TEXT_TYPES.includes(el.type));
+    // The shared value when every selected element agrees, else blank "Mixed".
+    const common = (key) => {
+      const values = new Set(sel.map((el) => (key === 'rotation' ? Number(el.rotation) || 0 : el[key])));
+      return values.size === 1 ? [...values][0] : undefined;
+    };
     return (
       <aside className="studio-inspector">
         <div className="inspector-title">
@@ -169,14 +189,29 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], sample, onCh
           <Button variant="danger" size="sm" onClick={onRemove}>Remove</Button>
         </div>
         <p className="ld-inspector-note">
-          Drag any of them to move the whole selection. The dashed box around them resizes all of
-          them together. Use the align and spread buttons above, or the Layers list, to pick one.
+          Drag any of them to move the whole selection. A change below applies to every selected
+          element; a blank box means they differ.
         </p>
         <div className="inspector-actions">
           <Button variant="ghost" onClick={onDuplicate}>Duplicate</Button>
           <Button variant="ghost" onClick={() => onLayer(1)}>Bring front</Button>
           <Button variant="ghost" onClick={() => onLayer(-1)}>Send back</Button>
         </div>
+        <div className="inspector-actions">
+          <Button variant="ghost" onClick={onGroup}>Group</Button>
+          <Button variant="ghost" onClick={onUngroup}>Ungroup</Button>
+          <Button variant="ghost" onClick={() => onRotate(90)}>Rotate 90°</Button>
+        </div>
+        <div className="inspector-grid">
+          <label>Rotation<NumberField min={-180} max={180} value={common('rotation') ?? ''} placeholder="Mixed" onCommit={(v) => onChangeShared({ rotation: v }, 'rotation')} /></label>
+          {textLike ? <label>Font size<NumberField min={1} max={200} step="0.5" value={common('fontSize') ?? ''} placeholder="Mixed" onCommit={(v) => onChangeShared({ fontSize: v }, 'fontSize')} /></label> : null}
+        </div>
+        {textLike ? <div className="inspector-grid">
+          <label>Colour<Input type="color" value={sel[0]?.color || '#111827'} onChange={(e) => onChangeShared({ color: e.target.value }, 'color')} /></label>
+          <label>Align<Select value={common('align') || 'left'} onChange={(e) => onChangeShared({ align: e.target.value }, 'align')}><option>left</option><option>center</option><option>right</option></Select></label>
+          <label>Weight<Select value={String(common('fontWeight') || 400)} onChange={(e) => onChangeShared({ fontWeight: Number(e.target.value) }, 'fontWeight')}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label>
+          <label>Vertical align<Select value={common('verticalAlign') || 'center'} onChange={(e) => onChangeShared({ verticalAlign: e.target.value }, 'verticalAlign')}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
+        </div> : null}
       </aside>
     );
   }
@@ -422,6 +457,12 @@ export function LabelTemplates() {
   useEffect(() => registerCompanySwitchFlusher(flushPending), [flushPending]);
   const change = useCallback((patch) => { if (companySwitching) return; remoteSeq.current += 1; const next = { ...draft, ...patch }; setDraft(next); latest.current = next; dirty.current = true; setSaveState('dirty'); clearTimeout(timer.current); timer.current = setTimeout(() => save(next), 550); }, [companySwitching, draft, save]);
   const changeElement = useCallback((id, patch) => { change({ elements: draft.elements.map((x) => x.id === id ? { ...x, ...patch } : x) }); }, [draft, change]);
+  /* The designer's workspace settings (guides, grid, bleed, safe area) travel
+   * with the template. Guides are a view aid, so they do not enter undo. */
+  const changeCanvas = useCallback((patch) => {
+    if (!draft) return;
+    change({ canvas: { ...(draft.canvas && typeof draft.canvas === 'object' ? draft.canvas : {}), ...patch } });
+  }, [draft, change]);
   /* Inspector edits are undoable. The first change to a field after it gains
    * focus records the pre-edit elements; the rest of that edit (each keystroke
    * in "Font size", a colour-picker drag) folds into the same step. Focusing
@@ -508,6 +549,65 @@ export function LabelTemplates() {
       ? { ...el, x: Math.max(0, el.x + dx), y: Math.max(0, el.y + dy) }
       : el)));
   }
+  function copySelection() {
+    if (!draft || !selectedIds.length) return;
+    // A copied group stays a group when pasted, but a fresh id: the copy must
+    // not join (and drag with) the original.
+    elementClipboard = draft.elements
+      .filter((el) => selectedIds.includes(el.id))
+      .map((el) => {
+        const { groupId, ...rest } = el;
+        return groupId ? { ...rest, _wasGrouped: true } : rest;
+      });
+  }
+  function pasteSelection() {
+    if (!draft || !elementClipboard.length) return;
+    history.push(draft.elements);
+    const stamp = Date.now();
+    const groupId = `g-${stamp}`;
+    const copies = elementClipboard.map((el, i) => {
+      const { _wasGrouped, ...rest } = el;
+      return {
+        ...rest,
+        id: `${el.type || 'element'}-${stamp}-${i}`,
+        x: Math.max(0, (Number(el.x) || 0) + 2),
+        y: Math.max(0, (Number(el.y) || 0) + 2),
+        ...(_wasGrouped ? { groupId } : {}),
+      };
+    });
+    setElements([...draft.elements, ...copies]);
+    setSelectedIds(copies.map((c) => c.id));
+  }
+  function groupSelection() {
+    if (!draft || selectedIds.length < 2) return;
+    history.push(draft.elements);
+    const groupId = `g-${Date.now()}`;
+    setElements(draft.elements.map((el) => (selectedIds.includes(el.id) ? { ...el, groupId } : el)));
+  }
+  function ungroupSelection() {
+    if (!draft) return;
+    history.push(draft.elements);
+    setElements(draft.elements.map((el) => {
+      if (!selectedIds.includes(el.id) || !el.groupId) return el;
+      const { groupId, ...rest } = el;
+      return rest;
+    }));
+  }
+  /** Turn the whole selection about its centre — a group rotates as one. */
+  function rotateSelectionBy(deg) {
+    if (!draft || !selectedIds.length) return;
+    history.push(draft.elements);
+    const patches = rotateSelection(draft.elements.filter((el) => selectedIds.includes(el.id)), deg);
+    const byId = new Map(patches.map((p) => [p.id, p.patch]));
+    setElements(draft.elements.map((el) => (byId.has(el.id) ? { ...el, ...byId.get(el.id) } : el)));
+  }
+  /* One property across the whole selection: one undo step per field edit. */
+  function changeSelection(patch, key = Object.keys(patch).join(',')) {
+    if (!draft || selectedIds.length < 2) return;
+    const editKey = `selection:${key}`;
+    if (inspectorEditKey.current !== editKey) { history.push(draft.elements); inspectorEditKey.current = editKey; }
+    setElements(draft.elements.map((el) => (selectedIds.includes(el.id) ? { ...el, ...patch } : el)));
+  }
   function alignSelection(mode, inLabel = false) {
     if (!selectedIds.length) return;
     history.push(draft.elements);
@@ -592,9 +692,12 @@ export function LabelTemplates() {
       if ((meta && e.key.toLowerCase() === 'y') || (meta && e.shiftKey && e.key.toLowerCase() === 'z')) { e.preventDefault(); return redo(); }
       if (meta && e.key.toLowerCase() === 'd') { e.preventDefault(); return duplicateElement(); }
       if (meta && e.key.toLowerCase() === 'a') { e.preventDefault(); return setSelectedIds(el.elements.map((x) => x.id)); }
+      if (meta && e.key.toLowerCase() === 'c') { e.preventDefault(); return copySelection(); }
+      if (meta && e.key.toLowerCase() === 'v') { e.preventDefault(); return pasteSelection(); }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return removeElements(); }
       if (e.key === 'Escape') { setSelectedIds([]); return undefined; }
-      const step = e.shiftKey ? 0.1 : 1;
+      // Alt is the coarse step (10 mm), Shift the fine one (0.1 mm).
+      const step = e.altKey ? 10 : e.shiftKey ? 0.1 : 1;
       if (e.key === 'ArrowLeft') { e.preventDefault(); return nudge(-step, 0); }
       if (e.key === 'ArrowRight') { e.preventDefault(); return nudge(step, 0); }
       if (e.key === 'ArrowUp') { e.preventDefault(); return nudge(0, -step); }
@@ -687,6 +790,24 @@ export function LabelTemplates() {
             <NumberField aria-label="Label height (mm)" min={5} max={500} step="0.5" value={draft.heightMm} onCommit={(v) => change({ heightMm: v })} />
             <span>mm</span>
             <Input type="color" aria-label="Label background colour" title="Label background colour" value={draft.backgroundColor} onChange={(e) => change({ backgroundColor: e.target.value })} />
+            <label className="ld-canvas-setting" title="Grid spacing — dragging and arrow keys snap to the same step">
+              Grid
+              <Select aria-label="Grid step" value={String(Number(draft.canvas?.gridMm) || 1)} onChange={(e) => changeCanvas({ gridMm: Number(e.target.value) })}>
+                <option value="0.5">0.5 mm</option>
+                <option value="1">1 mm</option>
+                <option value="2">2 mm</option>
+                <option value="5">5 mm</option>
+                <option value="10">10 mm</option>
+              </Select>
+            </label>
+            <label className="ld-canvas-setting" title="Extra area beyond the cut edge, drawn as a dashed outline. 0 is off.">
+              Bleed
+              <NumberField aria-label="Bleed (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.bleedMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ bleedMm: v })} />
+            </label>
+            <label className="ld-canvas-setting" title="Keep text and codes this far inside the edge, drawn as a dashed outline. 0 is off.">
+              Safe area
+              <NumberField aria-label="Safe area (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.safeAreaMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ safeAreaMm: v })} />
+            </label>
           </div>
         </div>
 
@@ -714,6 +835,12 @@ export function LabelTemplates() {
           <span className="ld-align__sep" />
           <button type="button" disabled={!selectedIds.length} onClick={() => duplicateElement()}>Duplicate</button>
           <button type="button" className="ld-align__delete" disabled={!selectedIds.length} onClick={() => removeElements()}>Delete</button>
+          <span className="ld-align__sep" />
+          <button type="button" disabled={selectedIds.length < 2} onClick={groupSelection} title="Move and rotate these as one">Group</button>
+          <button type="button" disabled={!selectedIds.some((id) => draft.elements.find((el) => el.id === id)?.groupId)} onClick={ungroupSelection} title="Let these move separately again">Ungroup</button>
+          <button type="button" disabled={!selectedIds.length} onClick={() => rotateSelectionBy(90)} title="Turn the selection a quarter turn clockwise about its centre">Rotate 90°</button>
+          <span className="ld-align__sep" />
+          <button type="button" disabled={!(draft.canvas?.guides || []).length} onClick={() => changeCanvas({ guides: [] })} title="Remove every guide you have pulled from the rulers">Clear guides</button>
         </div>
 
         <div className="designer-shell designer-shell--v2">
@@ -731,6 +858,7 @@ export function LabelTemplates() {
               onSnapChange={setSnap}
               sample={sample}
               onAction={handleCanvasAction}
+              onCanvasChange={changeCanvas}
             />
             <DesignerLayers
               elements={draft.elements}
@@ -744,14 +872,19 @@ export function LabelTemplates() {
           <Inspector
             element={selected}
             selectionCount={selectedIds.length}
+            selectionElements={selectedIds.length > 1 ? draft.elements.filter((el) => selectedIds.includes(el.id)) : []}
             priceGroups={priceGroups}
             sample={sample}
             onChange={changeFromInspector}
+            onChangeShared={changeSelection}
             onFieldFocus={() => { inspectorEditKey.current = null; }}
             onRemove={() => removeElements()}
             onPickImage={pickElementImage}
             onDuplicate={() => duplicateElement()}
             onLayer={(direction) => reorderElement(selectedIds[0], direction)}
+            onGroup={groupSelection}
+            onUngroup={ungroupSelection}
+            onRotate={rotateSelectionBy}
           />
         </div>
 

@@ -13,6 +13,10 @@ function rowToTemplate(row) {
     heightMm: row.height_mm,
     backgroundColor: row.background_color,
     elements: parseJson(row.elements, []),
+    // Designer workspace settings (guides, grid, bleed/safe-area). Null for
+    // every template written before they existed — the canvas then uses its
+    // own defaults, so an old template opens exactly as it did.
+    canvas: parseJson(row.canvas, null),
     isStarter: !!row.is_starter,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -35,10 +39,10 @@ function create(input) {
   getDb().prepare(`
     INSERT INTO label_templates
       (id, company_id, name, description, width_mm, height_mm, background_color,
-       elements, is_starter, created_at, updated_at)
+       elements, canvas, is_starter, created_at, updated_at)
     VALUES
       (@id, @companyId, @name, @description, @widthMm, @heightMm, @backgroundColor,
-       @elements, @isStarter, @createdAt, @updatedAt)
+       @elements, @canvas, @isStarter, @createdAt, @updatedAt)
   `).run({
     id,
     companyId: input.companyId,
@@ -48,6 +52,7 @@ function create(input) {
     heightMm: Number(input.heightMm) || 30,
     backgroundColor: input.backgroundColor || '#ffffff',
     elements: JSON.stringify(input.elements || []),
+    canvas: input.canvas && typeof input.canvas === 'object' ? JSON.stringify(input.canvas) : null,
     isStarter: input.isStarter ? 1 : 0,
     createdAt: ts,
     updatedAt: ts,
@@ -64,7 +69,7 @@ function update(id, patch) {
     UPDATE label_templates SET
       name = @name, description = @description, width_mm = @widthMm,
       height_mm = @heightMm, background_color = @backgroundColor,
-      elements = @elements, updated_at = @updatedAt
+      elements = @elements, canvas = @canvas, updated_at = @updatedAt
     WHERE id = @id
   `).run({
     id,
@@ -74,6 +79,7 @@ function update(id, patch) {
     heightMm: Math.max(5, Number(next.heightMm) || 30),
     backgroundColor: next.backgroundColor || '#ffffff',
     elements: JSON.stringify(next.elements || []),
+    canvas: next.canvas && typeof next.canvas === 'object' ? JSON.stringify(next.canvas) : null,
     updatedAt: nextUpdatedAt(current.updatedAt),
   });
   return get(id);

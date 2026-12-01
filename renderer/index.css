@@ -10755,6 +10755,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
   font-size: var(--fs-xs);
 }
 .sheet-fit-note strong { font-size: var(--fs-sm); color: var(--c-text); }
+.sheet-fit-note strong.is-warn { color: var(--c-warning-text, #92400e); }
 .pf-logistics__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -11542,6 +11543,22 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 .ld-stage.is-pan-ready, .ld-stage.is-pan-ready * { cursor: grab !important; }
 .ld-stage.is-panning, .ld-stage.is-panning * { cursor: grabbing !important; }
 .ld-canvas { position: relative; flex: none; box-shadow: 0 24px 65px rgba(15,23,42,.2); overflow: hidden; touch-action: none; }
+/* v0.1.129: millimetre rulers, dragged guides, and the bleed / safe-area lines.
+ * The frame is the canvas plus the 18px ruler strips above and to its left. */
+.ld-canvas-frame { position: relative; flex: none; }
+.ld-ruler { position: absolute; background: #f1f5f9; color: #475569; font-size: 9px; line-height: 1; user-select: none; z-index: 5; font-variant-numeric: tabular-nums; touch-action: none; }
+.ld-ruler span { position: absolute; white-space: nowrap; }
+.ld-ruler--x { left: 0; top: -18px; height: 18px; border-bottom: 1px solid #cbd5e1; cursor: row-resize; }
+.ld-ruler--x span { top: 4px; transform: translateX(2px); }
+.ld-ruler--y { left: -18px; top: 0; width: 18px; border-right: 1px solid #cbd5e1; cursor: col-resize; }
+.ld-ruler--y span { left: 3px; transform: translateY(2px); }
+.ld-bleed { position: absolute; border: 1px dashed #f59e0b; pointer-events: none; z-index: 4; }
+.ld-safe-area { position: absolute; border: 1px dashed #0ea5e9; pointer-events: none; z-index: 39; }
+.ld-guide--user { background: none; pointer-events: auto; z-index: 41; }
+.ld-guide--user.ld-guide--x { background: linear-gradient(to right, transparent 2px, #0ea5e9 2px 3px, transparent 3px); cursor: col-resize; }
+.ld-guide--user.ld-guide--y { background: linear-gradient(to bottom, transparent 2px, #0ea5e9 2px 3px, transparent 3px); cursor: row-resize; }
+.ld-guide--user.is-dragging.ld-guide--x { background: linear-gradient(to right, transparent 2px, #0284c7 2px 3px, transparent 3px); }
+.ld-guide--user.is-dragging.ld-guide--y { background: linear-gradient(to bottom, transparent 2px, #0284c7 2px 3px, transparent 3px); }
 .ld-el { box-sizing: border-box; }
 /* Pointer drags on touch/stylus: without this the browser claims the gesture as
  * a scroll and cancels the pointer stream mid-drag. */
@@ -11630,6 +11647,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 .ld-inspector-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }
 .inspector-grid .ld-inspector-note { grid-column: 1 / -1; }
 .ld-dpi-warn { color: var(--c-warning-text, #92400e); background: var(--c-warning-bg, #fffbeb); border: 1px solid var(--c-warning-border, #fde68a); border-radius: 6px; padding: 6px 8px; }
+.ld-canvas-setting { display: flex; align-items: center; gap: 4px; color: var(--c-text-muted); font-size: var(--fs-xs); white-space: nowrap; }
+.ld-canvas-setting input[type="number"] { width: 52px; }
 .ld-sample-picker { display: flex; align-items: center; gap: 6px; color: var(--c-text-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .ld-sample-picker select { max-width: 220px; }
 .ld-sample-picker .product-combobox { width: 240px; }

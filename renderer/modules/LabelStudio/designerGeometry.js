@@ -69,6 +69,10 @@ export function rotateBy(deg, delta = 0) {
  * Rotate a whole selection about its centre: every element's position orbits
  * the shared centre and its own rotation turns by the same angle, so a group
  * turns as one piece. Used by the group rotate button and the 90° steps.
+ *
+ * No clamping here on purpose: clamping each element to the label separately
+ * would pull the group apart. A rotation that runs off the label is left
+ * honest — the user sees it and can undo.
  */
 export function rotateSelection(elements, deg) {
   const list = (elements || []).filter(Boolean);
@@ -87,8 +91,8 @@ export function rotateSelection(elements, deg) {
     return {
       id: el.id,
       patch: {
-        x: Math.max(0, nx - el.width / 2),
-        y: Math.max(0, ny - el.height / 2),
+        x: nx - el.width / 2,
+        y: ny - el.height / 2,
         rotation: rotateBy(el.rotation, deg),
       },
     };
