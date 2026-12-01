@@ -6,6 +6,12 @@ const { priceEntry, formatPriceEntry } = require('./util/prices');
 const { formatAmount } = require('./util/currencies');
 const { normalizeCatalogConfig, catalogPageMarginsMm } = require('./util/catalogModel');
 
+/* The Mac's own fonts, then the bundled Noto faces. An element may name any
+ * font installed on this Mac (the label inspector's picker); it goes first, and
+ * the bundled faces after it so a Latin font that lacks Khmer/Thai/CJK glyphs
+ * still renders them. Mirrored in the designer canvas (DesignerCanvas.jsx). */
+const FONT_STACK = '"MS Noto Khmer","MS Noto Thai","MS Noto SC","MS Noto JP","MS Noto KR","MS Noto",Arial,sans-serif';
+
 /* Default line height for a label text box — 1.45 when the text has any Khmer
  * (stacked subscripts and below-vowels ran into the next line at 1.15), 1.15
  * otherwise. Mirrored in renderer/modules/LabelStudio/labelFields.js so the
@@ -259,7 +265,8 @@ async function renderLabel(template, product, brand = null, preview = false) {
     if (el.type === 'date' && !value) value = new Date().toLocaleDateString('en-CA');
     if (el.type === 'country' && !value) value = product.countryOfOrigin || '';
     value = `${el.prefix || ''}${value ?? ''}${el.suffix || ''}`;
-    parts.push(`<div style="${style};display:flex;align-items:${el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center'};justify-content:${el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start'};font-size:${Number(el.fontSize) || 10}pt;font-weight:${Number(el.fontWeight) || 400};font-style:${el.italic ? 'italic' : 'normal'};text-align:${el.align || 'left'};line-height:${labelLineHeight(el, value)};color:${esc(el.color || '#111827')};overflow:hidden;white-space:${el.wrap === false ? 'nowrap' : 'normal'}">${esc(value)}</div>`);
+    const family = el.fontFamily ? `font-family:${esc(el.fontFamily)},${FONT_STACK};` : '';
+    parts.push(`<div style="${style};display:flex;align-items:${el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center'};justify-content:${el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start'};${family}font-size:${Number(el.fontSize) || 10}pt;font-weight:${Number(el.fontWeight) || 400};font-style:${el.italic ? 'italic' : 'normal'};text-align:${el.align || 'left'};line-height:${labelLineHeight(el, value)};color:${esc(el.color || '#111827')};overflow:hidden;white-space:${el.wrap === false ? 'nowrap' : 'normal'}">${esc(value)}</div>`);
   }
   return `<section class="label" style="width:${template.widthMm}mm;height:${template.heightMm}mm;background:${esc(template.backgroundColor || '#fff')}">${parts.join('')}</section>`;
 }

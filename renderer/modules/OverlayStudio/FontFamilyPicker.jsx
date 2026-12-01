@@ -34,6 +34,10 @@ export function FontFamilyPicker({ id, value, onChange, disabled = false }) {
   const list = families ?? [];
   const known = list.some((f) => f.toLowerCase() === current.toLowerCase());
   const isStack = current.includes(','); // legacy multi-family value
+  // A single family this Mac does not have. Named fonts print by name, so any
+  // Mac that renders the label needs it installed; say so rather than let it
+  // fall back without a word.
+  const uninstalled = Boolean(current) && !isStack && families && !known;
   const showCustom = custom || (isStack && listFor !== current);
 
   const load = useCallback(async () => {
@@ -99,6 +103,7 @@ export function FontFamilyPicker({ id, value, onChange, disabled = false }) {
         {list.map((f) => <option key={f} value={f}>{f}</option>)}
         <option value={CUSTOM}>Custom stack…</option>
       </Select>
+      {uninstalled ? <span className="field__hint">{`${current} is not installed on this Mac — the label will use a fallback font.`}</span> : null}
       {error ? <span className="field__hint">{error}</span> : null}
     </div>
   );

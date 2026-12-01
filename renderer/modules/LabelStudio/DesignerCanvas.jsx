@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CSS_PX_PER_MM, MIN_SIZE_MM, PX_PER_MM_BASE, SNAP_GUIDE_MM, alignPatches, clampBox,
+  CSS_PX_PER_MM, MIN_SIZE_MM, PX_PER_MM_BASE, SNAP_GUIDE_MM, alignPatches, aspectLockedFor, clampBox,
   distributePatches, elementLabel, fitScale, inPaintOrder, marqueeHits, ptToPx,
   resizeElement, rotatedBounds, scaleSelection, snapMm, smartGuides, toggleSelected,
 } from './designerGeometry.js';
@@ -256,8 +256,9 @@ export function DesignerCanvas({
     onSelect([element.id]);
     if (element.locked) return;
     const start = clientToMm(e.clientX, e.clientY);
-    const aspectLocked = element.type === 'productImage' || element.type === 'logo'
-      || element.type === 'image' || element.type === 'cert' || element.type === 'qr';
+    // The element's own lock (default on for image-like types) — never a fixed
+    // rule per type, so the inspector's toggle can release a logo.
+    const aspectLocked = aspectLockedFor(element);
     let moved = false;
 
     const onMove = (ev) => {
@@ -743,6 +744,10 @@ function ElementPreview({ element, pxPerMm, sample }) {
       style={{
         ...common,
         color: element.color || '#111827',
+        // The chosen family first, then the bundled Noto faces so a Latin font
+        // that lacks Khmer/Thai/CJK still falls back to a face that has them —
+        // the same order the print document uses (main/studioRenderer.js).
+        fontFamily: element.fontFamily ? `${element.fontFamily}, "MS Noto Khmer", "MS Noto Thai", "MS Noto SC", "MS Noto JP", "MS Noto KR", "MS Noto", Arial, sans-serif` : undefined,
         fontSize: `${Math.max(1, ptToPx(Number(element.fontSize) || 10, pxPerMm))}px`,
         fontWeight: Number(element.fontWeight) || 400,
         fontStyle: element.italic ? 'italic' : 'normal',

@@ -223,6 +223,36 @@ export function smartGuides({ x, y, width, height }, siblings, threshold = SNAP_
 }
 
 /**
+ * Whether an element keeps its shape while being resized.
+ *
+ * Image-like elements default to locked — a logo stretched out of shape by a
+ * stray drag is almost never what was meant — but the lock is the element's own
+ * choice: the inspector's "Lock aspect ratio" toggle stores `lockAspect`, and an
+ * explicit value always wins over the type default. Shift still inverts it
+ * during a drag (see resizeElement).
+ */
+const ASPECT_DEFAULT_LOCKED = new Set(['productImage', 'logo', 'image', 'cert', 'qr']);
+
+export function aspectLockedFor(el) {
+  if (el?.lockAspect != null) return !!el.lockAspect;
+  return ASPECT_DEFAULT_LOCKED.has(el?.type);
+}
+
+/**
+ * Apply a typed Width or Height, keeping the shape while the aspect lock is on.
+ * Returns the keys to patch, so the inspector's Width and Height boxes always
+ * agree with each other — and therefore with the box drawn on the canvas.
+ */
+export function aspectPatch(el, { width = null, height = null } = {}) {
+  const w = Number(el?.width) || 0;
+  const h = Number(el?.height) || 0;
+  if (!aspectLockedFor(el) || w <= 0 || h <= 0) return width != null ? { width } : { height };
+  const aspect = w / h;
+  if (width != null) return { width, height: width / aspect };
+  return { width: height * aspect, height };
+}
+
+/**
  * Resize one element by dragging a handle.
  *
  * Returns width/height in mm, plus a doc string the caller can ignore. The
