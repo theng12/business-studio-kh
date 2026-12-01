@@ -315,6 +315,10 @@ const VALIDATORS = {
   'categories:update':     requireVersionedPatch,
   'categories:remove':     requireStringArg('category id'),
 
+  // Product pick-lists --------------------------------------------
+  'productOptions:create': (a) => isObject(a) ? true : 'create payload must be an object',
+  'productOptions:remove': requireStringArg('option id'),
+
   // Images ---------------------------------------------------------
   // v0.1.70: two shapes. A bare product-id string is the legacy read; an
   // object { productId, scope, positions } asks the handler for the shared
@@ -827,6 +831,7 @@ const VALIDATORS = {
   'companies:getActiveId':    () => true,
   'brands:list':              nullableCompanyId(),
   'categories:list':          nullableCompanyId(),
+  'productOptions:list':      nullableCompanyId(),
   'users:listForAttribution': () => true,
   'users:presence':           () => true,
   'audit:historyStats':       () => true,

@@ -40,6 +40,7 @@ const READ_CHANNELS = new Set([
   'products:list', 'products:get',
   'brands:list', 'brands:get',
   'categories:list',
+  'productOptions:list',
   'images:listByProduct', 'images:findDuplicates', 'images:listMergeOps',
   'images:quarantineInfo',
   'dashboard:stats', 'dashboard:completeness', 'dashboard:recentBrands', 'dashboard:recentProducts',

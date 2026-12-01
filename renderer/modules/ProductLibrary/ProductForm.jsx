@@ -17,6 +17,10 @@ import { ReframeModal } from './ReframeModal.jsx';
 import { ConnImg } from '../../components/ConnImg.jsx';
 import { entryIdsFrom, undoImageDeletes, undoProductDeletes } from './undoDelete.js';
 import { importableImageFiles, extOfImageFile, pasteTargetIsTextField } from './imageDrop.js';
+import { PageHeader } from '../../components/PageHeader.jsx';
+import {
+  BARCODE_FORMATS, GS1_PREFIXES, generateUnusedBarcode, isValidEan13, isValidUpca,
+} from './barcodeGen.mjs';
 
 // v0.27.0: raised 20 → 50 (matches imageManager.MAX_IMAGES_PER_PRODUCT
 // server-side). This is the client-side guard for the ProductForm image
@@ -66,6 +70,7 @@ function emptyForm() {
     priceRetailCurrency: 'USD',
     priceWholesaleCurrency: 'USD',
     prices: {},
+    customFields: {},
     expiryDate: '',
     taxRate: '',
     reorderPoint: '',
@@ -115,6 +120,7 @@ function productToForm(p) {
           : { amount: v == null ? '' : String(v), currency: 'USD' },
       ]),
     ),
+    customFields: { ...(p.customFields ?? {}) },
     expiryDate: p.expiryDate ?? '',
     taxRate: p.taxRate ?? '',
     reorderPoint: p.reorderPoint ?? '',
@@ -179,6 +185,12 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   const refreshProducts = useAppStore((s) => s.refreshProducts);
   const createBrand = useAppStore((s) => s.createBrand);
   const createCategory = useAppStore((s) => s.createCategory);
+  // 0.1.129: owner-managed pick-lists (Color / Finish, Unit, Country) and the
+  // company's products (the barcode builder avoids values already in use).
+  const createProductOption = useAppStore((s) => s.createProductOption);
+  const refreshProductOptions = useAppStore((s) => s.refreshProductOptions);
+  const productOptions = useAppStore((s) => s.productOptions);
+  const allProducts = useAppStore((s) => s.allProducts);
   const addToast = useAppStore((s) => s.addToast);
   const openProductInWorkspace = useAppStore((s) => s.openProductInWorkspace);
   // v0.49.48: active company drives the supplier dropdown in the
@@ -216,6 +228,14 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   const [copyMenuOpen, setCopyMenuOpen] = useState(false);
   // v0.1.85: the footer's "⋯" menu — home of Delete product. See handleDelete.
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  // 0.1.129: full-page editor — tab strip, custom-field entry and the barcode
+  // builder (format + GS1 country prefix + the last preview image).
+  const [tab, setTab] = useState('details');
+  const [newCustomKey, setNewCustomKey] = useState('');
+  const [barcodeFormat, setBarcodeFormat] = useState('ean13');
+  const [barcodePrefix, setBarcodePrefix] = useState('884');
+  const [barcodeCustomPrefix, setBarcodeCustomPrefix] = useState('');
+  const [barcodePreview, setBarcodePreview] = useState('');
   // v0.49.40: drag-prep state. In client mode the drag pill needs to
   // download bytes from the server first; the dragstart handler
   // awaits the download before calling startDrag. Shows a "Preparing
@@ -403,6 +423,25 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       .catch(() => setSuppliers([]));
   }, [activeCompanyId]);
 
+  // 0.1.129: load this company's Color / Unit / Country pick-lists when the
+  // editor opens or the company changes.
+  useEffect(() => { refreshProductOptions?.(); }, [activeCompanyId, refreshProductOptions]);
+
+  // 0.1.129: a live barcode picture for whatever value is in the field. Format
+  // is derived from the value so a typed EAN-13 always renders as EAN-13.
+  useEffect(() => {
+    const value = String(form.barcode ?? '').trim();
+    if (!value || !window.api?.labels?.barcodePreview) { setBarcodePreview(''); return undefined; }
+    let cancelled = false;
+    const fmt = /^\d{13}$/.test(value) ? 'ean13' : /^\d{12}$/.test(value) ? 'upca' : 'code128';
+    const t = setTimeout(() => {
+      window.api.labels.barcodePreview(value, fmt)
+        .then((r) => { if (!cancelled) setBarcodePreview(r?.dataUrl || ''); })
+        .catch(() => { if (!cancelled) setBarcodePreview(''); });
+    }, 300);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [form.barcode]);
+
   // v0.49.39: when the loaded image list shrinks (delete, reorder
   // renumber, etc.), drop selected image IDs that no longer exist.
   // Same fix the Library does for selected product ids.
@@ -487,10 +526,21 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         const b = await createBrand({ name });
         setForm((f) => ({ ...f, brandId: b.id }));
         addToast(`Brand "${b.name}" added`, 'success');
-      } else {
+      } else if (pending.kind === 'category') {
         const c = await createCategory({ name });
         setForm((f) => ({ ...f, categoryId: c.id }));
         addToast(`Category "${c.name}" added`, 'success');
+      } else if (pending.kind === 'subcategory') {
+        // A subcategory is a category row under the chosen category.
+        const c = await createCategory({ name, parentId: form.categoryId || null });
+        setForm((f) => ({ ...f, subcategory: c.name }));
+        addToast(`Subcategory "${c.name}" added`, 'success');
+      } else {
+        // Color / Finish, Unit, Country of origin — the managed pick-lists.
+        const fieldKey = { color_finish: 'colorFinish', unit: 'unit', country: 'countryOfOrigin' }[pending.kind];
+        const opt = await createProductOption({ kind: pending.kind, name });
+        setForm((f) => ({ ...f, [fieldKey]: opt.name }));
+        addToast(`"${opt.name}" added`, 'success');
       }
       setInlineCreate(null);
     } catch (err) {
@@ -502,7 +552,14 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
 
   function inlineCreateField(kind) {
     if (inlineCreate?.kind !== kind) return null;
-    const label = kind === 'brand' ? 'New brand name' : 'New category name';
+    const label = {
+      brand: 'New brand name',
+      category: 'New category name',
+      subcategory: 'New subcategory name',
+      color_finish: 'New color / finish',
+      unit: 'New unit',
+      country: 'New country',
+    }[kind] ?? 'New option';
     return (
       <div className="field__row pf-inline-create">
         <Input
@@ -545,6 +602,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       priceRetailCurrency: form.priceRetailCurrency || 'USD',
       priceWholesaleCurrency: form.priceWholesaleCurrency || 'USD',
       prices: buildPrices(form.prices),
+      customFields: form.customFields ?? {},
       expiryDate: form.expiryDate.trim() || null,
       taxRate: form.taxRate.trim() || null,
       reorderPoint: form.reorderPoint.trim() || null,
@@ -1244,6 +1302,128 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   // 0.1.95: ⌘S saves an open, existing product (the same as its Save button).
   useSaveShortcut(() => { if (!saving) void handleSave(); }, visible && !isEmpty && !isCreate);
 
+  /* ─── 0.1.129: managed pick-lists ─────────────────────────────── */
+
+  // Rows for a pick-list. Subcategory comes from the Categories module
+  // (children of the chosen category); Color / Finish, Unit and Country are
+  // the new per-company option lists. A product's existing value is always
+  // offered, so a value from before this change is never lost.
+  function optionRows(kind) {
+    let rows;
+    if (kind === 'subcategory') {
+      rows = categories
+        .filter((c) => c.parentId && (!form.categoryId || c.parentId === form.categoryId))
+        .map((c) => ({ name: c.name }));
+    } else {
+      rows = (productOptions?.[kind] ?? []).map((o) => ({ name: o.name }));
+    }
+    const current = {
+      subcategory: form.subcategory,
+      color_finish: form.colorFinish,
+      unit: form.unit,
+      country: form.countryOfOrigin,
+    }[kind];
+    if (current && !rows.some((r) => r.name === current)) rows = [{ name: current }, ...rows];
+    return rows;
+  }
+
+  function pickList(id, { kind, value, onPick, emptyLabel, placeholder }) {
+    if (inlineCreate?.kind === kind) return inlineCreateField(kind);
+    return (
+      <div className="field__row">
+        <SearchableSelect
+          id={id}
+          value={value || ''}
+          options={optionRows(kind)}
+          getLabel={(o) => o.name}
+          getValue={(o) => o.name}
+          onChange={onPick}
+          emptyLabel={emptyLabel}
+          emptyValue=""
+          placeholder={placeholder}
+        />
+        <button
+          type="button"
+          className="field__inline-btn"
+          onClick={() => setInlineCreate({ kind, name: '' })}
+          title="Add a new option"
+          aria-label="Add a new option"
+        >+</button>
+      </div>
+    );
+  }
+
+  /* ─── 0.1.129: barcode builder ────────────────────────────────── */
+
+  function usedBarcodes() {
+    const s = new Set();
+    for (const p of allProducts ?? []) {
+      if (p.barcode) s.add(String(p.barcode));
+      if (p.secondaryCode) s.add(String(p.secondaryCode));
+    }
+    if (form.barcode) s.add(String(form.barcode).trim());
+    if (form.secondaryCode) s.add(String(form.secondaryCode).trim());
+    return s;
+  }
+
+  function prefixCandidates() {
+    if (barcodeFormat === 'code128') return [barcodeCustomPrefix];
+    if (barcodePrefix === 'custom') return [barcodeCustomPrefix];
+    const opt = GS1_PREFIXES.find((p) => p.value === barcodePrefix);
+    return opt?.range ?? [opt?.value ?? ''];
+  }
+
+  function handleGenerateBarcode() {
+    const value = generateUnusedBarcode({
+      format: barcodeFormat,
+      prefixes: prefixCandidates(),
+      used: usedBarcodes(),
+    });
+    if (!value) {
+      addToast('Could not find an unused barcode — try another prefix.', 'error');
+      return;
+    }
+    setForm((f) => ({ ...f, barcode: value }));
+    addToast(`Generated ${value}`, 'success');
+  }
+
+  function barcodeHint() {
+    if (!form.barcode) return 'Pick a format and Generate, or type your own.';
+    if (barcodeFormat === 'ean13') return isValidEan13(form.barcode) ? 'Valid EAN-13.' : 'Not a valid 13-digit EAN-13.';
+    if (barcodeFormat === 'upca') return isValidUpca(form.barcode) ? 'Valid UPC-A.' : 'Not a valid 12-digit UPC-A.';
+    return 'Code 128 accepts any value.';
+  }
+
+  /* ─── 0.1.129: custom fields ──────────────────────────────────── */
+
+  function setCustomField(key, value) {
+    setForm((f) => ({ ...f, customFields: { ...(f.customFields ?? {}), [key]: value } }));
+  }
+  function removeCustomField(key) {
+    setForm((f) => {
+      const next = { ...(f.customFields ?? {}) };
+      delete next[key];
+      return { ...f, customFields: next };
+    });
+  }
+  function addCustomField() {
+    const key = newCustomKey.trim();
+    if (!key) return;
+    setForm((f) => ({ ...f, customFields: { ...(f.customFields ?? {}), [key]: (f.customFields ?? {})[key] ?? '' } }));
+    setNewCustomKey('');
+  }
+
+  const TABS = [
+    ['details', 'Details'],
+    ['pricing', 'Pricing'],
+    ['logistics', 'Logistics'],
+    ['images', 'Images'],
+    ['barcodes', 'Barcodes'],
+    ['custom', 'Custom fields'],
+  ];
+  const pageTitle = isCreate ? 'New product' : (form.name?.trim() || form.sku?.trim() || 'Product');
+  const customEntries = Object.entries(form.customFields ?? {});
+
   if (isEmpty) {
     return (
       <aside className="lib-panel lib-panel--empty" role="complementary" aria-label={title}>
@@ -1272,11 +1452,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   }
 
   return (
-    <aside
+    <div
       ref={panelRef}
-      className={`lib-panel${dropActive ? ' is-drop-target' : ''}`}
-      role="complementary"
-      aria-label={title}
+      className={`product-editor${dropActive ? ' is-drop-target' : ''}`}
       onPaste={handlePaste}
       // Capture phase, so the "Drag N" pill (which starts a native drag of its
       // own and cancels this one) is told apart by its target.
@@ -1286,176 +1464,208 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <header className="lib-panel__head">
-        <div className="lib-panel__title">{title}</div>
-        {!isCreate ? <SaveStatus state={saveState} savedAt={savedAt} /> : null}
-        <button
-          type="button"
-          className="lib-panel__close"
-          aria-label="Close (Esc)"
-          title="Close (Esc)"
-          onClick={onClose}
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </button>
-      </header>
-
-      <div className="lib-panel__body">
-        <div className="form-grid">
-        <Field label="SKU" required error={skuError} span="full">
-          {({ id }) => (
-            <Input
-              id={id}
-              autoFocus
-              value={form.sku}
-              invalid={!!skuError}
-              onChange={(e) => { setField('sku')(e); if (skuError) setSkuError(null); }}
-              placeholder="e.g. BBC-TILE-001"
-            />
-          )}
-        </Field>
-
-        <Field label="Name">
-          {({ id }) => <Input id={id} value={form.name} onChange={setField('name')} />}
-        </Field>
-
-        <Field label="Brand">
-          {({ id }) => inlineCreateField('brand') ?? (
-            <div className="field__row">
-              <Select id={id} value={form.brandId} onChange={setField('brandId')}>
-                <option value="">— Unassigned —</option>
-                {brands.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
-                ))}
-              </Select>
-              <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'brand', name: '' })} title="Create new brand" aria-label="Create new brand">
-                +
-              </button>
-            </div>
-          )}
-        </Field>
-
-        <Field label="Barcode" hint="EAN, UPC, or other">
-          {({ id }) => <Input id={id} value={form.barcode} onChange={setField('barcode')} />}
-        </Field>
-
-        <Field label="Secondary code" hint="Supplier code or alt SKU">
-          {({ id }) => <Input id={id} value={form.secondaryCode} onChange={setField('secondaryCode')} />}
-        </Field>
-
-        <Field label="Category">
-          {({ id }) => inlineCreateField('category') ?? (
-            <div className="field__row">
-              {/* v0.22.19: searchable. With 70+ categories the native
-                  <select> was a long scroll; this is type-to-filter
-                  with keyboard nav (↑↓ + Enter). The "+ New" inline
-                  button stays for quick creation. */}
-              <SearchableSelect
-                id={id}
-                value={form.categoryId || ''}
-                options={categories}
-                getLabel={(c) => c.name}
-                getValue={(c) => c.id}
-                getSecondary={(c) => c.productCount != null
-                  ? `${c.productCount} product${c.productCount === 1 ? '' : 's'}`
-                  : null}
-                onChange={(v) => setForm((f) => ({ ...f, categoryId: v }))}
-                emptyLabel="— Uncategorized —"
-                emptyValue=""
-              />
-              <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'category', name: '' })} title="Create new category" aria-label="Create new category">
-                +
-              </button>
-            </div>
-          )}
-        </Field>
-
-        <Field label="Subcategory">
-          {({ id }) => <Input id={id} value={form.subcategory} onChange={setField('subcategory')} />}
-        </Field>
-
-        <Field label="Color / Finish">
-          {({ id }) => <Input id={id} value={form.colorFinish} onChange={setField('colorFinish')} placeholder="e.g. Matte White" />}
-        </Field>
-
-        <Field label="Variant" hint="Size, material, etc.">
-          {({ id }) => <Input id={id} value={form.variant} onChange={setField('variant')} />}
-        </Field>
-
-        <Field label="Unit" hint="e.g. sqm, piece, box">
-          {({ id }) => <Input id={id} value={form.unit} onChange={setField('unit')} />}
-        </Field>
-
-        <Field label="Status">
-          {({ id }) => (
-            <Select id={id} value={form.status} onChange={setField('status')}>
-              {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-          )}
-        </Field>
-
-        <Field label="Retail price">
-          {({ id }) => (
-            <div className="price-row">
-              <Input id={id} type="number" step="any" value={form.priceRetail} onChange={setField('priceRetail')} placeholder="0.00" />
-              <Select
-                value={form.priceRetailCurrency || 'USD'}
-                onChange={(e) => setForm((f) => ({ ...f, priceRetailCurrency: e.target.value }))}
-                aria-label="Retail price currency"
-                style={{ width: 118 }}
+      <PageHeader
+        title={pageTitle}
+        subtitle={isCreate ? 'Fill in the details, then press Create.' : (form.sku ? `SKU ${form.sku}` : undefined)}
+        backTo={{ label: 'Product Library', onClick: onClose }}
+        actions={(
+          <>
+            {!isCreate ? <SaveStatus state={saveState} savedAt={savedAt} /> : null}
+            {!isCreate && product?.updatedAt ? (
+              <button
+                type="button"
+                className="lib-panel__history-link"
+                onClick={() => setHistoryOpen(true)}
+                title="See every recorded edit to this product"
               >
-                {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{`${c.symbol} ${c.code}`}</option>)}
-              </Select>
-            </div>
-          )}
-        </Field>
+                History →
+              </button>
+            ) : null}
+            {!isCreate ? (
+              <div className="copy-menu" data-product-more-menu>
+                <Button
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  title="More actions"
+                  aria-expanded={moreMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="More actions"
+                >
+                  ⋯
+                </Button>
+                {moreMenuOpen ? (
+                  <div className="copy-menu__panel copy-menu__panel--start" role="menu">
+                    <button
+                      type="button"
+                      className="copy-menu__item"
+                      role="menuitem"
+                      disabled={duplicating}
+                      onClick={() => { setMoreMenuOpen(false); handleDuplicate(); }}
+                    >
+                      <span className="copy-menu__label">{duplicating ? 'Duplicating…' : 'Duplicate…'}</span>
+                      <span className="copy-menu__hint">A copy with the same fields and photos; its SKU ends in “(copy)”.</span>
+                    </button>
+                    <div className="copy-menu__sep" aria-hidden />
+                    <button
+                      type="button"
+                      className="copy-menu__item copy-menu__item--danger"
+                      role="menuitem"
+                      onClick={() => { setMoreMenuOpen(false); handleDelete(); }}
+                    >
+                      <span className="copy-menu__label">Delete product…</span>
+                      <span className="copy-menu__hint">It waits in Settings → Recently deleted so you can put it back; you will be asked to type the SKU to confirm.</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {!isCreate ? (
+              <Button onClick={handleProcess} title="Choose where to process this product: Image Workspace, AI Studio, Overlay or Social post">Process →</Button>
+            ) : null}
+            <Button onClick={onClose}>{isCreate ? 'Cancel' : 'Close'}</Button>
+            <Button variant="primary" disabled={!skuValid || saving} onClick={handleSave}>
+              {saving ? 'Saving…' : isCreate ? 'Create' : 'Save'}
+            </Button>
+          </>
+        )}
+      />
 
-        <Field label="Wholesale price">
-          {({ id }) => (
-            <div className="price-row">
-              <Input id={id} type="number" step="any" value={form.priceWholesale} onChange={setField('priceWholesale')} placeholder="0.00" />
-              <Select
-                value={form.priceWholesaleCurrency || 'USD'}
-                onChange={(e) => setForm((f) => ({ ...f, priceWholesaleCurrency: e.target.value }))}
-                aria-label="Wholesale price currency"
-                style={{ width: 118 }}
-              >
-                {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{`${c.symbol} ${c.code}`}</option>)}
-              </Select>
-            </div>
-          )}
-        </Field>
+      <div className="product-editor__tabs" role="tablist" aria-label="Product fields">
+        {TABS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`product-editor__tab${tab === key ? ' is-active' : ''}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
+            {key === 'images' && images.length > 0 ? <span className="product-editor__tab-count">{images.length}</span> : null}
+          </button>
+        ))}
+      </div>
 
-        {/* v0.1.55: custom price groups. Defined once per company in
-            Settings → General → Price groups; each product fills in its own
-            amount + currency here. Stored in the product's `prices` map, which
-            Catalog Studio and Social Grid can render via config.priceGroup. */}
-        {priceGroups.map((g) => {
-          const cur = form.prices?.[g.key] ?? { amount: '', currency: 'USD' };
-          return (
-            <Field key={g.key} label={g.label}>
+      <div className="product-editor__body">
+        <div hidden={tab !== 'details'}>
+          <div className="form-grid product-editor__grid">
+            <Field label="SKU" required error={skuError} span="full">
+              {({ id }) => (
+                <Input
+                  id={id}
+                  autoFocus
+                  value={form.sku}
+                  invalid={!!skuError}
+                  onChange={(e) => { setField('sku')(e); if (skuError) setSkuError(null); }}
+                  placeholder="e.g. BBC-TILE-001"
+                />
+              )}
+            </Field>
+
+            <Field label="Name">
+              {({ id }) => <Input id={id} value={form.name} onChange={setField('name')} />}
+            </Field>
+
+            <Field label="Status">
+              {({ id }) => (
+                <Select id={id} value={form.status} onChange={setField('status')}>
+                  {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+              )}
+            </Field>
+
+            <Field label="Brand">
+              {({ id }) => inlineCreateField('brand') ?? (
+                <div className="field__row">
+                  <Select id={id} value={form.brandId} onChange={setField('brandId')}>
+                    <option value="">— Unassigned —</option>
+                    {brands.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </Select>
+                  <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'brand', name: '' })} title="Create new brand" aria-label="Create new brand">
+                    +
+                  </button>
+                </div>
+              )}
+            </Field>
+
+            <Field label="Category">
+              {({ id }) => inlineCreateField('category') ?? (
+                <div className="field__row">
+                  <SearchableSelect
+                    id={id}
+                    value={form.categoryId || ''}
+                    options={categories}
+                    getLabel={(c) => c.name}
+                    getValue={(c) => c.id}
+                    getSecondary={(c) => c.productCount != null
+                      ? `${c.productCount} product${c.productCount === 1 ? '' : 's'}`
+                      : null}
+                    onChange={(v) => setForm((f) => ({ ...f, categoryId: v }))}
+                    emptyLabel="— Uncategorized —"
+                    emptyValue=""
+                  />
+                  <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'category', name: '' })} title="Create new category" aria-label="Create new category">
+                    +
+                  </button>
+                </div>
+              )}
+            </Field>
+
+            <Field label="Subcategory" hint={form.categoryId ? undefined : 'Pick a category to narrow this list.'}>
+              {({ id }) => pickList(id, {
+                kind: 'subcategory',
+                value: form.subcategory,
+                onPick: (v) => setForm((f) => ({ ...f, subcategory: v })),
+                emptyLabel: '— None —',
+                placeholder: 'Pick a subcategory',
+              })}
+            </Field>
+
+            <Field label="Color / Finish">
+              {({ id }) => pickList(id, {
+                kind: 'color_finish',
+                value: form.colorFinish,
+                onPick: (v) => setForm((f) => ({ ...f, colorFinish: v })),
+                emptyLabel: '— None —',
+                placeholder: 'Pick a color or finish',
+              })}
+            </Field>
+
+            <Field label="Variant" hint="Size, material, etc.">
+              {({ id }) => <Input id={id} value={form.variant} onChange={setField('variant')} />}
+            </Field>
+
+            <Field label="Unit">
+              {({ id }) => pickList(id, {
+                kind: 'unit',
+                value: form.unit,
+                onPick: (v) => setForm((f) => ({ ...f, unit: v })),
+                emptyLabel: '— None —',
+                placeholder: 'e.g. piece, sqm, box',
+              })}
+            </Field>
+
+            <Field label="Tags" hint="Comma-separated" span="full">
+              {({ id }) => <Input id={id} value={form.tags} onChange={setField('tags')} />}
+            </Field>
+
+            <Field label="Description" span="full">
+              {({ id }) => <Textarea id={id} value={form.description} onChange={setField('description')} rows={4} />}
+            </Field>
+          </div>
+        </div>
+
+        <div hidden={tab !== 'pricing'}>
+          <div className="form-grid product-editor__grid">
+            <Field label="Retail price">
               {({ id }) => (
                 <div className="price-row">
-                  <Input
-                    id={id}
-                    type="number"
-                    step="any"
-                    value={cur.amount ?? ''}
-                    placeholder="0.00"
-                    onChange={(e) => setForm((f) => ({
-                      ...f,
-                      prices: { ...(f.prices ?? {}), [g.key]: { ...(f.prices?.[g.key] ?? {}), amount: e.target.value } },
-                    }))}
-                  />
+                  <Input id={id} type="number" step="any" value={form.priceRetail} onChange={setField('priceRetail')} placeholder="0.00" />
                   <Select
-                    value={cur.currency || 'USD'}
-                    onChange={(e) => setForm((f) => ({
-                      ...f,
-                      prices: { ...(f.prices ?? {}), [g.key]: { ...(f.prices?.[g.key] ?? {}), currency: e.target.value } },
-                    }))}
-                    aria-label={`${g.label} currency`}
+                    value={form.priceRetailCurrency || 'USD'}
+                    onChange={(e) => setForm((f) => ({ ...f, priceRetailCurrency: e.target.value }))}
+                    aria-label="Retail price currency"
                     style={{ width: 118 }}
                   >
                     {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{`${c.symbol} ${c.code}`}</option>)}
@@ -1463,45 +1673,79 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                 </div>
               )}
             </Field>
-          );
-        })}
 
-        <Field label="Tags" hint="Comma-separated" span="full">
-          {({ id }) => <Input id={id} value={form.tags} onChange={setField('tags')} />}
-        </Field>
+            <Field label="Wholesale price">
+              {({ id }) => (
+                <div className="price-row">
+                  <Input id={id} type="number" step="any" value={form.priceWholesale} onChange={setField('priceWholesale')} placeholder="0.00" />
+                  <Select
+                    value={form.priceWholesaleCurrency || 'USD'}
+                    onChange={(e) => setForm((f) => ({ ...f, priceWholesaleCurrency: e.target.value }))}
+                    aria-label="Wholesale price currency"
+                    style={{ width: 118 }}
+                  >
+                    {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{`${c.symbol} ${c.code}`}</option>)}
+                  </Select>
+                </div>
+              )}
+            </Field>
 
-        <Field label="Description" span="full">
-          {({ id }) => <Textarea id={id} value={form.description} onChange={setField('description')} rows={3} />}
-        </Field>
+            {priceGroups.map((g) => {
+              const cur = form.prices?.[g.key] ?? { amount: '', currency: 'USD' };
+              return (
+                <Field key={g.key} label={g.label}>
+                  {({ id }) => (
+                    <div className="price-row">
+                      <Input
+                        id={id}
+                        type="number"
+                        step="any"
+                        value={cur.amount ?? ''}
+                        placeholder="0.00"
+                        onChange={(e) => setForm((f) => ({
+                          ...f,
+                          prices: { ...(f.prices ?? {}), [g.key]: { ...(f.prices?.[g.key] ?? {}), amount: e.target.value } },
+                        }))}
+                      />
+                      <Select
+                        value={cur.currency || 'USD'}
+                        onChange={(e) => setForm((f) => ({
+                          ...f,
+                          prices: { ...(f.prices ?? {}), [g.key]: { ...(f.prices?.[g.key] ?? {}), currency: e.target.value } },
+                        }))}
+                        aria-label={`${g.label} currency`}
+                        style={{ width: 118 }}
+                      >
+                        {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{`${c.symbol} ${c.code}`}</option>)}
+                      </Select>
+                    </div>
+                  )}
+                </Field>
+              );
+            })}
 
-        <div className="field field--full pf-logistics">
-          <div className="pf-logistics__head">
-            <span className="field__label">Labels &amp; catalog</span>
-            <span className="field__hint" style={{ marginTop: 0 }}>Shared fields available to Label Studio and Catalog Studio.</span>
-          </div>
-          <div className="pf-logistics__grid">
-            <Field label="Country of origin">{({ id }) => <Input id={id} value={form.countryOfOrigin} onChange={setField('countryOfOrigin')} />}</Field>
-            <Field label="Expiry date">{({ id }) => <Input id={id} type="date" value={form.expiryDate} onChange={setField('expiryDate')} />}</Field>
-            <Field label="Tax rate" hint="Stored as entered">{({ id }) => <Input id={id} value={form.taxRate} onChange={setField('taxRate')} placeholder="e.g. 10%" />}</Field>
-            <Field label="Variant attributes">{({ id }) => <Input id={id} value={form.variantAttributes} onChange={setField('variantAttributes')} placeholder="Color: Red, Size: M" />}</Field>
-            <Field label="Reorder point">{({ id }) => <Input id={id} value={form.reorderPoint} onChange={setField('reorderPoint')} />}</Field>
-            <Field label="Reorder quantity">{({ id }) => <Input id={id} value={form.reorderQuantity} onChange={setField('reorderQuantity')} />}</Field>
-            <Field label="Stock on hand" hint="How many you have now. Leave blank if you don't count it.">{({ id }) => <Input id={id} type="number" step="any" value={form.stockQty} onChange={setField('stockQty')} placeholder="e.g. 24" />}</Field>
-            <label className="field"><span className="field__label">Inventory</span><span className="field__row"><input type="checkbox" checked={form.trackInventory} onChange={(e) => setForm((f) => ({ ...f, trackInventory: e.target.checked }))} /> Track inventory for this product</span></label>
+            <Field label="Tax rate" hint="Stored as entered">
+              {({ id }) => <Input id={id} value={form.taxRate} onChange={setField('taxRate')} placeholder="e.g. 10%" />}
+            </Field>
           </div>
         </div>
 
-        {/* v0.49.48: Logistics & sourcing. These default onto Purchase
-            Order line items when this product is added to a PO, and feed
-            the landed-cost volume/weight allocation. All optional. */}
-        <div className="field field--full pf-logistics">
-          <div className="pf-logistics__head">
-            <span className="field__label">Logistics &amp; sourcing</span>
-            <span className="field__hint" style={{ marginTop: 0 }}>
-              Defaults that prefill Purchase Order lines + feed landed-cost volume / weight allocation. All optional.
-            </span>
-          </div>
-          <div className="pf-logistics__grid">
+        <div hidden={tab !== 'logistics'}>
+          <div className="form-grid product-editor__grid">
+            <Field label="Country of origin">
+              {({ id }) => pickList(id, {
+                kind: 'country',
+                value: form.countryOfOrigin,
+                onPick: (v) => setForm((f) => ({ ...f, countryOfOrigin: v })),
+                emptyLabel: '— None —',
+                placeholder: 'Pick a country',
+              })}
+            </Field>
+
+            <Field label="Expiry date">
+              {({ id }) => <Input id={id} type="date" value={form.expiryDate} onChange={setField('expiryDate')} />}
+            </Field>
+
             <Field label="Default supplier">
               {({ id }) => (
                 <Select id={id} value={form.supplierId} onChange={setField('supplierId')}>
@@ -1514,218 +1758,290 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                 </Select>
               )}
             </Field>
+
             <Field label="Supplier SKU" hint="The supplier's own item code">
               {({ id }) => <Input id={id} value={form.supplierSku} onChange={setField('supplierSku')} />}
             </Field>
+
             <Field label="HS code" hint="Customs tariff code">
               {({ id }) => <Input id={id} value={form.hsCode} onChange={setField('hsCode')} placeholder="e.g. 6907.21" />}
             </Field>
+
             <Field label="Units per carton">
               {({ id }) => <Input id={id} type="number" min="0" step="1" value={form.cartonQty} onChange={setField('cartonQty')} />}
             </Field>
+
             <Field label="Carton W (cm)">
               {({ id }) => <Input id={id} type="number" min="0" step="0.1" value={form.cartonWCm} onChange={setField('cartonWCm')} />}
             </Field>
+
             <Field label="Carton H (cm)">
               {({ id }) => <Input id={id} type="number" min="0" step="0.1" value={form.cartonHCm} onChange={setField('cartonHCm')} />}
             </Field>
+
             <Field label="Carton D (cm)">
               {({ id }) => <Input id={id} type="number" min="0" step="0.1" value={form.cartonDCm} onChange={setField('cartonDCm')} />}
             </Field>
+
             <Field label="Weight per unit (kg)">
               {({ id }) => <Input id={id} type="number" min="0" step="0.001" value={form.weightPerUnitKg} onChange={setField('weightPerUnitKg')} />}
             </Field>
+
+            <Field label="Reorder point">
+              {({ id }) => <Input id={id} value={form.reorderPoint} onChange={setField('reorderPoint')} />}
+            </Field>
+
+            <Field label="Reorder quantity">
+              {({ id }) => <Input id={id} value={form.reorderQuantity} onChange={setField('reorderQuantity')} />}
+            </Field>
+
+            <Field label="Stock on hand" hint="How many you have now. Leave blank if you don't count it.">
+              {({ id }) => <Input id={id} type="number" step="any" value={form.stockQty} onChange={setField('stockQty')} placeholder="e.g. 24" />}
+            </Field>
+
+            <Field label="Variant attributes">
+              {({ id }) => <Input id={id} value={form.variantAttributes} onChange={setField('variantAttributes')} placeholder="Color: Red, Size: M" />}
+            </Field>
+
+            <label className="field field--full">
+              <span className="field__label">Inventory</span>
+              <span className="field__row">
+                <input type="checkbox" checked={form.trackInventory} onChange={(e) => setForm((f) => ({ ...f, trackInventory: e.target.checked }))} />
+                Track inventory for this product
+              </span>
+            </label>
           </div>
         </div>
 
-        {/* Image grid */}
-        <div className="field field--full">
-          <div className="image-grid__header">
-            <span className="field__label">
-              Images <span className="image-grid__count">
-                {images.length} / {MAX_IMAGES}
-                {(() => {
-                  const totalSize = images.reduce((s, im) => s + (im.fileSize || 0), 0);
-                  return totalSize > 0 ? ` · ${fmtBytes(totalSize)}` : '';
-                })()}
+        <div hidden={tab !== 'images'}>
+          <div className="product-editor__images">
+            <div className="image-grid__header">
+              <span className="field__label">
+                Images <span className="image-grid__count">
+                  {images.length} / {MAX_IMAGES}
+                  {(() => {
+                    const totalSize = images.reduce((s, im) => s + (im.fileSize || 0), 0);
+                    return totalSize > 0 ? ` · ${fmtBytes(totalSize)}` : '';
+                  })()}
+                </span>
               </span>
-            </span>
-            {/* v0.49.39: "Copy ▾" dropdown — main / all / save to folder. Only
-                shows when there's at least one image (otherwise there's
-                nothing to copy). Sits next to "+ Add image" so the related
-                actions (write to grid / read out of grid) live together. */}
-            {activeProductId && images.length > 0 ? (
-              <div className="copy-menu" data-copy-menu>
+              {activeProductId && images.length > 0 ? (
+                <div className="copy-menu" data-copy-menu>
+                  <Button
+                    onClick={() => setCopyMenuOpen((v) => !v)}
+                    disabled={copyingImages}
+                    title="Save copies of these images to a folder"
+                    aria-expanded={copyMenuOpen}
+                    aria-haspopup="menu"
+                  >
+                    {copyingImages ? 'Copying…' : 'Copy ▾'}
+                  </Button>
+                  {copyMenuOpen ? (
+                    <div className="copy-menu__panel" data-copy-menu role="menu">
+                      <button
+                        type="button"
+                        className="copy-menu__item"
+                        role="menuitem"
+                        onClick={() => handleCopyImagesToFolder('main')}
+                        disabled={copyingImages}
+                      >
+                        <span className="copy-menu__label">Save main image to folder…</span>
+                        <span className="copy-menu__hint">The first image only</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="copy-menu__item"
+                        role="menuitem"
+                        onClick={() => handleCopyImagesToFolder('all')}
+                        disabled={copyingImages}
+                      >
+                        <span className="copy-menu__label">Save all {images.length} images to folder…</span>
+                        <span className="copy-menu__hint">Named {(form.sku || 'product').replace(/[^A-Za-z0-9._-]+/g, '-')}-001, -002, …</span>
+                      </button>
+                      <div className="copy-menu__sep" aria-hidden />
+                      <button
+                        type="button"
+                        className="copy-menu__item"
+                        role="menuitem"
+                        onClick={() => {
+                          selectAllImages();
+                          setCopyMenuOpen(false);
+                        }}
+                        disabled={copyingImages}
+                      >
+                        <span className="copy-menu__label">Select all for multi-action</span>
+                        <span className="copy-menu__hint">Tick boxes appear on each image — then Copy, Drag or Remove from the strip</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <Button onClick={handleAddImage} disabled={!activeProductId || images.length >= MAX_IMAGES || importingImages}>
+                {importingImages ? 'Adding…' : '+ Add image'}
+              </Button>
+            </div>
+            <p className="field__hint">
+              {activeProductId
+                ? 'Paste (⌘V) or drop photos here. The same photo is skipped automatically.'
+                : 'Save the product first, then add images.'}
+            </p>
+            {selectedImageIds.size > 0 ? (
+              <div className="image-select-bar">
+                <span className="image-select-bar__count">
+                  {selectedImageIds.size} selected
+                </span>
                 <Button
-                  onClick={() => setCopyMenuOpen((v) => !v)}
+                  onClick={() => handleCopyImagesToFolder('selected')}
                   disabled={copyingImages}
-                  title="Save copies of these images to a folder"
-                  aria-expanded={copyMenuOpen}
-                  aria-haspopup="menu"
                 >
-                  {copyingImages ? 'Copying…' : 'Copy ▾'}
+                  {copyingImages ? 'Copying…' : 'Copy to folder…'}
                 </Button>
-                {copyMenuOpen ? (
-                  <div className="copy-menu__panel" data-copy-menu role="menu">
-                    <button
-                      type="button"
-                      className="copy-menu__item"
-                      role="menuitem"
-                      onClick={() => handleCopyImagesToFolder('main')}
-                      disabled={copyingImages}
-                    >
-                      <span className="copy-menu__label">Save main image to folder…</span>
-                      <span className="copy-menu__hint">The first image only</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="copy-menu__item"
-                      role="menuitem"
-                      onClick={() => handleCopyImagesToFolder('all')}
-                      disabled={copyingImages}
-                    >
-                      <span className="copy-menu__label">Save all {images.length} images to folder…</span>
-                      <span className="copy-menu__hint">Named {(form.sku || 'product').replace(/[^A-Za-z0-9._-]+/g, '-')}-001, -002, …</span>
-                    </button>
-                    <div className="copy-menu__sep" aria-hidden />
-                    <button
-                      type="button"
-                      className="copy-menu__item"
-                      role="menuitem"
-                      onClick={() => {
-                        selectAllImages();
-                        setCopyMenuOpen(false);
-                      }}
-                      disabled={copyingImages}
-                    >
-                      <span className="copy-menu__label">Select all for multi-action</span>
-                      <span className="copy-menu__hint">Tick boxes appear on each image — then Copy, Drag or Remove from the strip</span>
-                    </button>
-                  </div>
-                ) : null}
+                <button
+                  type="button"
+                  className={`image-select-bar__drag${draggingPrep ? ' is-prepping' : ''}`}
+                  draggable
+                  onDragStart={(e) => handleDragOutStart(e, 'selected')}
+                  onClick={(e) => e.preventDefault()}
+                  title={appMode === 'client'
+                    ? 'Click and drag onto any drop target — files download from the server on demand'
+                    : 'Click and drag to copy these files to Finder, Mail, Slack, or any drop target'}
+                >
+                  {draggingPrep
+                    ? `Preparing ${selectedImageIds.size}…`
+                    : `⤴ Drag ${selectedImageIds.size}`}
+                </button>
+                <Button variant="danger" onClick={handleRemoveSelected} disabled={copyingImages}>
+                  Remove selected…
+                </Button>
+                <Button variant="ghost" onClick={clearImageSelection}>Clear</Button>
               </div>
             ) : null}
-            <Button onClick={handleAddImage} disabled={!activeProductId || images.length >= MAX_IMAGES || importingImages}>
-              {importingImages ? 'Adding…' : '+ Add image'}
-            </Button>
+            {images.length === 0 ? (
+              <div className="image-grid__empty">No images yet.</div>
+            ) : (
+              <div className="image-grid">
+                {images.map((img, i) => (
+                  <ImageTile
+                    key={img.id ?? img.filepath}
+                    image={img}
+                    index={i}
+                    total={images.length}
+                    onSetMain={() => handleSetMain(img.filepath)}
+                    onMoveLeft={() => handleReorder(img.filepath, -1)}
+                    onMoveRight={() => handleReorder(img.filepath, 1)}
+                    onRemove={() => handleRemoveImage(img.filepath)}
+                    onPreview={onPreview ? () => onPreview(i) : null}
+                    onReframe={() => setReframeTarget(img)}
+                    selected={selectedImageIds.has(img.id)}
+                    onToggleSelected={() => toggleImageSelected(img.id)}
+                  />
+                ))}
+              </div>
+            )}
           </div>
-          <p className="field__hint">
-            {activeProductId
-              ? 'Paste (⌘V) or drop photos here. The same photo is skipped automatically.'
-              : 'Save the product first, then add images.'}
-          </p>
-          {/* v0.49.39: multi-select action strip. Appears only when the
-              user has ticked at least one image (selectAllImages() from
-              the Copy ▾ menu can also seed the selection). Three actions:
-                - "Copy selected to folder…" — folder picker + writes N
-                  files with the same clean naming as the dropdown's
-                  "Save all" option.
-                - "Drag selected" — multi-file native drag. Hidden in
-                  client mode where startDragOut is a no-op. The button
-                  is `draggable` and its onDragStart preventDefault()s
-                  Chromium's default drag so main can start a proper
-                  native one via webContents.startDrag.
-                - "Clear" — drops the selection. Same affordance as the
-                  Esc key would do if we wired one. */}
-          {selectedImageIds.size > 0 ? (
-            <div className="image-select-bar">
-              <span className="image-select-bar__count">
-                {selectedImageIds.size} selected
-              </span>
-              <Button
-                onClick={() => handleCopyImagesToFolder('selected')}
-                disabled={copyingImages}
-              >
-                {copyingImages ? 'Copying…' : 'Copy to folder…'}
-              </Button>
-              {/* v0.49.40: drag pill works in ALL modes now. In client
-                  mode the dragstart handler awaits a download from the
-                  server before the OS-level drag begins; the label
-                  changes to "Preparing N…" during that window so the
-                  user knows to keep their mouse held. */}
-              <button
-                type="button"
-                className={`image-select-bar__drag${draggingPrep ? ' is-prepping' : ''}`}
-                draggable
-                onDragStart={(e) => handleDragOutStart(e, 'selected')}
-                // Click is a no-op — the button only does anything
-                // during a drag gesture. Prevent default so the click
-                // doesn't accidentally submit a parent form.
-                onClick={(e) => e.preventDefault()}
-                title={appMode === 'client'
-                  ? 'Click and drag onto any drop target — files download from the server on demand'
-                  : 'Click and drag to copy these files to Finder, Mail, Slack, or any drop target'}
-              >
-                {draggingPrep
-                  ? `Preparing ${selectedImageIds.size}…`
-                  : `⤴ Drag ${selectedImageIds.size}`}
-              </button>
-              <Button variant="danger" onClick={handleRemoveSelected} disabled={copyingImages}>
-                Remove selected…
-              </Button>
-              <Button variant="ghost" onClick={clearImageSelection}>Clear</Button>
-            </div>
-          ) : null}
-          {images.length === 0 ? (
-            <div className="image-grid__empty">No images yet.</div>
-          ) : (
-            <div className="image-grid">
-              {images.map((img, i) => (
-                <ImageTile
-                  // v0.22.8: key by row id, not filepath. The server
-                  // renumbers files on remove/reorder so filepath
-                  // changes for surviving rows — keying by filepath
-                  // makes React think a tile in the middle was removed
-                  // when actually the LAST tile was. Row id is stable
-                  // through renames so React removes the correct DOM
-                  // node for the actually-deleted image.
-                  key={img.id ?? img.filepath}
-                  image={img}
-                  index={i}
-                  total={images.length}
-                  onSetMain={() => handleSetMain(img.filepath)}
-                  onMoveLeft={() => handleReorder(img.filepath, -1)}
-                  onMoveRight={() => handleReorder(img.filepath, 1)}
-                  onRemove={() => handleRemoveImage(img.filepath)}
-                  // v0.26.13: clicking the thumb opens the Lightbox at
-                  // this index. Library owns the Lightbox state so it
-                  // can also be opened from row/grid thumbs — we just
-                  // hand the index back up.
-                  onPreview={onPreview ? () => onPreview(i) : null}
-                  onReframe={() => setReframeTarget(img)}
-                  // v0.49.39: multi-select state for this tile.
-                  selected={selectedImageIds.has(img.id)}
-                  onToggleSelected={() => toggleImageSelected(img.id)}
-                />
-              ))}
-            </div>
-          )}
         </div>
+
+        <div hidden={tab !== 'barcodes'}>
+          <div className="form-grid product-editor__grid">
+            <Field label="Barcode" hint={barcodeHint()}>
+              {({ id }) => <Input id={id} value={form.barcode} onChange={setField('barcode')} inputMode="numeric" />}
+            </Field>
+
+            <Field label="Secondary code" hint="Supplier code or alt SKU">
+              {({ id }) => <Input id={id} value={form.secondaryCode} onChange={setField('secondaryCode')} />}
+            </Field>
+
+            <div className="field field--full barcode-builder">
+              <div className="barcode-builder__head">
+                <span className="field__label">Barcode builder</span>
+                <span className="field__hint" style={{ marginTop: 0 }}>
+                  Make a number with a valid check digit that no product uses yet, or type your own above.
+                </span>
+              </div>
+              <div className="barcode-builder__controls">
+                <Field label="Format">
+                  {({ id }) => (
+                    <Select id={id} value={barcodeFormat} onChange={(e) => setBarcodeFormat(e.target.value)}>
+                      {BARCODE_FORMATS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                    </Select>
+                  )}
+                </Field>
+                {barcodeFormat !== 'code128' ? (
+                  <Field label="Country prefix">
+                    {({ id }) => (
+                      <Select id={id} value={barcodePrefix} onChange={(e) => setBarcodePrefix(e.target.value)}>
+                        {GS1_PREFIXES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                        <option value="custom">Custom…</option>
+                      </Select>
+                    )}
+                  </Field>
+                ) : null}
+                {(barcodeFormat === 'code128' || barcodePrefix === 'custom') ? (
+                  <Field label="Prefix digits" hint="Optional. Digits the code should start with.">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        value={barcodeCustomPrefix}
+                        inputMode="numeric"
+                        onChange={(e) => setBarcodeCustomPrefix(e.target.value.replace(/\D/g, ''))}
+                        placeholder="e.g. 884"
+                      />
+                    )}
+                  </Field>
+                ) : null}
+              </div>
+              <div className="barcode-builder__actions">
+                <Button variant="primary" onClick={handleGenerateBarcode}>Generate unused barcode</Button>
+                {barcodePreview ? (
+                  <img className="barcode-builder__preview" src={barcodePreview} alt="Barcode preview" />
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div hidden={tab !== 'custom'}>
+          <div className="product-editor__custom">
+            <p className="field__hint">
+              Free-form fields stored per product and included in the export workbook. Add any name and value.
+            </p>
+            {customEntries.length === 0 ? (
+              <p className="muted">No custom fields yet.</p>
+            ) : (
+              <div className="custom-fields">
+                {customEntries.map(([key, value]) => (
+                  <div className="custom-fields__row" key={key}>
+                    <span className="custom-fields__key">{key}</span>
+                    <Input
+                      value={value ?? ''}
+                      onChange={(e) => setCustomField(key, e.target.value)}
+                      aria-label={`Value for ${key}`}
+                    />
+                    <Button size="sm" variant="ghost" onClick={() => removeCustomField(key)} aria-label={`Remove ${key}`}>Remove</Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="custom-fields__add">
+              <Input
+                value={newCustomKey}
+                onChange={(e) => setNewCustomKey(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomField(); } }}
+                placeholder="New field name"
+                aria-label="New custom field name"
+              />
+              <Button onClick={addCustomField} disabled={!newCustomKey.trim()}>+ Add field</Button>
+            </div>
+          </div>
         </div>
       </div>
 
       {!isCreate && product?.updatedAt ? (
-        <div className="lib-panel__attribution">
-          <Attribution
-            updatedAt={product.updatedAt}
-            updatedByUserId={product.updatedByUserId}
-          />
-          {/* v0.22.6: gateway into the audit trail. Kept as a tiny
-              text-style link so it doesn't compete with Save/Delete
-              for visual weight — power users go to History rarely. */}
-          <button
-            type="button"
-            className="lib-panel__history-link"
-            onClick={() => setHistoryOpen(true)}
-            title="See every recorded edit to this product"
-          >
-            History →
-          </button>
+        <div className="product-editor__foot">
+          <Attribution updatedAt={product.updatedAt} updatedByUserId={product.updatedByUserId} />
         </div>
       ) : null}
 
-      {/* v0.22.6: full audit log feed for this product, including the
-          interleaved image add/remove/set-main/reorder events. */}
       <HistoryModal
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
@@ -1734,9 +2050,6 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         title={`History — ${form.sku || 'product'}`}
       />
 
-      {/* v0.29.0: per-image reframe. Commits in place + bumps the
-          content hash, so on save we just refetch the image list to pick
-          up the new cache-bust stamp. */}
       <ReframeModal
         open={!!reframeTarget}
         productId={activeProductId}
@@ -1751,73 +2064,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
           }
         }}
       />
-
-
-      <footer className="lib-panel__footer">
-        {!isCreate ? (
-          <>
-            {/* v0.1.85: Delete used to be a red button right here, one slip away
-                from Duplicate and Cancel. It now lives in this "⋯" menu, which
-                is also where anything else destructive should go. */}
-            <div className="copy-menu" data-product-more-menu>
-              <Button
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                title="More actions"
-                aria-expanded={moreMenuOpen}
-                aria-haspopup="menu"
-                aria-label="More actions"
-              >
-                ⋯
-              </Button>
-              {moreMenuOpen ? (
-                <div className="copy-menu__panel copy-menu__panel--up copy-menu__panel--start" role="menu">
-                  {/* 0.1.94: Duplicate moved in here — the footer needed
-                      ~414px in a ≤400px panel and Save was clipped. */}
-                  <button
-                    type="button"
-                    className="copy-menu__item"
-                    role="menuitem"
-                    disabled={duplicating}
-                    onClick={() => { setMoreMenuOpen(false); handleDuplicate(); }}
-                  >
-                    <span className="copy-menu__label">{duplicating ? 'Duplicating…' : 'Duplicate…'}</span>
-                    <span className="copy-menu__hint">A copy with the same fields and photos; its SKU ends in “(copy)”.</span>
-                  </button>
-                  <div className="copy-menu__sep" aria-hidden />
-                  <button
-                    type="button"
-                    className="copy-menu__item copy-menu__item--danger"
-                    role="menuitem"
-                    onClick={() => { setMoreMenuOpen(false); handleDelete(); }}
-                  >
-                    <span className="copy-menu__label">Delete product…</span>
-                    <span className="copy-menu__hint">
-                      Removes this product, its images and its AI generations. It waits in Settings →
-                      Recently deleted so you can put it back; you will be asked to type
-                      {form.sku ? ` “${form.sku}”` : ' the name'} to confirm.
-                    </span>
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          </>
-        ) : null}
-        <div className="lib-panel__footer-spacer" />
-        {!isCreate ? (
-          <Button onClick={handleProcess} title="Choose where to process this product: Image Workspace, AI Studio, Overlay or Social post">Process →</Button>
-        ) : null}
-        {/* 0.1.94: an existing product saves as you type, so this button
-            closes the panel (after the pending save). Only a new, unsaved
-            product has something to cancel. */}
-        <Button onClick={onClose}>{isCreate ? 'Cancel' : 'Close'}</Button>
-        <Button variant="primary" disabled={!skuValid || saving} onClick={handleSave}>
-          {saving ? 'Saving…' : isCreate ? 'Create' : 'Save'}
-        </Button>
-      </footer>
-    </aside>
+    </div>
   );
 });
-
 function ImageTile({ image, index, total, onSetMain, onMoveLeft, onMoveRight, onRemove, onPreview, onReframe, selected, onToggleSelected }) {
   // v0.22.9: cache-bust strictly. Order of preference for the
   // version stamp:

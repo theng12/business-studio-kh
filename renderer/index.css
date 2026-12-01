@@ -13376,3 +13376,95 @@ tr.is-retired { opacity: 0.6; }
 @media (max-width: 900px) {
   .tf-repayment-form { grid-template-columns: 1fr 1fr; }
 }
+
+/* ─── 0.1.129: full-page product editor ───────────────────────────
+   Add/Edit is a page now (was the narrow right-hand .lib-panel). A tab
+   strip across the top groups the fields; the body scrolls on its own. */
+.product-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.product-editor.is-drop-target { outline: 2px dashed var(--c-brand); outline-offset: -4px; }
+
+.product-editor__tabs {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--c-border);
+  margin-bottom: var(--s-4);
+  flex-shrink: 0;
+}
+.product-editor__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--c-text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+.product-editor__tab:hover { color: var(--c-text); background: var(--c-hover-bg); }
+.product-editor__tab.is-active { color: var(--c-text); border-bottom-color: var(--c-brand); }
+.product-editor__tab-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--c-text-muted);
+  background: var(--c-hover-bg);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.product-editor__body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: var(--s-6); }
+.product-editor__grid { max-width: 1080px; }
+.product-editor__images { max-width: 1180px; }
+.product-editor__custom { max-width: 880px; }
+.product-editor__foot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--c-border);
+  padding-top: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+/* Barcode builder card inside the Barcodes tab. */
+.barcode-builder {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--s-4);
+  background: var(--c-sidebar);
+}
+.barcode-builder__head { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--s-3); }
+.barcode-builder__controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+.barcode-builder__actions { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-3); flex-wrap: wrap; }
+.barcode-builder__preview {
+  max-height: 80px;
+  max-width: 320px;
+  background: #fff;
+  padding: 6px 10px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+}
+
+/* Custom fields (key/value) editor. */
+.custom-fields { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-3) 0; }
+.custom-fields__row { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; }
+.custom-fields__key { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.custom-fields__add { display: flex; gap: var(--s-2); align-items: center; margin-top: var(--s-3); }
+.custom-fields__add .input { max-width: 280px; }
+
+/* Inactive tab panels stay mounted (so switching never loses a field's
+   state) but must actually hide — the author `.form-grid` display rule would
+   otherwise beat the UA `[hidden]` rule. */
+.product-editor__body [hidden] { display: none; }

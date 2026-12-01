@@ -185,6 +185,7 @@ function loaders(get) {
   return {
     brands: () => get().refreshBrands(),
     categories: () => get().refreshCategories(),
+    productOptions: () => get().refreshProductOptions(),
     products: () => get().refreshProducts(),
     dashboard: () => get().refreshDashboard(),
     exports: () => get().refreshExportProfiles(),
@@ -203,7 +204,7 @@ function activeLoaderKeys(activeModule) {
   if (['library', 'workspace', 'overlay', 'labeltemplates', 'labelgenerate', 'barcodes',
     'labeljobs', 'catalogtemplates', 'catalogprojects', 'catalogstudio', 'socialgrid',
     'purchaseorders', 'history'].includes(activeModule)) {
-    return ['brands', 'categories', 'products'];
+    return ['brands', 'categories', 'productOptions', 'products'];
   }
   return [];
 }

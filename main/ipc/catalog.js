@@ -15,6 +15,7 @@ const path = require('node:path');
 const companies = require('../db/companies');
 const brands = require('../db/brands');
 const categories = require('../db/categories');
+const productOptions = require('../db/productOptions');
 const imageManager = require('../imageManager');
 
 function register({ expose, emitCatalogChange, assertEntityInActiveCompany, SAFE_BRAND_EXTS, exposeLocal }) {
@@ -165,6 +166,27 @@ function register({ expose, emitCatalogChange, assertEntityInActiveCompany, SAFE
     assertEntityInActiveCompany(categories.get(id), 'Category');
     const r = categories.remove(id);
     emitCatalogChange('category', 'remove', id);
+    return r;
+  });
+
+  /* ─── Product pick-lists (Color / Finish, Unit, Country of origin) ─── */
+
+  expose('productOptions:list', (companyId) => {
+    if (companyId && companyId !== companies.getActiveId()) return [];
+    return productOptions.list(companyId);
+  });
+  expose('productOptions:create', (input) => {
+    if (input?.companyId && input.companyId !== companies.getActiveId()) {
+      throw new Error('Cross-company create blocked');
+    }
+    const r = productOptions.create(input);
+    emitCatalogChange('productOption', 'create', r?.id);
+    return r;
+  });
+  expose('productOptions:remove', (id) => {
+    assertEntityInActiveCompany(productOptions.get(id), 'Option');
+    const r = productOptions.remove(id);
+    emitCatalogChange('productOption', 'remove', id);
     return r;
   });
 }

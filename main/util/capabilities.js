@@ -97,6 +97,7 @@ const BASELINE_READS = new Set([
   'products:list', 'products:get',
   'brands:list', 'brands:get',
   'categories:list',
+  'productOptions:list',
   'images:listByProduct',
   // dashboard
   'dashboard:stats', 'dashboard:completeness', 'dashboard:recentBrands', 'dashboard:recentProducts',
@@ -151,6 +152,7 @@ const CHANNEL_RULES = [
   // — Catalog metadata
   [/^brands:(create|update|remove|uploadIcon)$/,        'catalog.meta'],
   [/^categories:(create|update|remove)$/,               'catalog.meta'],
+  [/^productOptions:(create|remove)$/,                  'catalog.meta'],
 
   // — AI
   [/^ai:/,                                              'ai.run'],
