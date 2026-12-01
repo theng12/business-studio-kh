@@ -245,6 +245,35 @@ export function Sidebar({ onSearch }) {
     );
   }
 
+  function renderBrand() {
+    return (
+      <div className="sidebar__brand">
+        <div className="sidebar__brand-mark">MS</div>
+        <div className="sidebar__brand-name">Business Studio KH</div>
+        {/* v0.26.30: collapse toggle. Chevron flips direction based
+            on state — points LEFT when expanded (click to collapse,
+            chevron points away from content), points RIGHT when
+            collapsed (click to expand, chevron points toward
+            content). Always-visible in both states so the user has
+            a way back regardless of collapsed-state. */}
+        <button
+          type="button"
+          className="sidebar__collapse-btn"
+          onClick={() => setCollapsed(!collapsed)}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-pressed={collapsed}
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="2" width="13" height="12" rx="2.5" stroke="currentColor" />
+            <path d="M5.5 2v12" stroke="currentColor" />
+            {collapsed ? <path d="M8 8h4M10.5 5.5 13 8l-2.5 2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M12 8H8m1.5-2.5L7 8l2.5 2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />}
+          </svg>
+        </button>
+      </div>
+    );
+  }
+
   function renderRail() {
     return (
       <nav className="rail" aria-label="Modules">
@@ -286,34 +315,20 @@ export function Sidebar({ onSearch }) {
   return (
     <>
       <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}${rail ? ' sidebar--rail' : ''}`}>
+        {/* 0.1.128: in the rail layout the brand, the app name, the company
+            dropdown and the collapse control sit in one header block that
+            spans the rail and the page column together. Classic keeps them
+            inside its single column, exactly as before. */}
+        {rail ? (
+          <div className="sidebar__header">
+            {renderBrand()}
+            <CompanySwitcher />
+          </div>
+        ) : null}
         {rail ? renderRail() : null}
         <div className="sidebar__panel">
-        <div className="sidebar__brand">
-          <div className="sidebar__brand-mark">MS</div>
-          <div className="sidebar__brand-name">Business Studio KH</div>
-          {/* v0.26.30: collapse toggle. Chevron flips direction based
-              on state — points LEFT when expanded (click to collapse,
-              chevron points away from content), points RIGHT when
-              collapsed (click to expand, chevron points toward
-              content). Always-visible in both states so the user has
-              a way back regardless of collapsed-state. */}
-          <button
-            type="button"
-            className="sidebar__collapse-btn"
-            onClick={() => setCollapsed(!collapsed)}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-pressed={collapsed}
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="1.5" y="2" width="13" height="12" rx="2.5" stroke="currentColor" />
-              <path d="M5.5 2v12" stroke="currentColor" />
-              {collapsed ? <path d="M8 8h4M10.5 5.5 13 8l-2.5 2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M12 8H8m1.5-2.5L7 8l2.5 2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />}
-            </svg>
-          </button>
-        </div>
-
-        <CompanySwitcher />
+        {rail ? null : renderBrand()}
+        {rail ? null : <CompanySwitcher />}
         <button type="button" className="sidebar__item sidebar__search"
           onClick={onSearch} title={`Search (${modKey}K)`} aria-label={`Search (${modKey}K)`}>
           <svg className="sidebar__item-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">

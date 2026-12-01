@@ -28,5 +28,7 @@ test('update states use the shared contract and Settings holds connection detail
   assert.match(sidebar, /window\.api\.updates\.openUpdater\(\)/);
   assert.match(settings, /import \{ ConnectionStatus \} from/);
   assert.match(settings, /<ConnectionStatus \/>/);
-  assert.match(css, /--sidebar-width:\s*248px/);
+  // 232 is the width the studio shell actually renders (the 248 token was stale);
+  // the Modules rail adds its 60 px column on top of it.
+  assert.match(css, /--sidebar-width:\s*232px/);
 });

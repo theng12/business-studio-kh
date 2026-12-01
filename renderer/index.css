@@ -15,7 +15,9 @@
   --s-8: 32px;
 
   /* Layout */
-  --sidebar-width: 248px;
+  /* The studio shell sets the sidebar to 232 px; the rail layout adds its
+     column on top of this. */
+  --sidebar-width: 232px;
   /* 0.1.128: the Modules rail column, beside the classic page list. */
   --rail-width: 60px;
   --titlebar-height: 38px;
@@ -388,12 +390,31 @@ input, textarea, select {
   min-height: 0;
   min-width: 0;
 }
-.sidebar--rail {
+.sidebar.sidebar--rail {
   width: calc(var(--rail-width) + var(--sidebar-width));
-  flex-direction: row;
+  /* Header spans both columns; below it the rail and the page list sit
+     side by side. */
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
-.sidebar--rail.is-collapsed {
+.sidebar.sidebar--rail.is-collapsed {
   width: calc(var(--rail-width) + 56px);
+}
+.sidebar__header {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  border-bottom: 1px solid var(--c-border);
+  -webkit-app-region: drag;
+}
+.sidebar--rail .rail {
+  grid-column: 1;
+  grid-row: 2;
+}
+.sidebar--rail .sidebar__panel {
+  grid-column: 2;
+  grid-row: 2;
 }
 .rail {
   width: var(--rail-width);
@@ -402,7 +423,7 @@ input, textarea, select {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: calc(var(--titlebar-height) + var(--s-2)) 6px var(--s-3);
+  padding: var(--s-2) 6px var(--s-3);
   border-right: 1px solid var(--c-border);
   overflow-y: auto;
   -webkit-app-region: no-drag;
@@ -10681,7 +10702,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 /* 2026-11-13 acceptance: the retired indigo wash was the last decorative
    gradient in the shell; the visual world is flat by design. */
 .shell__content{background:var(--c-bg)}
-.sidebar{width:232px;background:color-mix(in srgb,var(--c-sidebar) 94%,transparent)}
+.sidebar{width:var(--sidebar-width);background:color-mix(in srgb,var(--c-sidebar) 94%,transparent)}
 .sidebar__brand-mark{width:30px;height:30px;border-radius:var(--radius-md);background:var(--c-brand);color:var(--c-brand-fg);box-shadow:none;font-size:var(--fs-xs)}
 .sidebar__collapse-btn{width:28px;height:28px;border-radius:8px;border-color:var(--c-border);background:var(--c-surface)}
 .sidebar__section{margin-bottom:var(--s-2)}.sidebar__section-label{width:100%;display:flex;align-items:center;justify-content:space-between;border:0;background:transparent;cursor:default;text-align:left}
