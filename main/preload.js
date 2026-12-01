@@ -976,7 +976,7 @@ contextBridge.exposeInMainWorld('api', {
     // v0.1.64: preview the template ON SCREEN, unsaved — the designer renders it
     // through the same path the printer uses.
     previewDraft: (template, productId, layout) => invoke('labels:previewDraft', { template, productId, layout }),
-    barcodePreview: (value, format) => invoke('labels:barcodePreview', { value, format }),
+    barcodePreview: (value, format, options) => invoke('labels:barcodePreview', { value, format, options }),
     saveBarcode: (value, format, outputFolder) => invoke('labels:saveBarcode', { value, format, outputFolder }),
     importAsset: (sourcePath, name) => invoke('labels:importAsset', { sourcePath, name }),
     listPrinters: () => invoke('labels:listPrinters'),

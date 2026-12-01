@@ -701,17 +701,26 @@ function ElementPreview({ element, pxPerMm, sample }) {
 
   // Real bwip-js barcode/QR from the main process — the old editor drew a fake
   // "|||| ||| ||" string, which is most of why the preview looked wrong.
+  // The element's own settings travel with the preview so the canvas barcode is
+  // built by the same call as the printed one (quiet zone, number size/position,
+  // QR error correction and module size).
+  const codeKey = JSON.stringify([
+    element.showText, element.barcodeTextSize, element.barcodeTextAlign, element.quietZone, element.qrEclevel, element.qrScale,
+  ]);
   useEffect(() => {
     if (element.type !== 'barcode' && element.type !== 'qr') return undefined;
     let cancelled = false;
+    const opts = JSON.parse(codeKey);
     const id = setTimeout(async () => {
       try {
-        const res = await window.api.labels.barcodePreview(value, element.type === 'qr' ? 'qr' : (element.format || 'code128'));
+        const res = await window.api.labels.barcodePreview(value, element.type === 'qr' ? 'qr' : (element.format || 'code128'), {
+          showText: opts[0], barcodeTextSize: opts[1], barcodeTextAlign: opts[2], quietZone: opts[3], qrEclevel: opts[4], qrScale: opts[5],
+        });
         if (!cancelled) setBarcodeSrc(res?.dataUrl || '');
       } catch { if (!cancelled) setBarcodeSrc(''); }
     }, 120);
     return () => { cancelled = true; clearTimeout(id); };
-  }, [element.type, element.format, value]);
+  }, [element.type, element.format, value, codeKey]);
 
   // Hide-when-empty and the per-element condition, applied to the same fields
   // the printer checks so the canvas shows exactly what will print.

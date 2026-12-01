@@ -10,7 +10,8 @@ import { parseConflictError, resolveSaveConflict } from '../../components/Confli
 import { DesignerCanvas } from './DesignerCanvas.jsx';
 import { DesignerLayers } from './DesignerLayers.jsx';
 import { useDesignerHistory } from './useDesignerHistory.js';
-import { alignPatches, aspectLockedFor, aspectPatch, distributePatches, normalizeElements } from './designerGeometry.js';
+import { alignPatches, aspectLockedFor, aspectPatch, distributePatches, normalizeElements, rotateBy } from './designerGeometry.js';
+import { appImageSrc } from '../../lib/imageUrl.js';
 import { FontFamilyPicker } from '../OverlayStudio/FontFamilyPicker.jsx';
 import { isLineType, shapeProps } from './shapeStyle.js';
 import { keepTypedName } from './editorRules.js';
@@ -38,7 +39,7 @@ const TYPE_LABELS = Object.fromEntries([...TYPES, ...SHAPES].filter(([t]) => t !
  * price groups can be chosen here — the renderer resolved `price.<key>` all
  * along, so printing a VIP price was possible from the API and impossible from
  * this screen. */
-import { CONTENT_TYPES, fieldOptions } from './labelFields.js';
+import { CONTENT_TYPES, LOW_DPI_WARN, effectiveDpi, fieldOptions } from './labelFields.js';
 
 /** True while a modal dialog is open (the shared Modal / confirm() mark
  *  themselves `role="dialog" aria-modal="true"`). Designer shortcuts stand
@@ -122,8 +123,42 @@ const ALIGN_MODES = [
 
 const NON_TEXT_TYPES = ['rect', 'colorbar', 'divider', 'ellipse', 'line', 'productImage', 'logo', 'image', 'cert', 'barcode', 'qr'];
 const SHAPE_INSPECTED = ['rect', 'colorbar', 'ellipse', 'line', 'divider', 'strip'];
+const IMAGE_TYPES = ['productImage', 'logo', 'image', 'cert'];
+/* How an image fills its box — the CSS object-fit value each choice means. */
+const FIT_MODES = [['contain', 'Fit'], ['cover', 'Fill'], ['fill', 'Stretch']];
 
-function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, onFieldFocus, onRemove, onPickImage, onDuplicate, onLayer }) {
+/** The image's real pixel width vs the width it prints at. A soft logo is only
+ *  a warning — it still prints — but the inspector says so instead of leaving
+ *  the user to find out on paper. */
+function ImageResolutionHint({ element, sample }) {
+  const [naturalWidth, setNaturalWidth] = useState(0);
+  const rel = element.type === 'productImage' ? sample?.mainImagePath : element.src;
+  const stamp = element.type === 'productImage' ? (sample?.contentHash || sample?.updatedAt) : null;
+  const src = rel ? appImageSrc(rel, stamp) : '';
+  useEffect(() => { setNaturalWidth(0); }, [src]);
+  if (!src) return null;
+  const dpi = effectiveDpi(naturalWidth, element.width);
+  const needed = Math.ceil((Number(element.width) / 25.4) * 300);
+  return (
+    <>
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        style={{ display: 'none' }}
+        onLoad={(e) => setNaturalWidth(e.currentTarget.naturalWidth || 0)}
+      />
+      {naturalWidth > 0 && dpi > 0 && dpi < LOW_DPI_WARN ? (
+        <p className="ld-inspector-note ld-dpi-warn">
+          This image is {naturalWidth} px wide — about {Math.round(dpi)} dpi at {Number(element.width)} mm.
+          It will print soft; {needed} px would be sharp.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function Inspector({ element, selectionCount = 0, priceGroups = [], sample, onChange, onFieldFocus, onRemove, onPickImage, onDuplicate, onLayer }) {
   if (!element && selectionCount > 1) {
     // v0.1.64: with several elements selected the single-element form would be a
     // lie. Say what is selected and point at the tools that act on a group.
@@ -169,6 +204,12 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, on
     <div className="inspector-grid"><label>X (mm)<NumberField step="0.1" value={element.x} target={element.id} onCommit={(v, id) => set('x', v, id)} /></label><label>Y (mm)<NumberField step="0.1" value={element.y} target={element.id} onCommit={(v, id) => set('y', v, id)} /></label><label>Width<NumberField step="0.1" min={0.5} value={element.width} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { width: v }), 'width', id)} /></label><label>Height<NumberField step="0.1" min={0.5} value={element.height} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { height: v }), 'height', id)} /></label></div>
     {['productImage', 'logo', 'image', 'cert', 'qr'].includes(element.type) ? <label className="ld-aspect-lock"><input type="checkbox" checked={aspectLockedFor(element)} onChange={(e) => set('lockAspect', e.target.checked)} /> Lock aspect ratio</label> : null}
     <label>Rotation<NumberField min={-180} max={180} value={element.rotation || 0} target={element.id} onCommit={(v, id) => set('rotation', v, id)} /></label>
+    {IMAGE_TYPES.includes(element.type) ? <div className="inspector-actions">
+      <Button size="sm" onClick={() => set('rotation', rotateBy(element.rotation, -90))} title="Turn the image a quarter turn anticlockwise">⟲ 90°</Button>
+      <Button size="sm" onClick={() => set('rotation', rotateBy(element.rotation, 90))} title="Turn the image a quarter turn clockwise">⟳ 90°</Button>
+    </div> : null}
+    {IMAGE_TYPES.includes(element.type) ? <label>Image fit<Select value={element.fit || 'contain'} onChange={(e) => set('fit', e.target.value)}>{FIT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label> : null}
+    {IMAGE_TYPES.includes(element.type) ? <ImageResolutionHint element={element} sample={sample} /> : null}
     {!NON_TEXT_TYPES.includes(element.type) ? <label>Font family<FontFamilyPicker value={element.fontFamily || ''} onChange={(v) => set('fontFamily', v)} /></label> : null}
     {!NON_TEXT_TYPES.includes(element.type) ? <div className="inspector-grid"><label>Font size<NumberField live min={1} max={200} step="0.5" value={element.fontSize || 10} target={element.id} onCommit={(v, id) => set('fontSize', v, id)} /></label><label>Weight<Select value={element.fontWeight || 400} onChange={(e) => set('fontWeight', Number(e.target.value))}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label><label>Color<Input type="color" value={element.color || '#111827'} onChange={(e) => set('color', e.target.value)} /></label><label>Align<Select value={element.align || 'left'} onChange={(e) => set('align', e.target.value)}><option>left</option><option>center</option><option>right</option></Select></label></div> : null}
     {!NON_TEXT_TYPES.includes(element.type) ? <>
@@ -211,6 +252,23 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, on
       {element.type === 'rect' || element.type === 'colorbar' ? <label>Corner radius<NumberField min={0} max={40} step="1" value={Number(element.radius) || 0} target={element.id} onCommit={(v, id) => set('radius', v, id)} /></label> : null}
     </> : null}
     {element.type === 'barcode' ? <label>Format<Select value={element.format || 'code128'} onChange={(e) => set('format', e.target.value)}><option value="code128">Code 128</option><option value="ean13">EAN-13</option><option value="upca">UPC-A</option><option value="code39">Code 39</option></Select></label> : null}
+    {element.type === 'barcode' ? <>
+      <div className="ld-check-row">
+        <label className="ld-check"><input type="checkbox" checked={element.showText !== false} onChange={(e) => set('showText', e.target.checked)} /> Show the number</label>
+      </div>
+      {element.showText !== false ? <div className="inspector-grid">
+        <label>Number size<NumberField min={4} max={40} step="1" placeholder="Auto" value={element.barcodeTextSize ?? ''} target={element.id} onCommit={(v, id) => set('barcodeTextSize', v, id)} /></label>
+        <label>Number position<Select value={element.barcodeTextAlign || 'center'} onChange={(e) => set('barcodeTextAlign', e.target.value)}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></Select></label>
+      </div> : null}
+      <label>Quiet zone (px)<NumberField min={0} max={60} step="1" value={Number(element.quietZone) || 0} target={element.id} onCommit={(v, id) => set('quietZone', v, id)} /></label>
+    </> : null}
+    {element.type === 'qr' ? <>
+      <div className="inspector-grid">
+        <label>Error correction<Select value={element.qrEclevel || 'M'} onChange={(e) => set('qrEclevel', e.target.value)}><option value="L">L — 7%</option><option value="M">M — 15%</option><option value="Q">Q — 25%</option><option value="H">H — 30%</option></Select></label>
+        <label>Module size<NumberField min={1} max={20} step="1" value={Number(element.qrScale) || 4} target={element.id} onCommit={(v, id) => set('qrScale', v, id)} /></label>
+      </div>
+      <label>Margin (px)<NumberField min={0} max={60} step="1" value={Number(element.quietZone) || 0} target={element.id} onCommit={(v, id) => set('quietZone', v, id)} /></label>
+    </> : null}
     <div className="inspector-actions"><Button variant="ghost" onClick={onDuplicate}>Duplicate</Button><Button variant="ghost" onClick={() => onLayer(-1)}>Send back</Button><Button variant="ghost" onClick={() => onLayer(1)}>Bring front</Button></div>
   </aside>;
 }
@@ -687,6 +745,7 @@ export function LabelTemplates() {
             element={selected}
             selectionCount={selectedIds.length}
             priceGroups={priceGroups}
+            sample={sample}
             onChange={changeFromInspector}
             onFieldFocus={() => { inspectorEditKey.current = null; }}
             onRemove={() => removeElements()}

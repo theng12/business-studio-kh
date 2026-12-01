@@ -313,15 +313,51 @@ function productValue(product, field) {
   return product[field] ?? '';
 }
 
-async function barcodeUri(value, type = 'code128', includeText = true) {
+const QR_ECLEVELS = new Set(['L', 'M', 'Q', 'H']);
+const BARCODE_TEXT_ALIGN = new Set(['left', 'center', 'right']);
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+}
+
+/* A barcode or QR image. `opts` are the element's own settings — quiet zone,
+ * the human-readable number's size and side, QR error correction and module
+ * size — so the canvas preview and the printed label are built by the same
+ * call. An option left unset keeps the old default, so a saved template prints
+ * exactly as it did before these controls existed. Mirrored in
+ * renderer/modules/LabelStudio/LabelTemplates.jsx (the preview call). */
+/* The bwip-js parameters for one barcode/QR. Pure and exported so the test can
+ * pin every control without decoding a PNG. */
+function barcodeParams(text, type = 'code128', includeText = true, opts = {}) {
+  const isQr = type === 'qr';
+  const bcid = isQr ? 'qrcode' : type === 'ean13' ? 'ean13' :
+    type === 'upca' ? 'upca' : type === 'code39' ? 'code39' : 'code128';
+  // bwip-js wants the quiet zone in its own units; 0 is the historical default.
+  const quiet = clampInt(opts.quietZone, 0, 60, 0);
+  const params = { bcid, text, backgroundcolor: 'FFFFFF', paddingwidth: quiet, paddingheight: quiet };
+  if (isQr) {
+    params.scale = clampInt(opts.qrScale, 1, 20, 4);
+    const ec = String(opts.qrEclevel || '').toUpperCase();
+    if (QR_ECLEVELS.has(ec)) params.eclevel = ec;
+  } else {
+    params.scale = 4;
+    params.height = 12;
+    params.includetext = includeText;
+    if (includeText) {
+      if (Number.isFinite(Number(opts.barcodeTextSize)) && Number(opts.barcodeTextSize) > 0) {
+        params.textsize = clampInt(opts.barcodeTextSize, 4, 40, 10);
+      }
+      if (BARCODE_TEXT_ALIGN.has(opts.barcodeTextAlign)) params.textxalign = opts.barcodeTextAlign;
+    }
+  }
+  return params;
+}
+
+async function barcodeUri(value, type = 'code128', includeText = true, opts = {}) {
   const text = String(value ?? '').trim();
   if (!text) return '';
-  const bcid = type === 'qr' ? 'qrcode' : type === 'ean13' ? 'ean13' :
-    type === 'upca' ? 'upca' : type === 'code39' ? 'code39' : 'code128';
   try {
-    const bytes = await bwipjs.toBuffer({ bcid, text, scale: 4, height: 12,
-      includetext: includeText && bcid !== 'qrcode', textxalign: 'center',
-      paddingwidth: 0, paddingheight: 0, backgroundcolor: 'FFFFFF' });
+    const bytes = await bwipjs.toBuffer(barcodeParams(text, type, includeText, opts));
     return `data:image/png;base64,${bytes.toString('base64')}`;
   } catch {
     return '';
@@ -366,7 +402,7 @@ async function renderLabel(template, product, brand = null, preview = false) {
     }
     if (el.type === 'barcode' || el.type === 'qr') {
       const value = el.manualValue || productValue(product, el.field || (el.type === 'qr' ? 'sku' : 'barcode'));
-      const src = await barcodeUri(value, el.type === 'qr' ? 'qr' : el.format, el.showText !== false);
+      const src = await barcodeUri(value, el.type === 'qr' ? 'qr' : el.format, el.showText !== false, el);
       parts.push(src ? `<img src="${src}" style="${style};object-fit:fill"/>` : `<div class="empty-element" style="${style}">No ${el.type} value</div>`);
       continue;
     }
@@ -527,4 +563,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, barcodeParams, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };

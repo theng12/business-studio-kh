@@ -11629,6 +11629,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 .ld-layers__toggle.is-on { color: var(--c-text); }
 .ld-inspector-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }
 .inspector-grid .ld-inspector-note { grid-column: 1 / -1; }
+.ld-dpi-warn { color: var(--c-warning-text, #92400e); background: var(--c-warning-bg, #fffbeb); border: 1px solid var(--c-warning-border, #fde68a); border-radius: 6px; padding: 6px 8px; }
 .ld-sample-picker { display: flex; align-items: center; gap: 6px; color: var(--c-text-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .ld-sample-picker select { max-width: 220px; }
 .ld-sample-picker .product-combobox { width: 240px; }
