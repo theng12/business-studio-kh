@@ -248,6 +248,61 @@ function labelPriceAmount(entry) {
   return formatAmount(entry.amount, entry.currency);
 }
 
+const CONTENT_TYPES = ['text', 'sku', 'price', 'date', 'country', 'barcode', 'qr'];
+
+function labelPriceText(element, entry) {
+  if (!entry || entry.amount == null) return '';
+  const raw = element?.numberDecimals;
+  const explicit = raw != null && raw !== '' && Number.isFinite(Number(raw));
+  const grouping = element?.numberThousands !== false;
+  if (!explicit) {
+    const text = labelPriceAmount(entry);
+    return grouping ? text : text.replace(/,/g, '');
+  }
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: Number(raw), maximumFractionDigits: Number(raw), useGrouping: grouping,
+  }).format(Number(entry.amount));
+}
+
+function formatDateValue(value, mode) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  if (!m) return String(value ?? '');
+  const [, y, mo, d] = m;
+  if (mode === 'dmy') return `${d}/${mo}/${y}`;
+  if (mode === 'mdy') return `${mo}/${d}/${y}`;
+  return `${y}-${mo}-${d}`;
+}
+
+function hasFieldValue(product, field) {
+  if (!field) return false;
+  const source = priceSourceFor(field);
+  if (source) { const entry = priceEntry(product, source); return !!entry && entry.amount != null; }
+  const value = product?.[field];
+  return value != null && String(value).trim() !== '';
+}
+
+function elementShown(element, product) {
+  if (!element?.showIfField) return true;
+  const has = hasFieldValue(product, element.showIfField);
+  return element.showIfWhen === 'empty' ? !has : has;
+}
+
+function elementHasContent(element, product) {
+  if (!element?.hideWhenEmpty) return true;
+  if (element.manualValue != null && element.manualValue !== '') return true;
+  return hasFieldValue(product, element.field || 'name');
+}
+
+/** A content element's text with its own price/date formatting and its own
+ *  field as the source. Mirrors the canvas (DesignerCanvas ElementPreview). */
+function elementFieldText(el, product) {
+  const field = el.field || 'name';
+  const source = priceSourceFor(field);
+  if (source) return labelPriceText(el, priceEntry(product, source));
+  const value = productValue(product, field);
+  return el.type === 'date' ? formatDateValue(value, el.dateFormat) : value;
+}
+
 function productValue(product, field) {
   if (!field) return '';
   if (field.startsWith('custom.')) return product.customFields?.[field.slice(7)] ?? '';
@@ -286,6 +341,9 @@ async function renderLabel(template, product, brand = null, preview = false) {
   const parts = [];
   for (const el of template.elements || []) {
     if (el.visible === false) continue;
+    // Hide-when-empty and the per-element condition apply to field elements
+    // only — a shape or image has no field to be empty.
+    if (CONTENT_TYPES.includes(el.type) && (!elementShown(el, product) || !elementHasContent(el, product))) continue;
     const style = elementStyle(el);
     if (['rect', 'colorbar', 'strip', 'ellipse'].includes(el.type)) {
       const s = shapeProps(el);
@@ -314,8 +372,8 @@ async function renderLabel(template, product, brand = null, preview = false) {
     }
     // A cleared "Manual text" box is '' — that means "use the product field",
     // as its placeholder says and as the designer canvas draws it.
-    let value = el.manualValue != null && el.manualValue !== '' ? el.manualValue : productValue(product, el.field || 'name');
-    if (el.type === 'date' && !value) value = new Date().toLocaleDateString('en-CA');
+    let value = el.manualValue != null && el.manualValue !== '' ? el.manualValue : elementFieldText(el, product);
+    if (el.type === 'date' && !value) value = formatDateValue(new Date().toLocaleDateString('en-CA'), el.dateFormat);
     if (el.type === 'country' && !value) value = product.countryOfOrigin || '';
     value = `${el.prefix || ''}${value ?? ''}${el.suffix || ''}`;
     const family = el.fontFamily ? `font-family:${esc(el.fontFamily)},${FONT_STACK};` : '';
@@ -469,4 +527,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };

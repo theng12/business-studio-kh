@@ -1,4 +1,5 @@
 import { formatAmount } from '../../lib/currencies.js';
+import { priceEntry } from '../../lib/prices.js';
 /**
  * The label designer's "Product field" list.
  *
@@ -68,6 +69,60 @@ export function labelPriceAmount(entry) {
  * Mirrored in main/studioRenderer.js (`labelLineHeight`) so the designer and
  * the printed label agree; test/studiosAudit.test.js pins the two together.
  */
+/* Element types that draw a product field (and so can be hidden when it is
+ * empty or shown only on a condition). Shapes and images have no field. */
+export const CONTENT_TYPES = ['text', 'sku', 'price', 'date', 'country', 'barcode', 'qr'];
+
+/** A price element's number: explicit decimals/grouping when set, else the
+ *  currency's own format (the app-wide rule). Mirrored in studioRenderer. */
+export function labelPriceText(element, entry) {
+  if (!entry || entry.amount == null) return '';
+  const raw = element?.numberDecimals;
+  const explicit = raw != null && raw !== '' && Number.isFinite(Number(raw));
+  const grouping = element?.numberThousands !== false;
+  if (!explicit) {
+    const text = labelPriceAmount(entry);
+    return grouping ? text : text.replace(/,/g, '');
+  }
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: Number(raw), maximumFractionDigits: Number(raw), useGrouping: grouping,
+  }).format(Number(entry.amount));
+}
+
+/** A stored date as the element asks it to read: ISO, D/M/Y or M/D/Y. */
+export function formatDateValue(value, mode) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  if (!m) return String(value ?? '');
+  const [, y, mo, d] = m;
+  if (mode === 'dmy') return `${d}/${mo}/${y}`;
+  if (mode === 'mdy') return `${mo}/${d}/${y}`;
+  return `${y}-${mo}-${d}`;
+}
+
+/** Does the product have a value for this field (a price counts when it has
+ *  an amount)? Used by the "show only when" condition. */
+export function hasFieldValue(product, field) {
+  if (!field) return false;
+  const source = labelPriceSource(field);
+  if (source) { const entry = priceEntry(product, source); return !!entry && entry.amount != null; }
+  const value = product?.[field];
+  return value != null && String(value).trim() !== '';
+}
+
+/** The per-element show condition (empty = always shown). */
+export function elementShown(element, product) {
+  if (!element?.showIfField) return true;
+  const has = hasFieldValue(product, element.showIfField);
+  return element.showIfWhen === 'empty' ? !has : has;
+}
+
+/** Hide an element whose own value is empty, when it asks to. */
+export function elementHasContent(element, product) {
+  if (!element?.hideWhenEmpty) return true;
+  if (element.manualValue != null && element.manualValue !== '') return true;
+  return hasFieldValue(product, element.field || 'name');
+}
+
 export const KHMER_RE = /[\u1780-\u17FF\u19E0-\u19FF]/;
 export function labelLineHeight(element, text) {
   const explicit = Number(element?.lineHeight);

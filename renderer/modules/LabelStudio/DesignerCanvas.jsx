@@ -6,7 +6,10 @@ import {
 } from './designerGeometry.js';
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { priceEntry } from '../../lib/prices.js';
-import { fittedFontScale, labelLineHeight, labelPriceAmount, labelPriceSource } from './labelFields.js';
+import {
+  CONTENT_TYPES, elementHasContent, elementShown, fittedFontScale, formatDateValue,
+  labelLineHeight, labelPriceSource, labelPriceText,
+} from './labelFields.js';
 import { shapeProps, withOpacity } from './shapeStyle.js';
 
 /**
@@ -683,16 +686,18 @@ function ElementPreview({ element, pxPerMm, sample }) {
        "1,234.50", the currency being the element's prefix/suffix. */
     const priceSource = labelPriceSource(field);
     const fromSample = priceSource
-      ? labelPriceAmount(priceEntry(sample, priceSource))
+      ? labelPriceText(element, priceEntry(sample, priceSource))
       : sample?.[field];
-    if (fromSample != null && fromSample !== '') return fromSample;
-    if (element.type === 'date') return '2027-12-31';
+    if (fromSample != null && fromSample !== '') {
+      return element.type === 'date' ? formatDateValue(fromSample, element.dateFormat) : fromSample;
+    }
+    if (element.type === 'date') return formatDateValue('2027-12-31', element.dateFormat);
     if (element.type === 'country') return 'Cambodia';
     if (element.type === 'price') return '9.99';
     if (element.type === 'sku') return 'SAMPLE-001';
     if (element.type === 'barcode') return '123456789012';
     return 'Sample product';
-  }, [element.manualValue, element.field, element.type, sample]);
+  }, [element, sample]);
 
   // Real bwip-js barcode/QR from the main process — the old editor drew a fake
   // "|||| ||| ||" string, which is most of why the preview looked wrong.
@@ -707,6 +712,11 @@ function ElementPreview({ element, pxPerMm, sample }) {
     }, 120);
     return () => { cancelled = true; clearTimeout(id); };
   }, [element.type, element.format, value]);
+
+  // Hide-when-empty and the per-element condition, applied to the same fields
+  // the printer checks so the canvas shows exactly what will print.
+  if (CONTENT_TYPES.includes(element.type)
+    && (!elementShown(element, sample) || !elementHasContent(element, sample))) return null;
 
   const text = `${element.prefix || ''}${value ?? ''}${element.suffix || ''}`;
   const common = {

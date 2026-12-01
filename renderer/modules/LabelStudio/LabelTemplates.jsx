@@ -38,7 +38,7 @@ const TYPE_LABELS = Object.fromEntries([...TYPES, ...SHAPES].filter(([t]) => t !
  * price groups can be chosen here — the renderer resolved `price.<key>` all
  * along, so printing a VIP price was possible from the API and impossible from
  * this screen. */
-import { fieldOptions } from './labelFields.js';
+import { CONTENT_TYPES, fieldOptions } from './labelFields.js';
 
 /** True while a modal dialog is open (the shared Modal / confirm() mark
  *  themselves `role="dialog" aria-modal="true"`). Designer shortcuts stand
@@ -183,6 +183,20 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, on
         <label className="ld-check"><input type="checkbox" checked={!!element.italic} onChange={(e) => set('italic', e.target.checked)} /> Italic</label>
         <label className="ld-check"><input type="checkbox" checked={!!element.underline} onChange={(e) => set('underline', e.target.checked)} /> Underline</label>
         <label className="ld-check"><input type="checkbox" checked={!!element.shrinkToFit} onChange={(e) => set('shrinkToFit', e.target.checked)} /> Shrink to fit</label>
+      </div>
+    </> : null}
+    {/^(priceRetail|priceWholesale|price\.)/.test(element.field || '') ? <div className="inspector-grid">
+      <label>Decimals<Select value={element.numberDecimals ?? 'auto'} onChange={(e) => set('numberDecimals', e.target.value === 'auto' ? undefined : Number(e.target.value))}><option value="auto">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></Select></label>
+      <label className="ld-check"><input type="checkbox" checked={element.numberThousands !== false} onChange={(e) => set('numberThousands', e.target.checked)} /> Thousands separator</label>
+    </div> : null}
+    {element.type === 'date' ? <label>Date format<Select value={element.dateFormat || 'iso'} onChange={(e) => set('dateFormat', e.target.value)}><option value="iso">2026-12-01</option><option value="dmy">01/12/2026</option><option value="mdy">12/01/2026</option></Select></label> : null}
+    {CONTENT_TYPES.includes(element.type) ? <>
+      <div className="ld-check-row">
+        <label className="ld-check"><input type="checkbox" checked={!!element.hideWhenEmpty} onChange={(e) => set('hideWhenEmpty', e.target.checked)} /> Hide when empty</label>
+      </div>
+      <div className="inspector-grid">
+        <label>Show only when<Select value={element.showIfField || ''} onChange={(e) => set('showIfField', e.target.value)}><option value="">Always</option>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+        <label>Condition<Select value={element.showIfWhen || 'present'} onChange={(e) => set('showIfWhen', e.target.value)} disabled={!element.showIfField}><option value="present">Has a value</option><option value="empty">Is empty</option></Select></label>
       </div>
     </> : null}
     {SHAPE_INSPECTED.includes(element.type) ? <>
