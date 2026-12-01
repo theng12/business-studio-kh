@@ -219,11 +219,14 @@ test('the Home grid fits 1280 × 800 and keeps rows even', () => {
 
 test('Settings is one click away on every screen, and Home on every screen', () => {
   const sidebar = read('renderer/components/Sidebar.jsx');
-  assert.match(sidebar, /currentModule\?\.id !== 'system' \? \(\s*<nav className="sidebar__nav sidebar__nav--pinned"/);
+  // 0.1.128: the pinned Settings row belongs to Classic; the rail carries a
+  // Settings item of its own at the bottom.
+  assert.match(sidebar, /!rail && currentModule\?\.id !== 'system' \? \(\s*<nav className="sidebar__nav sidebar__nav--pinned"/);
   assert.match(sidebar, /\{renderPage\(getPage\('settings'\)\)\}/);
+  assert.match(sidebar, /className="rail__footer"[\s\S]*?onClick=\{\(\) => setActiveModule\('settings'\)\}/);
   assert.match(sidebar, /className=\{`sidebar__item sidebar__home/);
   assert.match(sidebar, /className="sidebar__version-pill" onClick=\{openWhatsNew\}/, 'the version + What\'s new pill stays in the footer (§3)');
-  assert.match(sidebar, /<span>Support this app<\/span>/, 'Support stays in the footer (§4)');
+  assert.doesNotMatch(sidebar, /<span>Support this app<\/span>/, 'Support moved into Settings (§4)');
   assert.doesNotMatch(sidebar, /Sidebar\.closedSections/, 'the old collapsible-section state is gone');
 });
 
@@ -249,12 +252,12 @@ test('the UI crawl reaches every listed page through its own module', () => {
 test('the Modules rail filters the sidebar, display-only (Settings → General → Sidebar)', () => {
   const store = memoryStorage();
   // Default: the rail, everything shown. A blocked storage reads the same.
-  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'rail', hidden: [] });
-  assert.deepEqual(reg.loadSidebarPrefs(throwingStorage), { layout: 'rail', hidden: [] });
+  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'rail', hidden: [], collapsedSections: [] });
+  assert.deepEqual(reg.loadSidebarPrefs(throwingStorage), { layout: 'rail', hidden: [], collapsedSections: [] });
   // Round trip; an unusable layout falls back to the rail, junk hidden entries drop.
-  reg.saveSidebarPrefs({ layout: 'classic', hidden: ['fuel', 'fuelfills'] }, store);
-  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'classic', hidden: ['fuel', 'fuelfills'] });
-  assert.deepEqual(reg.saveSidebarPrefs({ layout: 'nope', hidden: 'junk' }, store), { layout: 'rail', hidden: [] });
+  reg.saveSidebarPrefs({ layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'] }, store);
+  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'] });
+  assert.deepEqual(reg.saveSidebarPrefs({ layout: 'nope', hidden: 'junk' }, store), { layout: 'rail', hidden: [], collapsedSections: [] });
 
   const fuel = reg.getModule('fuel');
   const before = reg.visibleModules(['*']).map((m) => m.id);
@@ -280,6 +283,19 @@ test('the Modules rail filters the sidebar, display-only (Settings → General �
   assert.deepEqual(reg.toggleHiddenId('fuel', ['fuel', 'fuelfills']), ['fuelfills']);
   assert.deepEqual(reg.visibleModules(['*'], []).map((m) => m.id), before);
   assert.match(read('renderer/modules/Settings/index.jsx'), /<SidebarSettings caps=\{caps\} \/>/);
+
+  // Collapsible groups (rail layout): a collapsed section hides its pages,
+  // unless it holds the page on screen; the setting persists.
+  assert.equal(reg.sectionKey('people', 'Attendance'), 'people:Attendance');
+  const people = reg.getModule('people');
+  const attendance = reg.visibleSections(people, ['*']).find((s) => s.label === 'Attendance');
+  assert.equal(reg.sectionOpen([], 'people:Attendance', attendance.pages, 'staff'), true, 'open by default');
+  assert.equal(reg.sectionOpen(['people:Attendance'], 'people:Attendance', attendance.pages, 'staff'), false);
+  assert.equal(reg.sectionOpen(['people:Attendance'], 'people:Attendance', attendance.pages, 'attendance'), true, 'the group holding the open page always shows');
+  const sidebarSrc = read('renderer/components/Sidebar.jsx');
+  assert.match(sidebarSrc, /aria-expanded=\{open\}/);
+  assert.match(sidebarSrc, /className="sidebar__children"/);
+  assert.match(sidebarSrc, /const open = !key \|\| !rail \|\| sectionOpen\(prefs\.collapsedSections, key, section\.pages, activeModule\);/);
 });
 
 /* ── review follow-ups (2026-10-08) ─────────────────────────────────────── */

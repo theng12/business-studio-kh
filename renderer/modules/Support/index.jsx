@@ -11,6 +11,20 @@ const nowpaymentsConfigured =
 const APP_NAME = 'Business Studio KH';
 
 export function Support() {
+  return (
+    <div className="page page--support">
+      <PageHeader
+        title="Support this app"
+        subtitle="Ways to help keep the app maintained."
+      />
+      <SupportBody />
+    </div>
+  );
+}
+
+/* 0.1.128: the same content as a Settings tab. The page above keeps its own
+ * route (PAGES.support) untouched. */
+export function SupportBody() {
   function openDonate() {
     if (!nowpaymentsConfigured) return;
     // Routed through the main process's allow-listed external opener so the
@@ -20,12 +34,6 @@ export function Support() {
   }
 
   return (
-    <div className="page page--support">
-      <PageHeader
-        title="Support this app"
-        subtitle="Ways to help keep the app maintained."
-      />
-
       <div className="support-stack">
         <section className="support-card">
           <h2 className="support-card__headline">
@@ -65,7 +73,6 @@ export function Support() {
           )}
         </section>
       </div>
-    </div>
   );
 }
 

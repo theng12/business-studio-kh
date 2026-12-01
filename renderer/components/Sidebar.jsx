@@ -5,8 +5,11 @@ import { useAppStore } from '../store/index.js';
 import { hasCap } from '../lib/capabilities.js';
 import { WhatsNewModal } from './WhatsNewModal.jsx';
 import { hasUnseenWhatsNew, loadLastSeenVersion, saveLastSeenVersion } from '../lib/whatsNewSeen.js';
-import { HOME_PAGE, SIDEBAR_PREFS_EVENT, entryPage, getPage, loadLastPages, loadSidebarPrefs, moduleOfPage, noCompanyReason, visibleModules, visibleSections } from '../lib/modules.js';
+import { HOME_PAGE, SIDEBAR_PREFS_EVENT, entryPage, getPage, loadLastPages, loadSidebarPrefs, moduleOfPage, noCompanyReason, saveSidebarPrefs, sectionKey, sectionOpen, visibleModules, visibleSections } from '../lib/modules.js';
 import { IconHome, NavIcon } from './navIcons.jsx';
+// 0.1.128: Settings' tab list and shared tab state — one source for the page's
+// tab strip and the sidebar's Settings column.
+import { settingsTabsFor, useSettingsTab } from '../modules/Settings/index.jsx';
 
 /**
  * v0.26.30: collapsible sidebar. When the user runs the app on a
@@ -168,6 +171,16 @@ export function Sidebar({ onSearch }) {
   }, []);
   const rail = prefs.layout === 'rail';
   const hidden = prefs.hidden;
+  // Settings is a rail item of its own; its page column lists the tabs.
+  const appMode = useAppStore((s) => s.appMode);
+  const [settingsTab, selectSettingsTab] = useSettingsTab();
+  const settingsTabs = settingsTabsFor({
+    isClient: appMode === 'client',
+    caps,
+    canManagePayroll: appMode !== 'client' || hasCap(caps, 'payroll.manage'),
+    canManageUsers: hasCap(caps, 'users.manage'),
+    canManageSystem: hasCap(caps, 'system.manage'),
+  });
 
   function openRailModule(mod) {
     const page = entryPage(mod, { caps, isAvailable: isModuleAvailable, lastPages: loadLastPages(), hidden });
@@ -207,6 +220,26 @@ export function Sidebar({ onSearch }) {
   }
 
   function renderModuleNav() {
+    // 0.1.128: with Settings open, the page column lists Settings' own tabs —
+    // the same list and the same state the page's tab strip uses.
+    if (rail && activeModule === 'settings') {
+      return (
+        <div className="sidebar__section" data-module="system">
+          <div className="sidebar__section-label sidebar__module-label">Settings</div>
+          {settingsTabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              className={`sidebar__item${settingsTab === t.key ? ' is-active' : ''}`}
+              onClick={() => selectSettingsTab(t.key)}
+              aria-current={settingsTab === t.key ? 'page' : undefined}
+            >
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+      );
+    }
     if (onHome) {
       return (
         <div className="sidebar__section">
@@ -235,12 +268,46 @@ export function Sidebar({ onSearch }) {
     return (
       <div className="sidebar__section" data-module={currentModule.id}>
         <div className="sidebar__section-label sidebar__module-label">{currentModule.name}</div>
-        {sections.map((section, i) => (
-          <div key={section.label || i} className="sidebar__group">
-            {sections.length > 1 && section.label ? <div className="sidebar__sublabel">{section.label}</div> : null}
-            {section.pages.map(renderPage)}
-          </div>
-        ))}
+        {sections.map((section, i) => {
+          // 0.1.128: a labelled group folds away in the rail layout; the group
+          // holding the page on screen always shows. Classic keeps the flat
+          // static labels it was approved with.
+          const key = section.label ? sectionKey(currentModule.id, section.label) : null;
+          const labelled = sections.length > 1 && section.label;
+          const open = !key || !rail || sectionOpen(prefs.collapsedSections, key, section.pages, activeModule);
+          function toggleSection() {
+            if (!key) return;
+            const next = prefs.collapsedSections.includes(key)
+              ? prefs.collapsedSections.filter((k) => k !== key)
+              : [...prefs.collapsedSections, key];
+            setPrefs(saveSidebarPrefs({ ...prefs, collapsedSections: next }));
+          }
+          return (
+            <div key={key || i} className="sidebar__group">
+              {labelled ? (
+                rail ? (
+                  <button
+                    type="button"
+                    className={`sidebar__sublabel sidebar__sublabel-btn${open ? ' is-open' : ''}`}
+                    onClick={toggleSection}
+                    aria-expanded={open}
+                    title={`${open ? 'Hide' : 'Show'} ${section.label}`}
+                  >
+                    <svg className="sidebar__sublabel-chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                      <path d="M3.5 2 7 5 3.5 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>{section.label}</span>
+                  </button>
+                ) : (
+                  <div className="sidebar__sublabel">{section.label}</div>
+                )
+              ) : null}
+              {!open ? null : rail && labelled ? (
+                <div className="sidebar__children">{section.pages.map(renderPage)}</div>
+              ) : section.pages.map(renderPage)}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -290,7 +357,7 @@ export function Sidebar({ onSearch }) {
         <div className="rail__list">
           {visibleModules(caps, hidden).map((mod) => {
             const disabled = !entryPage(mod, { caps, isAvailable: isModuleAvailable, hidden });
-            const active = currentModule?.id === mod.id;
+            const active = currentModule?.id === mod.id && activeModule !== 'settings';
             return (
               <button
                 key={mod.id}
@@ -307,6 +374,19 @@ export function Sidebar({ onSearch }) {
               </button>
             );
           })}
+        </div>
+        {/* 0.1.128: Settings is part of the rail, set apart at the bottom. */}
+        <div className="rail__footer">
+          <button
+            type="button"
+            className={`rail__btn${activeModule === 'settings' ? ' is-active' : ''}`}
+            onClick={() => setActiveModule('settings')}
+            title="Settings"
+            aria-label="Settings"
+            aria-current={activeModule === 'settings' ? 'page' : undefined}
+          >
+            <NavIcon name="settings" className="rail__icon" />
+          </button>
         </div>
       </nav>
     );
@@ -352,9 +432,11 @@ export function Sidebar({ onSearch }) {
         <nav ref={navRef} className={`sidebar__nav${navHasMore ? ' sidebar__nav--more' : ''}`} aria-label={onHome ? 'Modules' : `${currentModule.name} pages`}>
           {renderModuleNav()}
         </nav>
-        {/* §5: Settings is one click away on every screen. Inside System it is
-            already in the module's own list, so it is not repeated here. */}
-        {currentModule?.id !== 'system' ? (
+        {/* §5: Settings is one click away on every screen. In the rail layout
+            it is the rail's own bottom item; the pinned row stays in Classic,
+            whose approved layout it belongs to. Inside System it is already in
+            the module's own list, so it is not repeated here. */}
+        {!rail && currentModule?.id !== 'system' ? (
           <nav className="sidebar__nav sidebar__nav--pinned" aria-label="Settings">
             <div className="sidebar__section">
               {renderPage(getPage('settings'))}
@@ -363,10 +445,8 @@ export function Sidebar({ onSearch }) {
         ) : null}
 
         <div className="sidebar__footer">
-          <button type="button" className={`sidebar__footer-btn${activeModule === 'support' ? ' is-active' : ''}`}
-            onClick={() => setActiveModule('support')} title="Support this app" aria-label="Support this app">
-            <IconHeart className="sidebar__footer-btn-icon" /><span>Support this app</span>
-          </button>
+          {/* 0.1.128: Support moved into Settings → Support (§4); the footer
+              keeps the version + update line. */}
           <div className="sidebar__update-group">
             <div className="sidebar__update-controls">
               <button type="button" className="sidebar__version-pill" onClick={openWhatsNew}
@@ -517,15 +597,6 @@ function IconSparkles({ className }) {
     </svg>
   );
 }
-
-function IconHeart({ className }) {
-  return (
-    <svg className={className} width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 13.1S2.4 9.9 2.4 6a2.9 2.9 0 0 1 5.1-1.9L8 4.6l.5-.5A2.9 2.9 0 0 1 13.6 6c0 3.9-5.6 7.1-5.6 7.1Z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 
 
 function IconCheck({ className }) {

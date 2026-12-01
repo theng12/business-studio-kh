@@ -435,6 +435,15 @@ input, textarea, select {
   gap: 2px;
   width: 100%;
 }
+/* Settings sits at the bottom of the rail, set apart from the modules. */
+.rail__footer {
+  margin-top: auto;
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--c-border);
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
 .rail__btn {
   display: flex;
   align-items: center;
@@ -12554,6 +12563,34 @@ a:hover { text-decoration-thickness: 2px; }
 }
 .sidebar.is-collapsed .sidebar__sublabel { display: none; }
 .sidebar.is-collapsed .sidebar__group + .sidebar__group { margin-top: 0; padding-top: var(--s-1); border-top: 1px solid var(--c-border); }
+
+/* 0.1.128: collapsible page groups in the rail layout — a chevron heading and
+   indented children behind a thin guide line, in the app's own tokens. */
+.sidebar__sublabel-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px var(--s-2);
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-text-muted);
+}
+.sidebar__sublabel-btn:hover { background: var(--c-hover-bg); color: var(--c-text); }
+.sidebar__sublabel-chevron { flex: none; opacity: 0.7; transition: transform 120ms ease; }
+.sidebar__sublabel-btn.is-open .sidebar__sublabel-chevron { transform: rotate(90deg); }
+.sidebar__children {
+  margin-left: 5px;
+  padding-left: 8px;
+  border-left: 1px solid var(--c-border);
+}
 
 .page--home { display: flex; flex-direction: column; min-height: 0; }
 .page--home .page__header { margin-bottom: var(--s-5); }

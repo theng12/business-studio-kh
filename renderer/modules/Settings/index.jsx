@@ -17,6 +17,7 @@ import { PriceGroupsPanel } from './PriceGroupsPanel.jsx';
 import { RolesPanel } from './RolesPanel.jsx';
 import { ExchangeRateControl } from './ExchangeRateControl.jsx';
 import { SidebarSettings } from './SidebarSettings.jsx';
+import { SupportBody } from '../Support/index.jsx';
 import { KioskModePanel } from '../Kiosk/KioskModeSettings.jsx';
 import { BackupReminder } from '../../components/BackupReminder.jsx';
 import { ConnectionStatus } from '../../components/ConnectionStatus.jsx';
@@ -35,7 +36,7 @@ const PayrollSettingsPanel = lazy(() => import('../People/PayrollSettings.jsx').
 // render below. To add a new section: append an entry here, then
 // render its block inside a `{tab === '<key>' && (...)}` guard in the
 // return body.
-const SETTINGS_TABS = [
+export const SETTINGS_TABS = [
   { key: 'general',     label: 'General' },
   { key: 'this-mac',    label: 'This Mac' },
   { key: 'library',     label: 'Product Library' },
@@ -66,11 +67,13 @@ const SETTINGS_TABS = [
   { key: 'branches',    label: 'Branches' },
   // v0.49.51: custom roles + permission matrix.
   { key: 'roles',       label: 'Roles & permissions' },
+  // 0.1.128: Support used to be a footer button; it is a Settings page now.
+  { key: 'support',     label: 'Support' },
   { key: 'about',       label: 'About' },
 ];
 const SETTINGS_TAB_STORAGE_KEY = 'Settings.activeTab';
 
-function loadActiveTab() {
+export function loadActiveTab() {
   try {
     const saved = localStorage.getItem(SETTINGS_TAB_STORAGE_KEY);
     if (saved && SETTINGS_TABS.some((t) => t.key === saved)) return saved;
@@ -79,6 +82,44 @@ function loadActiveTab() {
 }
 function saveActiveTab(key) {
   try { localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, key); } catch {}
+}
+
+/* One tab state for the page and the sidebar column (0.1.128): whichever
+ * changes it — the column, the page's own tab strip, or the restored
+ * last-used tab — both read the same key. */
+const tabListeners = new Set();
+export function subscribeSettingsTab(fn) {
+  tabListeners.add(fn);
+  return () => { tabListeners.delete(fn); };
+}
+export function selectSettingsTab(key) {
+  if (!SETTINGS_TABS.some((t) => t.key === key)) return;
+  saveActiveTab(key);
+  for (const fn of tabListeners) fn(key);
+}
+export function useSettingsTab() {
+  const [tab, setTab] = useState(loadActiveTab);
+  useEffect(() => subscribeSettingsTab(setTab), []);
+  return [tab, selectSettingsTab];
+}
+
+/**
+ * The tabs this Mac and this account may see — the same filter the page's
+ * tab rail uses, exposed so the sidebar's Settings column cannot disagree.
+ */
+export function settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem }) {
+  return SETTINGS_TABS.filter((t) => {
+    if (t.key === 'payroll') return canManagePayroll;
+    if (!isClient) return true;                       // the host Mac owns everything
+    if (t.key === 'roles') return canManageUsers;
+    if (t.key === 'fuel') return hasCap(caps, 'fuel.manage');
+    if (t.key === 'assets') return hasCap(caps, 'assets.manage') || canManageSystem;
+    if (t.key === 'branches') return canManageSystem || hasCap(caps, 'assets.manage') || hasCap(caps, 'assets.view');
+    if (t.key === 'people') return hasCap(caps, 'hr.manage');
+    // v0.1.86: the recycle bin is a data-folder operation like backups.
+    if (t.key === 'backups' || t.key === 'deleted') return canManageSystem;
+    return true;
+  });
 }
 
 export function Settings() {
@@ -107,11 +148,8 @@ export function Settings() {
   const [modelDownload, setModelDownload] = useState({ state: 'idle', label: '' });
   // v0.22.13: which tab is showing. Persists in localStorage so a
   // round-trip to Library + back doesn't drop you back on General.
-  const [tab, setTab] = useState(loadActiveTab);
-  function selectTab(key) {
-    setTab(key);
-    saveActiveTab(key);
-  }
+  // 0.1.128: shared with the sidebar's Settings column (useSettingsTab).
+  const [tab, selectTab] = useSettingsTab();
   // v0.49.33: refreshAppConfig is no longer subscribed here — the only
   // call site was the bgRemovalEngine / removeBgApiKey patch handler,
   // both of which are gone with the paid bg-removal engine.
@@ -279,27 +317,7 @@ export function Settings() {
             stays put as a sibling of the scrollable pane so navigating
             doesn't lose your place. */}
         <nav className="settings-tabs" aria-label="Settings sections">
-          {SETTINGS_TABS
-            // v0.1.22: Backups is offered everywhere now — creating, listing,
-            // previewing and restoring a backup all act on the data folder, so
-            // they work from a client Mac (the server owns the file). Roles stays
-            // admin-only: on a client Mac it appears only for a user who may
-            // actually manage users, rather than being offered and then refused
-            // by the server.
-            .filter((t) => {
-              if (t.key === 'payroll') return canManagePayroll;
-              if (!isClient) return true;                       // the host Mac owns everything
-              if (t.key === 'roles') return canManageUsers;
-              if (t.key === 'fuel') return hasCap(caps, 'fuel.manage');
-              if (t.key === 'assets') return hasCap(caps, 'assets.manage') || canManageSystem;
-              if (t.key === 'branches') return canManageSystem || hasCap(caps, 'assets.manage') || hasCap(caps, 'assets.view');
-              if (t.key === 'people') return hasCap(caps, 'hr.manage');
-              // v0.1.86: the recycle bin is a data-folder operation like
-              // backups — a client Mac may restore or purge, the server holds
-              // the files. Same capability gate, for the same reason.
-              if (t.key === 'backups' || t.key === 'deleted') return canManageSystem;
-              return true;
-            })
+          {settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem })
             .map((t) => (
             <button
               key={t.key}
@@ -733,6 +751,13 @@ export function Settings() {
         <div className="settings-page">
           <h2 className="section-title">Roles &amp; permissions</h2>
           <RolesPanel addToast={addToast} />
+        </div>
+        )}
+
+        {tab === 'support' && (
+        <div className="settings-page">
+          <h2 className="section-title">Support</h2>
+          <SupportBody />
         </div>
         )}
 

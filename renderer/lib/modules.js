@@ -418,22 +418,31 @@ export function startPage({ caps, isAvailable = () => true, lastPages = {}, modu
 
 export const SIDEBAR_LAYOUT_KEY = 'Sidebar.layout';
 export const SIDEBAR_HIDDEN_KEY = 'Sidebar.hidden';
+export const SIDEBAR_SECTIONS_KEY = 'Sidebar.collapsedSections';
 /* Fired after a save so the Sidebar and the Settings panel, both mounted,
  * agree without a reload. */
 export const SIDEBAR_PREFS_EVENT = 'sidebar-prefs-changed';
 
+function stringList(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch { return []; }
+}
+
 /**
- * `{ layout: 'rail' | 'classic', hidden: [moduleId | pageId] }`. Defaults are
- * the Modules rail with everything shown; a blocked or empty storage reads as
- * the defaults. localStorage lives in the app's userData folder, which an app
+ * `{ layout: 'rail' | 'classic', hidden: [moduleId | pageId], collapsedSections:
+ * ['<moduleId>:<label>'] }`. Defaults are the Modules rail with everything
+ * shown and every section open; a blocked or empty storage reads as the
+ * defaults. localStorage lives in the app's userData folder, which an app
  * update replaces the .app around but never touches.
  */
 export function loadSidebarPrefs(storage = globalThis.localStorage) {
-  const prefs = { layout: 'rail', hidden: [] };
+  const prefs = { layout: 'rail', hidden: [], collapsedSections: [] };
   try {
     if (storage?.getItem(SIDEBAR_LAYOUT_KEY) === 'classic') prefs.layout = 'classic';
-    const parsed = JSON.parse(storage?.getItem(SIDEBAR_HIDDEN_KEY) || '[]');
-    if (Array.isArray(parsed)) prefs.hidden = parsed.filter((id) => typeof id === 'string');
+    prefs.hidden = stringList(storage?.getItem(SIDEBAR_HIDDEN_KEY));
+    prefs.collapsedSections = stringList(storage?.getItem(SIDEBAR_SECTIONS_KEY));
   } catch { /* first run / blocked storage: defaults */ }
   return prefs;
 }
@@ -442,10 +451,12 @@ export function saveSidebarPrefs(prefs, storage = globalThis.localStorage) {
   const next = {
     layout: prefs?.layout === 'classic' ? 'classic' : 'rail',
     hidden: Array.isArray(prefs?.hidden) ? [...new Set(prefs.hidden.filter((id) => typeof id === 'string'))] : [],
+    collapsedSections: Array.isArray(prefs?.collapsedSections) ? [...new Set(prefs.collapsedSections.filter((id) => typeof id === 'string'))] : [],
   };
   try {
     storage?.setItem(SIDEBAR_LAYOUT_KEY, next.layout);
     storage?.setItem(SIDEBAR_HIDDEN_KEY, JSON.stringify(next.hidden));
+    storage?.setItem(SIDEBAR_SECTIONS_KEY, JSON.stringify(next.collapsedSections));
   } catch { /* memory only for this session */ }
   try { globalThis.dispatchEvent?.(new Event(SIDEBAR_PREFS_EVENT)); } catch { /* no DOM (tests) */ }
   return next;
@@ -454,6 +465,17 @@ export function saveSidebarPrefs(prefs, storage = globalThis.localStorage) {
 /** Add an id to the hidden list, or take it out. */
 export function toggleHiddenId(id, hidden = []) {
   return hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id];
+}
+
+/** The stable key a collapsible section is remembered by. */
+export function sectionKey(moduleId, label) {
+  return `${moduleId}:${label}`;
+}
+
+/** A section shows when it is open, or when it holds the page on screen. */
+export function sectionOpen(collapsedSections = [], key, pages = [], activePageId = null) {
+  if (!collapsedSections.includes(key)) return true;
+  return pages.some((p) => p.id === activePageId);
 }
 
 /* ── shortcuts ────────────────────────────────────────────────────────── */
