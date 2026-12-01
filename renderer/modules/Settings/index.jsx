@@ -1,7 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import { hasCap } from '../../lib/capabilities.js';
-import { SIDEBAR_PREFS_EVENT, loadSidebarCollapsed, loadSidebarPrefs } from '../../lib/modules.js';
 import { Button, Input, Modal, Select } from '../../components/ui.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { MARKETPLACE_PRESETS } from '../../lib/presets.js';
@@ -32,112 +31,12 @@ const BranchesPanel = lazy(() => import('../Assets/BranchesPanel.jsx').then((m) 
 const PeopleSettingsPanel = lazy(() => import('../People/PeopleSettingsPanel.jsx').then((m) => ({ default: m.PeopleSettingsPanel })));
 const PayrollSettingsPanel = lazy(() => import('../People/PayrollSettings.jsx').then((m) => ({ default: m.PayrollSettings })));
 
-// v0.22.13: Settings is now tabbed. SETTINGS_TABS is the source of
-// truth for both the left rail (label + key) and the conditional
-// render below. To add a new section: append an entry here, then
-// render its block inside a `{tab === '<key>' && (...)}` guard in the
-// return body.
-export const SETTINGS_TABS = [
-  { key: 'general',     label: 'General' },
-  { key: 'this-mac',    label: 'This Mac' },
-  { key: 'library',     label: 'Product Library' },
-  // v0.22.14: Categories is a tab here, not a top-level sidebar
-  // entry. Reasoning: categories are `{ id, name }` — they don't
-  // earn dedicated nav real estate the way Brands (icon + color +
-  // products) does. They're a settings-style "list of strings" that
-  // belongs alongside the other settings tabs.
-  { key: 'categories',  label: 'Categories' },
-  { key: 'ai',          label: 'AI Generation' },
-  // v0.49.31: local backup / restore. Hidden in client mode — a client has no
-  // local data folder to back up. The hiding happens in the render's tab filter
-  // (search for `t.key !== 'backups'`), not in a separate list; an earlier
-  // comment here referred to a `visibleTabs` that was never written.
-  { key: 'backups',     label: 'Backups' },
-  // v0.1.86: the recycle bin. Sits next to Backups because it is the same
-  // kind of thing — the place you go when something has gone wrong.
-  { key: 'deleted',     label: 'Recently deleted' },
-  { key: 'multi-mac',   label: 'Multi-Mac' },
-  // Fuel F1: thresholds, photo retention, vehicle types, phone set-up.
-  // Offered on a client Mac only to a user with fuel.manage (tab filter below).
-  { key: 'fuel',        label: 'Fuel' },
-  // HR1: offered on a client Mac only to a user with hr.manage (tab filter below).
-  { key: 'people',      label: 'People' },
-  { key: 'payroll',     label: 'Payroll' },
-  // Fixed Assets: offered on a client Mac only to who can use it (tab filter below).
-  { key: 'assets',      label: 'Assets' },
-  { key: 'branches',    label: 'Branches' },
-  // v0.49.51: custom roles + permission matrix.
-  { key: 'roles',       label: 'Roles & permissions' },
-  // 0.1.128: Support used to be a footer button; it is a Settings page now.
-  { key: 'support',     label: 'Support' },
-  { key: 'about',       label: 'About' },
-];
-const SETTINGS_TAB_STORAGE_KEY = 'Settings.activeTab';
-
-export function loadActiveTab() {
-  try {
-    const saved = localStorage.getItem(SETTINGS_TAB_STORAGE_KEY);
-    if (saved && SETTINGS_TABS.some((t) => t.key === saved)) return saved;
-  } catch {}
-  return 'general';
-}
-function saveActiveTab(key) {
-  try { localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, key); } catch {}
-}
-
-/* One tab state for the page and the sidebar column (0.1.128): whichever
- * changes it — the column, the page's own tab strip, or the restored
- * last-used tab — both read the same key. */
-const tabListeners = new Set();
-export function subscribeSettingsTab(fn) {
-  tabListeners.add(fn);
-  return () => { tabListeners.delete(fn); };
-}
-export function selectSettingsTab(key) {
-  if (!SETTINGS_TABS.some((t) => t.key === key)) return;
-  saveActiveTab(key);
-  for (const fn of tabListeners) fn(key);
-}
-export function useSettingsTab() {
-  const [tab, setTab] = useState(loadActiveTab);
-  useEffect(() => subscribeSettingsTab(setTab), []);
-  return [tab, selectSettingsTab];
-}
-
-/**
- * True when the rail's page column is showing Settings' tabs: the page then
- * renders only the section (one control, not two). Classic — or a collapsed
- * rail, where the column cannot be read — keeps the page's own strip.
- */
-function useColumnOwnsTabs() {
-  const read = () => loadSidebarPrefs().layout === 'rail' && !loadSidebarCollapsed();
-  const [owns, setOwns] = useState(read);
-  useEffect(() => {
-    const refresh = () => setOwns(read());
-    window.addEventListener(SIDEBAR_PREFS_EVENT, refresh);
-    return () => window.removeEventListener(SIDEBAR_PREFS_EVENT, refresh);
-  }, []);
-  return owns;
-}
-
-/**
- * The tabs this Mac and this account may see — the same filter the page's
- * tab rail uses, exposed so the sidebar's Settings column cannot disagree.
- */
-export function settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem }) {
-  return SETTINGS_TABS.filter((t) => {
-    if (t.key === 'payroll') return canManagePayroll;
-    if (!isClient) return true;                       // the host Mac owns everything
-    if (t.key === 'roles') return canManageUsers;
-    if (t.key === 'fuel') return hasCap(caps, 'fuel.manage');
-    if (t.key === 'assets') return hasCap(caps, 'assets.manage') || canManageSystem;
-    if (t.key === 'branches') return canManageSystem || hasCap(caps, 'assets.manage') || hasCap(caps, 'assets.view');
-    if (t.key === 'people') return hasCap(caps, 'hr.manage');
-    // v0.1.86: the recycle bin is a data-folder operation like backups.
-    if (t.key === 'backups' || t.key === 'deleted') return canManageSystem;
-    return true;
-  });
-}
+// v0.22.13: Settings is now tabbed. SETTINGS_TABS, the shared tab state and
+// the capability filter live in ./settingsTabs.js so the sidebar can import
+// them without pulling this whole page into the boot bundle; they are
+// re-exported here because this page is their home and its tests read them.
+export { SETTINGS_TABS, loadActiveTab, selectSettingsTab, settingsTabsFor, useSettingsTab } from './settingsTabs.js';
+import { settingsTabsFor, useSettingsTab, useColumnOwnsTabs } from './settingsTabs.js';
 
 export function Settings() {
   const exportProfiles = useAppStore((s) => s.exportProfiles);

@@ -7,6 +7,7 @@ const esbuild = require('esbuild');
 const read = (path) => readFileSync(join(__dirname, '..', path), 'utf8');
 const sidebar = read('renderer/components/Sidebar.jsx');
 const settings = read('renderer/modules/Settings/index.jsx');
+const settingsTabs = read('renderer/modules/Settings/settingsTabs.js');
 const support = read('renderer/modules/Support/index.jsx');
 const css = read('renderer/index.css');
 
@@ -76,8 +77,8 @@ test('Settings is a rail item, and its column and the page share one tab state',
   assert.match(sidebar, /const \[settingsTab, selectSettingsTab\] = useSettingsTab\(\);/);
   assert.match(sidebar, /settingsTabsFor\(\{/);
   assert.match(sidebar, /settingsTab === t\.key \? ' is-active'/);
-  assert.match(settings, /function selectSettingsTab\(key\)[\s\S]{0,160}saveActiveTab\(key\);[\s\S]{0,120}for \(const fn of tabListeners\) fn\(key\);/);
-  assert.match(settings, /const saved = localStorage\.getItem\(SETTINGS_TAB_STORAGE_KEY\);/);
+  assert.match(settingsTabs, /function selectSettingsTab\(key\)[\s\S]{0,160}saveActiveTab\(key\);[\s\S]{0,120}for \(const fn of tabListeners\) fn\(key\);/);
+  assert.match(settingsTabs, /const saved = localStorage\.getItem\(SETTINGS_TAB_STORAGE_KEY\);/);
   // The rail has its own Settings button at the bottom, separated from modules.
   assert.match(sidebar, /<div className="rail__footer">[\s\S]*?aria-label="Settings"/);
   assert.match(css, /\.rail__footer \{[^}]*margin-top: auto;/);
@@ -99,7 +100,7 @@ test('the rail column owns the Settings tabs; the page repeats no strip', () => 
   // In the rail (expanded) the column is the control, so the page hides its
   // own strip; Classic, or a collapsed rail, keeps it.
   assert.match(settings, /const columnOwnsTabs = useColumnOwnsTabs\(\);/);
-  assert.match(settings, /function useColumnOwnsTabs\(\) \{[\s\S]{0,220}loadSidebarPrefs\(\)\.layout === 'rail' && !loadSidebarCollapsed\(\)/);
+  assert.match(settingsTabs, /function useColumnOwnsTabs\(\) \{[\s\S]{0,220}loadSidebarPrefs\(\)\.layout === 'rail' && !loadSidebarCollapsed\(\)/);
   assert.match(settings, /\{columnOwnsTabs \? null : \(\s*<nav className="settings-tabs"/);
   assert.match(settings, /className=\{`settings-shell\$\{columnOwnsTabs \? ' settings-shell--one' : ''\}`\}/);
   assert.match(css, /\.settings-shell--one \{ grid-template-columns: 1fr; \}/);

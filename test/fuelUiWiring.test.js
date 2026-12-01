@@ -63,8 +63,9 @@ test('every new page is routed and allowed by the navigation slice', () => {
 
 test('Settings has a Fuel tab, offered on a client Mac only with fuel.manage', () => {
   const src = read('renderer/modules/Settings/index.jsx');
-  assert.match(src, /\{ key: 'fuel',\s+label: 'Fuel' \}/);
-  assert.match(src, /if \(t\.key === 'fuel'\) return hasCap\(caps, 'fuel\.manage'\);/);
+  const tabs = read('renderer/modules/Settings/settingsTabs.js');
+  assert.match(tabs, /\{ key: 'fuel',\s+label: 'Fuel' \}/);
+  assert.match(tabs, /if \(t\.key === 'fuel'\) return hasCap\(caps, 'fuel\.manage'\);/);
   assert.match(src, /tab === 'fuel' && \(!isClient \|\| hasCap\(caps, 'fuel\.manage'\)\)/);
   assert.match(src, /lazy\(\(\) => import\('\.\.\/Fuel\/FuelSettingsPanel\.jsx'\)/);
 });

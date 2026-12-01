@@ -360,7 +360,13 @@ test('HR1 end to end over the real server', { skip: skipReason }, async (t) => {
   // F is an F1-era record: no hire date. By default attendance starts the day HR was first used.
   const F = emp('F1', 'Prak Sophea');
   const sumF = async () => (await ok(viewer.token, 'attendance:monthSummary', { month: lastMonth, employeeId: F.id })).rows[0];
-  assert.equal((await sumF()).totals.absentDays, 0, 'nobody is absent before the app kept attendance');
+  // The start was moved 2 days back at the top of this test, so on the 1st/2nd
+  // of a month those days fall inside last month: only the working days from
+  // the attendance start count as absent — never the days before it.
+  const attendanceFrom = calc.addDays(freshStart, -2);
+  const expectedAbsent = calc.monthDates(lastMonth)
+    .filter((d) => d >= attendanceFrom && calc.weekdayMon0(d) < 6 && !holidaySet.has(d)).length;
+  assert.equal((await sumF()).totals.absentDays, expectedAbsent, 'nobody is absent before the app kept attendance');
   assert.equal(freshStart, calc.ppDate(Date.now()), 'a fresh install starts attendance on the day HR was first used');
   await ok(manager.token, 'hr:updateSettings', { attendanceStartDate: `${lastMonth}-01` });
   const allAbsent = (await sumF()).totals.absentDays;
@@ -538,7 +544,11 @@ test('HR1 end to end over the real server', { skip: skipReason }, async (t) => {
   assert.ok(ledgerSpecial.some((r) => r.kind === 'expiry' && r.days === -7 && r.date === '2025-12-31'));
   const nextMon = (() => { let d = calc.addDays(calc.ppDate(Date.now()), 21); while (calc.weekdayMon0(d) !== 0 || holidaySet.has(d)) d = calc.addDays(d, 1); return d; })();
   const req = await ok(manager.token, 'leave:request', { employeeId: B.id, leaveTypeId: annual.id, fromDate: nextMon, toDate: calc.addDays(nextMon, 6) });
-  const hols = holidays.filter((h) => h.date >= nextMon && h.date <= calc.addDays(nextMon, 5)).length;
+  // The week can cross into the next year, so count the prefilled 2027
+  // holidays too — the leave engine knows both years.
+  const holidaysNextYear = await ok(manager.token, 'hr:listHolidays', { year: String(Number(nextMon.slice(0, 4)) + 1) });
+  const hols = [...holidays, ...holidaysNextYear]
+    .filter((h) => h.date >= nextMon && h.date <= calc.addDays(nextMon, 6)).length;
   assert.equal(req.days, 6 - hols, 'Mon–Sun: Sunday off and public holidays are not counted');
   const before = balB.find((x) => x.code === 'annual').balance;
   await ok(manager.token, 'leave:decide', { id: req.id, decision: 'approve' });

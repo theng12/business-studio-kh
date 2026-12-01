@@ -63,9 +63,10 @@ test('every Assets page is routed (lazily) and allowed by the navigation slice, 
 
 test('Settings has Assets and Branches tabs, offered on a client Mac only to who can use them', () => {
   const src = read('renderer/modules/Settings/index.jsx');
-  assert.match(src, /\{ key: 'assets',\s+label: 'Assets' \}/);
-  assert.match(src, /\{ key: 'branches',\s+label: 'Branches' \}/);
-  assert.match(src, /if \(t\.key === 'assets'\) return hasCap\(caps, 'assets\.manage'\) \|\| canManageSystem;/);
+  const tabs = read('renderer/modules/Settings/settingsTabs.js');
+  assert.match(tabs, /\{ key: 'assets',\s+label: 'Assets' \}/);
+  assert.match(tabs, /\{ key: 'branches',\s+label: 'Branches' \}/);
+  assert.match(tabs, /if \(t\.key === 'assets'\) return hasCap\(caps, 'assets\.manage'\) \|\| canManageSystem;/);
   assert.match(src, /lazy\(\(\) => import\('\.\.\/Assets\/AssetSettingsPanel\.jsx'\)/);
   assert.match(src, /lazy\(\(\) => import\('\.\.\/Assets\/BranchesPanel\.jsx'\)/);
   const panel = code(`${DIR}/AssetSettingsPanel.jsx`);

@@ -9,7 +9,7 @@ import { HOME_PAGE, RAIL_NAMED_MIN_WIDTH, SIDEBAR_COLLAPSED_KEY, SIDEBAR_PREFS_E
 import { IconHome, NavIcon } from './navIcons.jsx';
 // 0.1.128: Settings' tab list and shared tab state — one source for the page's
 // tab strip and the sidebar's Settings column.
-import { settingsTabsFor, useSettingsTab } from '../modules/Settings/index.jsx';
+import { settingsTabsFor, useSettingsTab } from '../modules/Settings/settingsTabs.js';
 
 /**
  * v0.26.30: collapsible sidebar. When the user runs the app on a

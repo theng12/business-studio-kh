@@ -32,11 +32,12 @@ test('HR2 routes and inline navigation icons are wired by their shared page ids'
 
 test('Payroll Settings and Staff Pay never render outside payroll.manage and current profile context', () => {
   const settings = read('renderer/modules/Settings/index.jsx');
+  const settingsTabsSrc = read('renderer/modules/Settings/settingsTabs.js');
   const profile = read('renderer/modules/Staff/StaffProfile.jsx');
   assert.match(settings, /import\('\.\.\/People\/PayrollSettings\.jsx'\)\.then\(\(m\) => \(\{ default: m\.PayrollSettings \}\)\)/);
-  assert.match(settings, /key: 'payroll',\s+label: 'Payroll'/);
+  assert.match(settingsTabsSrc, /key: 'payroll',\s+label: 'Payroll'/);
   assert.match(settings, /const canManagePayroll = !isClient \|\| hasCap\(clientConnection\?\.user\?\.caps, 'payroll\.manage'\)/);
-  assert.match(settings, /if \(t\.key === 'payroll'\) return canManagePayroll/);
+  assert.match(settingsTabsSrc, /if \(t\.key === 'payroll'\) return canManagePayroll/);
   assert.match(settings, /tab === 'payroll' && canManagePayroll/);
   assert.match(profile, /import \{ PayrollStaffPay \} from '\.\.\/People\/PayrollStaffPay\.jsx'/);
   assert.match(profile, /profile\.id === id/);

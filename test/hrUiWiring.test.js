@@ -88,8 +88,11 @@ test('every HR page is routed, allowed by navigation, needs a company, and is cr
 
 test('Settings has a People tab, offered on a client Mac only with hr.manage', () => {
   const src = read('renderer/modules/Settings/index.jsx');
-  assert.match(src, /\{ key: 'people',\s+label: 'People' \}/);
-  assert.match(src, /if \(t\.key === 'people'\) return hasCap\(caps, 'hr\.manage'\);/);
+  // 0.1.128: the tab list and its capability filter live beside the page so
+  // the sidebar can share them; the render guard stays in the page.
+  const tabsSrc = read('renderer/modules/Settings/settingsTabs.js');
+  assert.match(tabsSrc, /\{ key: 'people',\s+label: 'People' \}/);
+  assert.match(tabsSrc, /if \(t\.key === 'people'\) return hasCap\(caps, 'hr\.manage'\);/);
   assert.match(src, /tab === 'people' && \(!isClient \|\| hasCap\(caps, 'hr\.manage'\)\)/);
   assert.match(src, /lazy\(\(\) => import\('\.\.\/People\/PeopleSettingsPanel\.jsx'\)/);
   const panel = code('renderer/modules/People/PeopleSettingsPanel.jsx');
