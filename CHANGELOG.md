@@ -2,10 +2,23 @@
 
 ## 0.1.129 — 2026-12-01
 
-- NEW — A label text element now has a Font family picker: pick any font installed on this Mac (the list is searchable) or keep a custom stack. The canvas preview and the printed/exported label both use the chosen font, and a font that is not installed here is called out instead of quietly falling back.
+- NEW — A product opens as its own full page now, with tabs across the top: Details, Pricing, Logistics, Images, Barcodes and Custom fields. Every field has room to breathe, and Delete and Duplicate moved into the page's "…" menu.
+- NEW — Category and subcategory, colour/finish, unit and country of origin are pick-lists instead of free text: searchable, with a "+" to add a new value on the spot, so products can be sorted and filtered by them later.
+- NEW — The barcode tab builds a barcode for you. Choose a format (EAN-13, UPC-A, Code 128) and a country prefix — Cambodia, Thailand, Italy or your own — and it makes a valid number no product is using. You can still type your own.
+- NEW — The Default supplier picker is searchable and has the same "+" as Brand, so a supplier can be created without leaving the product.
+- NEW — Editing a product no longer saves as you type. Save (or ⌘S) stores it, an "Unsaved changes" note shows until you do, and leaving the page asks before throwing edits away.
+- NEW — Facilities lists your banks with country, currency, limits, drawn and headroom, and each bank opens a detail page with its account, SWIFT, contact, margin and facilities.
+- NEW — A drawdown asks for Tenor in days (180 by default) and fills the maturity date from the value date, so nobody has to type a date they cannot know.
+- NEW — You can record what the bank actually charged on a drawdown. The drawdown then shows our full-term estimate, the bank's bill, the difference, the days the bill implies and a plain reason — the estimate is never overwritten.
+- NEW — A label text element has a Font family picker: any font installed on this Mac, searchable, and the canvas and the printed label both use it. A font that is not installed here is called out instead of quietly falling back.
+- NEW — The label toolbar adds shapes, not just rectangles: rectangle, rounded rectangle, ellipse and line, each with line thickness, corner radius and a fill you can make see-through.
+- NEW — Label text gains letter spacing, line height, vertical alignment, italic, underline, an outline for printing on dark backgrounds, and shrink-to-fit inside its box.
+- NEW — Label data rules: price decimals and thousands separators, a date format, "hide when empty", and a show-only-when condition per element.
 - FIX — Brand logos and other images no longer keep a locked shape when you drag them. "Lock aspect ratio" is a checkbox in the inspector, on by default for images; untick it to stretch width and height freely, and the Width/Height boxes follow the lock.
-- FIX — Changing a text element's font size updates the label canvas as you type, not only after you click away.
-- Internal — The font list and picker are shared with Overlay Studio; the print renderer writes the chosen family first, then the bundled Noto faces so Khmer/Thai/CJK text still renders.
+- FIX — Changing a text element's font size updates the canvas as you type, not only after you click away.
+- FIX — The product page's "…" menu opens inside the panel now, instead of off its left edge where it was clipped to a sliver behind the product grid.
+- FIX — Number fields no longer change when the mouse wheel scrolls over them, and the spinner arrows are gone.
+- Internal — The font list and picker are shared with Overlay Studio; the print renderer writes the chosen family first, then the bundled Noto faces so Khmer/Thai/CJK text still renders. Every new label property is written by both the canvas and the print renderer, and saved label templates keep opening unchanged.
 
 ## 0.1.128 — 2026-12-01
 
