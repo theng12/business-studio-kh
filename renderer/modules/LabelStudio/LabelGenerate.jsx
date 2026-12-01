@@ -6,7 +6,7 @@ import { NoCompanyState } from '../Companies/NoCompanyState.jsx';
 import { GenerationExperience } from '../../components/GenerationExperience.jsx';
 import { clearLabelRerun, peekLabelRerun } from './labelRerun.js';
 import { NumberField } from './NumberField.jsx';
-import { availablePrinter, centerPreviewHtml, filterLabelProducts, generateSettingsFor, loadGenerateSettings, saveGenerateSettings } from './labelGenerateState.js';
+import { availablePrinter, centerPreviewHtml, filterLabelProducts, generateSettingsFor, loadGenerateSettings, saveGenerateSettings, sheetPacking } from './labelGenerateState.js';
 
 export function LabelGenerate() {
   const companyId = useAppStore((s) => s.activeCompanyId); const addToast = useAppStore((s) => s.addToast);
@@ -26,6 +26,8 @@ export function LabelGenerate() {
   const [productPage, setProductPage] = useState(0); const [productPageSize, setProductPageSize] = useState(50);
   const [outputFolder, setOutputFolder] = useState(''); const [format, setFormat] = useState('pdf'); const [mode, setMode] = useState('sheet'); const [pageSize, setPageSize] = useState('A4'); const [orientation, setOrientation] = useState('portrait');
   const [marginMm, setMarginMm] = useState(8); const [gapMm, setGapMm] = useState(2); const [copies, setCopies] = useState(1); const [printers, setPrinters] = useState([]); const [printer, setPrinter] = useState('');
+  // Labels across / down. Empty means "as many as fit the page".
+  const [columns, setColumns] = useState(''); const [rows, setRows] = useState('');
   const [working, setWorking] = useState(false); const [progress, setProgress] = useState(0); const [phase, setPhase] = useState(0); const [detail, setDetail] = useState(''); const [previewHtml, setPreviewHtml] = useState('');
   const templatesRequestRef = useRef(0); const previewRequestRef = useRef(0);
   // "Run again" from Label History: the run's template wins once, when the
@@ -45,6 +47,7 @@ export function LabelGenerate() {
     setOutputFolder(saved.outputFolder); setPrinter(saved.printer);
     setFormat(saved.format); setMode(saved.mode); setPageSize(saved.pageSize); setOrientation(saved.orientation);
     setMarginMm(saved.marginMm); setGapMm(saved.gapMm); setCopies(1);
+    setColumns(saved.columns ?? ''); setRows(saved.rows ?? '');
     const rerun = peekLabelRerun(companyId);
     if (rerun) {
       preferredTemplateRef.current = rerun.templateId || '';
@@ -53,6 +56,7 @@ export function LabelGenerate() {
       setSelected(known.size ? rerun.productIds.filter((id) => known.has(id)) : rerun.productIds);
       setFormat(rerun.format); setMode(rerun.layout.mode); setPageSize(rerun.layout.pageSize); setOrientation(rerun.layout.orientation);
       setMarginMm(rerun.layout.marginMm); setGapMm(rerun.layout.gapMm); setCopies(rerun.layout.copies);
+      setColumns(rerun.layout.columns ?? ''); setRows(rerun.layout.rows ?? '');
       if (rerun.printer) setPrinter(rerun.printer);
     }
     const loadTemplates = () => {
@@ -123,15 +127,19 @@ export function LabelGenerate() {
   const visibleProducts = filtered.slice(productPageInfo.pageStart, productPageInfo.pageEnd);
   useEffect(() => { if (productPage !== productPageInfo.currentPage) setProductPage(productPageInfo.currentPage); }, [productPage, productPageInfo.currentPage]);
   useEffect(() => { setProductPage(0); }, [search, productPageSize, brandFilter, categoryFilter]);
-  const sheetFit = useMemo(() => {
-    const t = templateRows.find((x) => x.id === templateId); if (!t || mode !== 'sheet') return null;
-    const paper = pageSize === 'Letter' ? [215.9, 279.4] : [210, 297];
-    const [pw, ph] = orientation === 'landscape' ? [paper[1], paper[0]] : paper;
-    const cols = Math.max(1, Math.floor((pw - marginMm * 2 + gapMm) / (t.widthMm + gapMm)));
-    const rows = Math.max(1, Math.floor((ph - marginMm * 2 + gapMm) / (t.heightMm + gapMm)));
-    return { cols, rows, total: cols * rows };
-  }, [templateRows, templateId, pageSize, orientation, marginMm, gapMm, mode]);
-  const layout = { mode, pageSize, orientation, marginMm, gapMm, copies };
+  const packing = useMemo(() => {
+    const t = templateRows.find((x) => x.id === templateId);
+    if (!t || mode !== 'sheet') return null;
+    return sheetPacking({
+      widthMm: t.widthMm, heightMm: t.heightMm, pageSize, orientation, marginMm, gapMm, columns, rows,
+    });
+  }, [templateRows, templateId, pageSize, orientation, marginMm, gapMm, columns, rows, mode]);
+  const layout = {
+    mode, pageSize, orientation, marginMm, gapMm, copies,
+    // The exact grid the sheet uses, so the printed pages break where the grid
+    // says rather than wherever auto-flow lands.
+    ...(packing ? { columns: packing.cols, rows: packing.rows } : {}),
+  };
   const selectedProductId = selected[0];
   const selectedTemplate = templateRows.find((row) => row.id === templateId);
   // 2026-11-13 acceptance: the preview is only claimed for a selected product.
@@ -140,7 +148,10 @@ export function LabelGenerate() {
   const preview = useCallback(async () => { const requestId = ++previewRequestRef.current; const previewTemplateId = selectedTemplate?.id || templateId; if (!previewTemplateId || !selectedProductId) { setPreviewHtml(''); return; } try { const res = await window.api.labels.preview({ templateId: previewTemplateId, productId: selectedProductId, layout: { mode: 'single' } }); if (requestId !== previewRequestRef.current) return; setPreviewHtml(res.html); } catch (e) { if (requestId === previewRequestRef.current) addToast(e.message, 'error'); } }, [templateId, selectedTemplate, selectedProductId, addToast]);
   useEffect(() => { const previewRef = previewRequestRef; ++previewRef.current; const id = setTimeout(preview, 200); return () => { clearTimeout(id); ++previewRef.current; }; }, [preview]);
   function toggle(id) { setSelected((x) => x.includes(id) ? x.filter((v) => v !== id) : [...x, id]); }
-  const rememberSettings = (patch = {}) => saveGenerateSettings(companyId, { outputFolder, format, mode, pageSize, orientation, marginMm, gapMm, printer, ...patch });
+  const rememberSettings = (patch = {}) => saveGenerateSettings(companyId, {
+    outputFolder, format, mode, pageSize, orientation, marginMm, gapMm,
+    columns: Number(columns) || undefined, rows: Number(rows) || undefined, printer, ...patch,
+  });
   async function pickFolder() {
     try {
       const f = await window.api.files.pickFolder();
@@ -209,7 +220,18 @@ export function LabelGenerate() {
       </div></div>
       <div className="production-step"><h2 className="section-title">3. Output</h2><div className="production-step__body">
         <div className="segments" role="group" aria-label="File format"><button type="button" className={segment(format === 'pdf')} onClick={() => setFormat('pdf')}>PDF</button><button type="button" className={segment(format === 'png')} onClick={() => setFormat('png')}>PNG</button><button type="button" className={segment(format === 'jpeg')} onClick={() => setFormat('jpeg')}>JPEG</button></div>
-        {format === 'pdf' ? <><div className="segments" role="group" aria-label="Page layout"><button type="button" className={segment(mode === 'sheet')} onClick={() => setMode('sheet')}>Sheet layout</button><button type="button" className={segment(mode === 'single')} onClick={() => setMode('single')}>One per page</button></div>{mode === 'sheet' ? <><div className="production-grid"><label>Paper<Select value={pageSize} onChange={(e) => setPageSize(e.target.value)}><option>A4</option><option>Letter</option></Select></label><label>Orientation<Select value={orientation} onChange={(e) => setOrientation(e.target.value)}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></Select></label><label>Margin (mm)<NumberField value={marginMm} min={0} max={50} onCommit={setMarginMm} /></label><label>Gap (mm)<NumberField value={gapMm} min={0} max={50} onCommit={setGapMm} /></label></div>{sheetFit ? <div className="sheet-fit-note"><strong>{sheetFit.total} labels per page</strong><span>{sheetFit.cols} across × {sheetFit.rows} down</span></div> : null}</> : null}</> : null}
+        {format === 'pdf' ? <><div className="segments" role="group" aria-label="Page layout"><button type="button" className={segment(mode === 'sheet')} onClick={() => setMode('sheet')}>Sheet layout</button><button type="button" className={segment(mode === 'single')} onClick={() => setMode('single')}>One per page</button></div>{mode === 'sheet' ? <><div className="production-grid"><label>Paper<Select value={pageSize} onChange={(e) => setPageSize(e.target.value)}><option>A4</option><option>Letter</option></Select></label><label>Orientation<Select value={orientation} onChange={(e) => setOrientation(e.target.value)}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></Select></label><label>Margin (mm)<NumberField value={marginMm} min={0} max={50} onCommit={setMarginMm} /></label><label>Gap (mm)<NumberField value={gapMm} min={0} max={50} onCommit={setGapMm} /></label></div>
+          <div className="production-grid">
+            <label>Labels across<NumberField value={columns} min={1} max={100} integer placeholder="Auto" onCommit={setColumns} /></label>
+            <label>Labels down<NumberField value={rows} min={1} max={100} integer placeholder="Auto" onCommit={setRows} /></label>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setColumns(''); setRows(''); }} title="Use as many labels per page as the page allows">Auto fit</button>
+          </div>
+          {packing ? <div className="sheet-fit-note">
+            {packing.prints ? <strong>{packing.perPage} labels per page</strong> : <strong className="is-warn">This label is larger than the page at these margins.</strong>}
+            <span>{packing.cols} across × {packing.rows} down{selected.length && packing.prints
+              ? ` · ${Math.ceil((selected.length * copies) / packing.perPage)} page${Math.ceil((selected.length * copies) / packing.perPage) === 1 ? '' : 's'} for this run`
+              : ''}</span>
+          </div> : null}</> : null}</> : null}
         {format === 'pdf' ? <label>Copies per product<NumberField value={copies} min={1} max={100} integer onCommit={setCopies} /></label> : <p className="production-note">One image file per product.</p>}
         <div className="folder-picker"><Button size="sm" onClick={pickFolder}>{outputFolder ? 'Change folder…' : 'Choose output folder…'}</Button><span title={outputFolder || undefined}>{outputFolder || 'No folder chosen'}</span></div>
       </div></div>

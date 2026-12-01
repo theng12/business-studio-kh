@@ -22,11 +22,49 @@ export function filterLabelProducts(products, { search = '', brandId = '', categ
 /* Per company, on this Mac: the output folder and the layout last used, so a
  * daily label run does not start from A4 / 8 mm / "no folder" every time.
  * Storage can be missing or locked, so every access is wrapped. */
-const KEYS = ['outputFolder', 'format', 'mode', 'pageSize', 'orientation', 'marginMm', 'gapMm', 'printer'];
+const KEYS = ['outputFolder', 'format', 'mode', 'pageSize', 'orientation', 'marginMm', 'gapMm', 'columns', 'rows', 'printer'];
 const FORMATS = new Set(['pdf', 'png', 'jpeg']);
 const MODES = new Set(['sheet', 'single']);
 const PAPERS = new Set(['A4', 'Letter']);
 const ORIENTATIONS = new Set(['portrait', 'landscape']);
+/* Page sizes in millimetres (portrait). */
+const PAPER_MM = { A4: [210, 297], Letter: [215.9, 279.4] };
+
+/**
+ * How the labels pack onto one sheet: how many fit at all, and the grid the
+ * run actually uses. `columns`/`rows` of null, 0 or garbage mean "as many as
+ * fit"; anything larger than a page allows is clamped to what fits, so the
+ * printed sheet never asks for a label that would hang off the paper.
+ *
+ * `prints` is whether a single label fits the page at all — the Generate screen
+ * says so instead of packing nothing.
+ */
+export function sheetPacking({
+  widthMm, heightMm, pageSize = 'A4', orientation = 'portrait', marginMm = 8, gapMm = 2, columns = null, rows = null,
+}) {
+  const w = Number(widthMm);
+  const h = Number(heightMm);
+  if (!(w > 0) || !(h > 0)) return null;
+  const paper = PAPER_MM[pageSize] || PAPER_MM.A4;
+  const [pw, ph] = orientation === 'landscape' ? [paper[1], paper[0]] : paper;
+  const margin = Math.max(0, Number(marginMm) || 0);
+  const gap = Math.max(0, Number(gapMm) || 0);
+  const availW = pw - margin * 2;
+  const availH = ph - margin * 2;
+  const fitCols = Math.max(1, Math.floor((availW + gap) / (w + gap)));
+  const fitRows = Math.max(1, Math.floor((availH + gap) / (h + gap)));
+  const pick = (wanted, fit) => {
+    const n = Math.floor(Number(wanted));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, fit) : fit;
+  };
+  const cols = pick(columns, fitCols);
+  const rws = pick(rows, fitRows);
+  return {
+    cols, rows: rws, fitCols, fitRows,
+    perPage: cols * rws,
+    prints: availW >= w && availH >= h,
+  };
+}
 
 function settingsKey(companyId) { return `LabelGenerate.settings.${companyId || 'none'}`; }
 
@@ -43,6 +81,10 @@ export function cleanGenerateSettings(raw) {
   for (const k of ['marginMm', 'gapMm']) {
     const n = Number(raw[k]);
     if (raw[k] != null && raw[k] !== '' && Number.isFinite(n) && n >= 0 && n <= 50) out[k] = n;
+  }
+  for (const k of ['columns', 'rows']) {
+    const n = Math.floor(Number(raw[k]));
+    if (raw[k] != null && raw[k] !== '' && Number.isFinite(n) && n >= 1 && n <= 100) out[k] = n;
   }
   return out;
 }

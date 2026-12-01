@@ -436,13 +436,32 @@ async function labelsDocument({ template, products, brands = [], layout = {}, pr
   const repeated = labels.flatMap((html) => Array.from({ length: copies }, () => html));
   const fonts = embeddedFontCss(JSON.stringify({ template, products }), { preview });
   const singleSize = `${template.widthMm}mm ${template.heightMm}mm`;
+  /* An explicit sheet grid (labels across × down) when the caller sends one:
+   * the labels are sliced into pages of that many so a page break lands exactly
+   * where the grid ends, and the columns are fixed rather than auto-filled.
+   * Without it the old auto-fill flow is unchanged. */
+  const columns = Math.floor(Number(layout.columns));
+  const rows = Math.floor(Number(layout.rows));
+  const packed = mode !== 'single' && columns > 0 && rows > 0;
+  let body;
+  let packedCss = '';
+  if (packed) {
+    const perPage = columns * rows;
+    const pages = [];
+    for (let i = 0; i < repeated.length; i += perPage) pages.push(repeated.slice(i, i + perPage));
+    body = pages.map((page) => `<div class="sheet-page">${page.join('')}</div>`).join('');
+    packedCss = `.sheet-page{display:grid;grid-template-columns:repeat(${columns},${template.widthMm}mm);grid-auto-rows:${template.heightMm}mm;gap:${gap}mm;align-content:start}.sheet-page+.sheet-page{break-before:page;page-break-before:always}`;
+  } else {
+    body = repeated.join('');
+  }
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     @page { size: ${mode === 'single' ? singleSize : `${pageSize} ${orientation}`}; margin: ${mode === 'single' ? '0' : `${margin}mm`}; }
     ${fonts}*{box-sizing:border-box}html,body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"MS Noto Khmer","MS Noto Thai","MS Noto SC","MS Noto JP","MS Noto KR","MS Noto",Arial,sans-serif;color:#111827;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    body{display:${mode === 'single' ? 'block' : 'grid'};grid-template-columns:repeat(auto-fill,${template.widthMm}mm);grid-auto-rows:${template.heightMm}mm;gap:${gap}mm;align-content:start}
+    body{display:${mode === 'single' || packed ? 'block' : 'grid'};grid-template-columns:repeat(auto-fill,${template.widthMm}mm);grid-auto-rows:${template.heightMm}mm;gap:${gap}mm;align-content:start}
     .label{position:relative;overflow:hidden;break-inside:avoid;page-break-inside:avoid}.empty-element{border:1px dashed #cbd5e1;color:#94a3b8;font-size:7pt;display:flex;align-items:center;justify-content:center}
+    ${packedCss}
     ${mode === 'single' ? '.label{break-after:page}.label:last-child{break-after:auto}' : ''}
-  </style></head><body>${repeated.join('')}</body></html>`;
+  </style></head><body>${body}</body></html>`;
 }
 
 function catalogValue(product, key, config) {
