@@ -94,7 +94,13 @@ function friendlyReference(err) {
 function rowToBank(r) {
   if (!r) return null;
   return {
-    id: r.id, companyId: r.company_id, name: r.name, note: r.note,
+    id: r.id, companyId: r.company_id, name: r.name,
+    country: r.country ?? null, currency: r.currency || 'USD',
+    accountName: r.account_name ?? null, accountNumber: r.account_number ?? null,
+    swiftCode: r.swift_code ?? null, branchName: r.branch_name ?? null,
+    contactName: r.contact_name ?? null, contactPhone: r.contact_phone ?? null,
+    contactEmail: r.contact_email ?? null, marginRate: r.margin_rate ?? 0,
+    note: r.note,
     archivedAt: r.archived_at ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -164,26 +170,52 @@ function getBank(companyId, id) {
   return rowToBank(getDb().prepare('SELECT * FROM tf_banks WHERE id = ? AND company_id = ?').get(id, companyId));
 }
 
+/** The bank's own details. An update keeps whatever it does not name. */
+function bankFields(input, existing = null) {
+  const pick = (key, max) => (input[key] === undefined ? existing?.[key] ?? null : str(input[key], max));
+  return {
+    name: input.name === undefined ? existing?.name ?? null : str(input.name, 120),
+    country: pick('country', 120),
+    currency: oneOf(input.currency ?? existing?.currency, FACILITY_CURRENCIES, 'Bank currency', 'USD'),
+    accountName: pick('accountName', 120),
+    accountNumber: pick('accountNumber', 60),
+    swiftCode: pick('swiftCode', 24),
+    branchName: pick('branchName', 120),
+    contactName: pick('contactName', 120),
+    contactPhone: pick('contactPhone', 40),
+    contactEmail: pick('contactEmail', 160),
+    marginRate: rateOr(input.marginRate ?? existing?.marginRate ?? 0, 'Margin rate'),
+    note: pick('note', 500),
+  };
+}
+
 function createBank(companyId, input = {}, userId = null) {
-  const name = str(input.name, 120);
-  if (!name) throw badRequest('Enter the bank name');
+  const b = bankFields(input);
+  if (!b.name) throw badRequest('Enter the bank name');
   const now = Date.now();
   const id = randomUUID();
-  getDb().prepare(`INSERT INTO tf_banks (id, company_id, name, note, archived_at, created_at, updated_at, updated_by_user_id)
-    VALUES (?,?,?,?,NULL,?,?,?)`).run(id, companyId, name, str(input.note, 500), now, now, userId);
-  audit('tf_bank', id, 'create', { after: { companyId, name } });
+  getDb().prepare(`INSERT INTO tf_banks
+    (id, company_id, name, country, currency, account_name, account_number, swift_code, branch_name,
+     contact_name, contact_phone, contact_email, margin_rate, note, archived_at, created_at, updated_at, updated_by_user_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?)`).run(
+    id, companyId, b.name, b.country, b.currency, b.accountName, b.accountNumber, b.swiftCode, b.branchName,
+    b.contactName, b.contactPhone, b.contactEmail, b.marginRate, b.note, now, now, userId,
+  );
+  audit('tf_bank', id, 'create', { after: { companyId, name: b.name } });
   return getBank(companyId, id);
 }
 
 function updateBank(companyId, id, patch = {}, userId = null) {
   const row = getDb().prepare('SELECT * FROM tf_banks WHERE id = ? AND company_id = ?').get(id, companyId);
   if (!row) throw notFound('Bank');
-  const name = patch.name === undefined ? row.name : str(patch.name, 120);
-  if (!name) throw badRequest('Enter the bank name');
-  const note = patch.note === undefined ? row.note : str(patch.note, 500);
-  getDb().prepare('UPDATE tf_banks SET name = ?, note = ?, updated_at = ?, updated_by_user_id = ? WHERE id = ? AND company_id = ?')
-    .run(name, note, Date.now(), userId, id, companyId);
-  audit('tf_bank', id, 'update', { before: rowToBank(row), after: { name } });
+  const b = bankFields(patch, rowToBank(row));
+  if (!b.name) throw badRequest('Enter the bank name');
+  getDb().prepare(`UPDATE tf_banks SET name = ?, country = ?, currency = ?, account_name = ?, account_number = ?,
+      swift_code = ?, branch_name = ?, contact_name = ?, contact_phone = ?, contact_email = ?,
+      margin_rate = ?, note = ?, updated_at = ?, updated_by_user_id = ? WHERE id = ? AND company_id = ?`)
+    .run(b.name, b.country, b.currency, b.accountName, b.accountNumber, b.swiftCode, b.branchName,
+      b.contactName, b.contactPhone, b.contactEmail, b.marginRate, b.note, Date.now(), userId, id, companyId);
+  audit('tf_bank', id, 'update', { before: rowToBank(row), after: { name: b.name } });
   return getBank(companyId, id);
 }
 

@@ -34,6 +34,20 @@ const BILLINGS = ['at_repayment', 'month_end_capitalised'];
 const FREQS = ['monthly', 'quarterly', 'yearly'];
 const STATUSES = ['active', 'closed', 'cancelled'];
 
+const BANK_KEYS = ['name', 'country', 'currency', 'accountName', 'accountNumber', 'swiftCode',
+  'branchName', 'contactName', 'contactPhone', 'contactEmail', 'marginRate', 'note'];
+
+function bankFields(a, { requireName = false } = {}) {
+  if (a.name != null && !(typeof a.name === 'string' && a.name.trim())) return 'name must be text';
+  if (requireName && !(typeof a.name === 'string' && a.name.trim())) return 'name is required';
+  if (a.currency != null && !CURRENCIES.includes(a.currency)) return 'currency must be USD or KHR';
+  for (const k of ['country', 'accountName', 'accountNumber', 'swiftCode', 'branchName', 'contactName', 'contactPhone', 'contactEmail']) {
+    if (!text(a[k], 160)) return `${k} must be text`;
+  }
+  if (a.marginRate != null && !rate(a.marginRate)) return 'marginRate must be a non-negative number';
+  return text(a.note) || 'note must be text';
+}
+
 const FACILITY_KEYS = ['bankId', 'kind', 'name', 'currency', 'limitMinor', 'rate', 'dayCount',
   'revolving', 'hasMaturity', 'interestBasis', 'interestBilling', 'commitmentRate',
   'commitmentFreq', 'termDays', 'note', 'rateEffectiveDate', 'rateNote'];
@@ -83,16 +97,10 @@ function drawdownFields(a, { requireCore = false } = {}) {
 const TRADE_VALIDATORS = {
   'trade:context': noArgs,
 
-  'trade:banks:create': shape(['name', 'note'], (a) => {
-    if (!(typeof a.name === 'string' && a.name.trim())) return 'name is required';
-    return text(a.note) || 'note must be text';
-  }),
+  'trade:banks:create': shape(BANK_KEYS, (a) => bankFields(a, { requireName: true })),
   'trade:banks:update': shape(['id', 'patch'], (a) => {
     if (!id(a.id)) return 'id is required';
-    return shape(['name', 'note'], (p) => {
-      if (p.name != null && !(typeof p.name === 'string' && p.name.trim())) return 'name must be text';
-      return text(p.note) || 'note must be text';
-    })(a.patch);
+    return shape(BANK_KEYS, (p) => bankFields(p))(a.patch);
   }),
   'trade:banks:archive': shape(['id'], (a) => id(a.id) || 'id is required'),
 

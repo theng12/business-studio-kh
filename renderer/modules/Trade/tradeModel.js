@@ -122,3 +122,44 @@ export function todayISO() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+/**
+ * 'YYYY-MM-DD' plus whole days, both parsed at UTC midnight so a DST change
+ * never moves the date. Mirrors dayStart in main/util/tradeMath.js.
+ */
+export function addDaysISO(dateISO, days) {
+  const t = Date.parse(`${String(dateISO ?? '').slice(0, 10)}T00:00:00Z`);
+  const n = Number(days);
+  if (Number.isNaN(t) || !Number.isInteger(n)) return '';
+  return new Date(t + n * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Whole days from one calendar date to another; null when either is not a date. */
+export function tenorDaysBetween(fromISO, toISO) {
+  const a = Date.parse(`${String(fromISO ?? '').slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${String(toISO ?? '').slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.round((b - a) / 86_400_000);
+}
+
+/**
+ * The bank's figure as an equivalent number of days at the drawdown's rate —
+ * the owner's "236.84 is about 34 days at 6%". Null when it cannot be derived.
+ */
+export function impliedDaysForAmount({ principalMinor, ratePct, dayCount, amountMinor }) {
+  const daily = (Number(principalMinor) * (Number(ratePct) / 100)) / Number(dayCount);
+  const amount = Number(amountMinor);
+  if (!(daily > 0) || !Number.isFinite(amount) || amount < 0) return null;
+  return amount / daily;
+}
+
+/** Mirror of interestMinor in main/util/tradeMath.js: one round, at the end. */
+export function interestMinor({ principalMinor, ratePct, days, dayCount }) {
+  const principal = Number(principalMinor);
+  const rate = Number(ratePct);
+  const n = Number(days);
+  const dc = Number(dayCount);
+  if (!Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(n)) return 0;
+  if (principal <= 0 || rate <= 0 || n <= 0 || (dc !== 360 && dc !== 365)) return 0;
+  return Math.round((principal * (rate / 100) * n) / dc);
+}

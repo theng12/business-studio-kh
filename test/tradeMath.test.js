@@ -24,6 +24,14 @@ test('daysUntil is negative once overdue', () => {
   assert.equal(m.daysUntil('2026-03-05', '2026-03-07'), -2);
 });
 
+test("owner's case (0.1.129): 42,000 at 6% for 181 days on 360 = $1,267 estimate", () => {
+  assert.equal(m.interestMinor({ principalMinor: 4_200_000, ratePct: 6, days: 181, dayCount: 360 }), 126_700);
+  // The bank's 236.84 works out to ~33.8 days at the same rate — the period,
+  // not the rate, explains the gap.
+  const dailyCents = (4_200_000 * 0.06) / 360;
+  assert.ok(Math.abs(23_684 / dailyCents - 33.83) < 0.01);
+});
+
 test('interest is principal × rate × days ÷ day count, rounded once', () => {
   // USD 100,000 at 7.5% for 90 days on a 360-day basis.
   assert.equal(m.interestMinor({ principalMinor: 10_000_000, ratePct: 7.5, days: 90, dayCount: 360 }), 187_500);

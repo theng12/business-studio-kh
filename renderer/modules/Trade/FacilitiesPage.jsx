@@ -41,9 +41,9 @@ function facilityToForm(f) {
   };
 }
 
-function FacilityEditor({ facility, banks, onClose, onSaved }) {
+function FacilityEditor({ facility, banks, initialBankId = '', onClose, onSaved }) {
   const isNew = !facility;
-  const [form, setForm] = useState(isNew ? BLANK_FACILITY : facilityToForm(facility));
+  const [form, setForm] = useState(isNew ? { ...BLANK_FACILITY, bankId: initialBankId } : facilityToForm(facility));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = useCallback((key, value) => setForm((f) => ({ ...f, [key]: value })), []);
@@ -217,17 +217,73 @@ function FacilityEditor({ facility, banks, onClose, onSaved }) {
   );
 }
 
-function BankEditor({ onClose, onSaved }) {
-  const [name, setName] = useState('');
+const BLANK_BANK = {
+  name: '', country: '', currency: 'USD', accountName: '', accountNumber: '', swiftCode: '',
+  branchName: '', contactName: '', contactPhone: '', contactEmail: '', marginRate: '', note: '',
+};
+
+function bankToForm(b) {
+  return {
+    name: b.name, country: b.country || '', currency: b.currency || 'USD',
+    accountName: b.accountName || '', accountNumber: b.accountNumber || '',
+    swiftCode: b.swiftCode || '', branchName: b.branchName || '',
+    contactName: b.contactName || '', contactPhone: b.contactPhone || '',
+    contactEmail: b.contactEmail || '',
+    marginRate: b.marginRate ? String(b.marginRate) : '', note: b.note || '',
+  };
+}
+
+function BankEditor({ bank, facilities = [], onClose, onSaved, onAddFacility }) {
+  const isNew = !bank;
+  const [form, setForm] = useState(isNew ? BLANK_BANK : bankToForm(bank));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const set = useCallback((key, value) => setForm((f) => ({ ...f, [key]: value })), []);
+  const mine = bank ? facilities.filter((f) => f.bankId === bank.id) : [];
 
   async function save() {
-    if (!name.trim()) { setError('Enter the bank name.'); return; }
+    setError('');
+    if (!form.name.trim()) { setError('Enter the bank name.'); return; }
+    const marginRate = form.marginRate === '' ? 0 : Number(form.marginRate);
+    if (!Number.isFinite(marginRate) || marginRate < 0) { setError('The margin cannot be negative.'); return; }
     setBusy(true);
     try {
-      await window.api.trade.banks.create({ name: name.trim() });
-      onSaved();
+      const payload = {
+        name: form.name.trim(),
+        country: form.country.trim() || null,
+        currency: form.currency,
+        accountName: form.accountName.trim() || null,
+        accountNumber: form.accountNumber.trim() || null,
+        swiftCode: form.swiftCode.trim().toUpperCase() || null,
+        branchName: form.branchName.trim() || null,
+        contactName: form.contactName.trim() || null,
+        contactPhone: form.contactPhone.trim() || null,
+        contactEmail: form.contactEmail.trim() || null,
+        marginRate,
+        note: form.note.trim() || null,
+      };
+      const saved = isNew
+        ? await window.api.trade.banks.create(payload)
+        : await window.api.trade.banks.update(bank.id, payload);
+      onSaved(saved);
+    } catch (err) {
+      setError(errText(err));
+      setBusy(false);
+    }
+  }
+
+  async function archive() {
+    const ok = await confirm({
+      title: 'Retire this bank?',
+      message: `${bank.name} will leave the list. Its facilities and their history stay.`,
+      confirmLabel: 'Retire',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await window.api.trade.banks.archive(bank.id);
+      onSaved(null);
     } catch (err) {
       setError(errText(err));
       setBusy(false);
@@ -238,16 +294,105 @@ function BankEditor({ onClose, onSaved }) {
     <Modal
       open
       onClose={busy ? undefined : onClose}
-      title="Add a bank"
+      title={isNew ? 'Add a bank' : bank.name}
+      wide
       busy={busy}
-      footer={<div className="tf-actions"><span className="tf-actions__spacer" /><Button onClick={onClose} disabled={busy}>Cancel</Button><Button variant="primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Add bank'}</Button></div>}
+      footer={(
+        <div className="tf-actions">
+          {!isNew ? <Button onClick={archive} disabled={busy}>Retire</Button> : null}
+          <span className="tf-actions__spacer" />
+          <Button onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : isNew ? 'Add bank' : 'Save bank'}</Button>
+        </div>
+      )}
     >
       {error ? <p className="field__error">{error}</p> : null}
-      <Field label="Bank name" required hint="The lender, e.g. ABA, ACLEDA, Canadia.">
-        <Input value={name} onChange={(e) => setName(e.target.value)} disabled={busy} maxLength={120} autoFocus />
-      </Field>
+      <div className="form-grid">
+        <Field label="Bank name" required hint="The lender, e.g. ABA, ACLEDA, Canadia.">
+          <Input value={form.name} onChange={(e) => set('name', e.target.value)} disabled={busy} maxLength={120} autoFocus />
+        </Field>
+        <Field label="Country">
+          <Input value={form.country} onChange={(e) => set('country', e.target.value)} disabled={busy} maxLength={120} placeholder="Cambodia" />
+        </Field>
+        <Field label="Currency">
+          <Select value={form.currency} onChange={(e) => set('currency', e.target.value)} disabled={busy}>
+            <option value="USD">USD</option>
+            <option value="KHR">KHR</option>
+          </Select>
+        </Field>
+        <Field label="Margin over base rate (%)" hint="The bank's spread, if it quotes one. 0 when it doesn't.">
+          <Input inputMode="decimal" value={form.marginRate} onChange={(e) => set('marginRate', e.target.value)} disabled={busy} placeholder="0.00" />
+        </Field>
+        <Field label="Account name">
+          <Input value={form.accountName} onChange={(e) => set('accountName', e.target.value)} disabled={busy} maxLength={120} />
+        </Field>
+        <Field label="Account number" hint="The account drawdowns are paid from or into.">
+          <Input value={form.accountNumber} onChange={(e) => set('accountNumber', e.target.value)} disabled={busy} maxLength={60} />
+        </Field>
+        <Field label="SWIFT / BIC">
+          <Input value={form.swiftCode} onChange={(e) => set('swiftCode', e.target.value)} disabled={busy} maxLength={24} placeholder="ACLBKHPP" />
+        </Field>
+        <Field label="Branch">
+          <Input value={form.branchName} onChange={(e) => set('branchName', e.target.value)} disabled={busy} maxLength={120} />
+        </Field>
+        <Field label="Contact person">
+          <Input value={form.contactName} onChange={(e) => set('contactName', e.target.value)} disabled={busy} maxLength={120} />
+        </Field>
+        <Field label="Phone">
+          <Input inputMode="tel" value={form.contactPhone} onChange={(e) => set('contactPhone', e.target.value)} disabled={busy} maxLength={40} />
+        </Field>
+        <Field label="Email">
+          <Input type="email" value={form.contactEmail} onChange={(e) => set('contactEmail', e.target.value)} disabled={busy} maxLength={160} />
+        </Field>
+        <Field label="Note" span={2}>
+          <Textarea rows={2} value={form.note} onChange={(e) => set('note', e.target.value)} disabled={busy} maxLength={500} />
+        </Field>
+      </div>
+
+      {!isNew ? (
+        <section className="finance-section">
+          <h2 className="section-title">Facilities with this bank</h2>
+          {mine.length ? (
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead><tr><th>Facility</th><th>Kind</th><th className="is-num">Limit</th><th className="is-num">Drawn</th><th className="is-num">Headroom</th></tr></thead>
+                <tbody>
+                  {mine.map((f) => (
+                    <tr key={f.id}>
+                      <td><strong>{f.name}</strong><div className="muted tf-sub">{f.currency} · {f.dayCount}-day</div></td>
+                      <td>{f.kind}</td>
+                      <td className="is-num">{formatMinor(f.limitMinor, f.currency)}</td>
+                      <td className="is-num">{formatMinor(f.drawnMinor, f.currency)}</td>
+                      <td className="is-num">{formatMinor(f.undrawnMinor, f.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="muted">No credit line recorded for this bank yet.</p>}
+          <div className="tf-editor-actions">
+            <Button onClick={() => onAddFacility(bank)} disabled={busy}>+ Add a facility for this bank</Button>
+          </div>
+        </section>
+      ) : null}
     </Modal>
   );
+}
+
+/** Per-currency limit/drawn sums for one bank's facilities. */
+function totalsFor(facilities) {
+  const out = {};
+  for (const f of facilities) {
+    const r = (out[f.currency] ||= { limitMinor: 0, drawnMinor: 0 });
+    r.limitMinor += f.limitMinor;
+    r.drawnMinor += f.drawnMinor;
+  }
+  return out;
+}
+
+function totalsText(totals, key) {
+  const parts = Object.entries(totals).map(([ccy, t]) => formatMinor(t[key], ccy));
+  return parts.length ? parts.join(' · ') : '—';
 }
 
 const MOVEMENT_KINDS = [
@@ -370,7 +515,8 @@ export function TradeFacilities() {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null); // facility object
   const [newOpen, setNewOpen] = useState(false);
-  const [bankOpen, setBankOpen] = useState(false);
+  const [newFacilityBankId, setNewFacilityBankId] = useState('');
+  const [bankForm, setBankForm] = useState(null); // 'new' | a bank being edited
   const [movementsFor, setMovementsFor] = useState(null);
   const addToast = useAppStore((s) => s.addToast);
 
@@ -420,7 +566,7 @@ export function TradeFacilities() {
         subtitle="What each bank lends, on what terms, and how much is used."
         actions={canManage ? (
           <div className="tf-actions">
-            <Button onClick={() => setBankOpen(true)} data-testid="trade-add-bank">Add bank</Button>
+            <Button onClick={() => setBankForm('new')} data-testid="trade-add-bank">Add bank</Button>
             {/* A dead primary in the header reads as broken; with no bank the
                 empty card carries the one action. */}
             {activeBanks.length ? <Button variant="primary" onClick={() => setNewOpen(true)} data-testid="trade-facility-new">+ New facility</Button> : null}
@@ -428,9 +574,55 @@ export function TradeFacilities() {
         ) : null}
       />
 
-      {!activeBanks.length ? (
+      {activeBanks.length ? (
+        <section className="finance-section">
+          <h2 className="section-title">Banks</h2>
+          <div className="data-table-wrap">
+            <table className="data-table tf-table">
+              <thead>
+                <tr>
+                  <th>Bank</th><th>Country</th><th>Currency</th>
+                  <th className="is-num">Facilities</th><th className="is-num">Total limit</th>
+                  <th className="is-num">Drawn</th><th className="is-num">Headroom</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeBanks.map((b) => {
+                  const mine = (context.facilities || []).filter((f) => f.bankId === b.id);
+                  const totals = totalsFor(mine);
+                  return (
+                    <tr
+                      key={b.id}
+                      className={canManage ? 'is-clickable' : undefined}
+                      data-testid={`trade-bank-row-${b.id}`}
+                      tabIndex={canManage ? 0 : undefined}
+                      onClick={canManage ? () => setBankForm(b) : undefined}
+                      onKeyDown={canManage ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setBankForm(b); } } : undefined}
+                    >
+                      <td>
+                        <strong>{b.name}</strong>
+                        {b.accountNumber ? <div className="muted tf-sub">{b.accountNumber}</div> : null}
+                      </td>
+                      <td>{b.country || <span className="muted">—</span>}</td>
+                      <td>{b.currency}</td>
+                      <td className="is-num">{mine.length}</td>
+                      <td className="is-num">{totalsText(totals, 'limitMinor')}</td>
+                      <td className="is-num">{totalsText(totals, 'drawnMinor')}</td>
+                      <td className="is-num">{Object.keys(totals).length
+                        ? Object.entries(totals).map(([ccy, t]) => formatMinor(Math.max(0, t.limitMinor - t.drawnMinor), ccy)).join(' · ')
+                        : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted tf-sub">Click a bank to see its details and credit lines.</p>
+        </section>
+      ) : (
         <p className="muted finance-hint">Add a bank first, then its credit line.</p>
-      ) : null}
+      )}
 
       {Object.entries(totals).length ? (
         <div className="tf-cards">
@@ -452,7 +644,7 @@ export function TradeFacilities() {
           body="Record each bank's credit line — its limit, rate and how interest is charged."
           action={!canManage ? null : activeBanks.length
             ? <Button variant="primary" onClick={() => setNewOpen(true)}>+ New facility</Button>
-            : <Button variant="primary" onClick={() => setBankOpen(true)}>Add a bank</Button>}
+            : <Button variant="primary" onClick={() => setBankForm('new')}>Add a bank</Button>}
         />
       ) : rows.length ? (
         <div className="data-table-wrap">
@@ -523,8 +715,9 @@ export function TradeFacilities() {
       {newOpen ? (
         <FacilityEditor
           banks={activeBanks}
-          onClose={() => setNewOpen(false)}
-          onSaved={() => { setNewOpen(false); addToast('Facility saved', 'success'); }}
+          initialBankId={newFacilityBankId}
+          onClose={() => { setNewOpen(false); setNewFacilityBankId(''); }}
+          onSaved={() => { setNewOpen(false); setNewFacilityBankId(''); addToast('Facility saved', 'success'); }}
         />
       ) : null}
       {editing ? (
@@ -535,10 +728,16 @@ export function TradeFacilities() {
           onSaved={() => { setEditing(null); addToast('Facility saved', 'success'); }}
         />
       ) : null}
-      {bankOpen ? (
+      {bankForm ? (
         <BankEditor
-          onClose={() => setBankOpen(false)}
-          onSaved={() => { setBankOpen(false); addToast('Bank added', 'success'); }}
+          bank={bankForm === 'new' ? null : bankForm}
+          facilities={context.facilities}
+          onClose={() => setBankForm(null)}
+          onSaved={(saved) => {
+            setBankForm(null);
+            addToast(saved ? 'Bank saved' : 'Bank retired', 'success');
+          }}
+          onAddFacility={(bank) => { setBankForm(null); setNewFacilityBankId(bank.id); setNewOpen(true); }}
         />
       ) : null}
       {movementsFor ? (

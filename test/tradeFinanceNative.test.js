@@ -157,3 +157,26 @@ test('reports derive drawn, ladder and cash flow from the records', { skip: skip
   assert.equal(bucket.totals[0].currency, 'USD');
   assert.ok(bucket.totals[0].totalMinor > 6_000_000);
 });
+
+test('a bank keeps its country, currency, account, contact and margin (0.1.129)', { skip: skipReason }, () => {
+  const { company, trade } = fixture();
+  const b = trade.createBank(company.id, {
+    name: 'ACLEDA', country: 'Cambodia', currency: 'KHR',
+    accountName: 'KH Tiles Co', accountNumber: '123-456-789', swiftCode: 'ACLBKHPP',
+    branchName: 'Toul Kork', contactName: 'Sok Dara', contactPhone: '012 345 678',
+    contactEmail: 'dara@acleda.example', marginRate: 1.25, note: 'Main lender',
+  });
+  assert.equal(b.country, 'Cambodia');
+  assert.equal(b.currency, 'KHR');
+  assert.equal(b.accountNumber, '123-456-789');
+  assert.equal(b.swiftCode, 'ACLBKHPP');
+  assert.equal(b.contactEmail, 'dara@acleda.example');
+  assert.equal(b.marginRate, 1.25);
+
+  // An update names one field and keeps the rest.
+  const u = trade.updateBank(company.id, b.id, { contactName: 'Chan Vibol' });
+  assert.equal(u.contactName, 'Chan Vibol');
+  assert.equal(u.accountNumber, '123-456-789');
+  assert.equal(u.currency, 'KHR');
+  assert.equal(u.marginRate, 1.25);
+});
