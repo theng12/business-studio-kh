@@ -790,25 +790,31 @@ export function LabelTemplates() {
             <NumberField aria-label="Label height (mm)" min={5} max={500} step="0.5" value={draft.heightMm} onCommit={(v) => change({ heightMm: v })} />
             <span>mm</span>
             <Input type="color" aria-label="Label background colour" title="Label background colour" value={draft.backgroundColor} onChange={(e) => change({ backgroundColor: e.target.value })} />
-            <label className="ld-canvas-setting" title="Grid spacing — dragging and arrow keys snap to the same step">
-              Grid
-              <Select aria-label="Grid step" value={String(Number(draft.canvas?.gridMm) || 1)} onChange={(e) => changeCanvas({ gridMm: Number(e.target.value) })}>
-                <option value="0.5">0.5 mm</option>
-                <option value="1">1 mm</option>
-                <option value="2">2 mm</option>
-                <option value="5">5 mm</option>
-                <option value="10">10 mm</option>
-              </Select>
-            </label>
-            <label className="ld-canvas-setting" title="Extra area beyond the cut edge, drawn as a dashed outline. 0 is off.">
-              Bleed
-              <NumberField aria-label="Bleed (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.bleedMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ bleedMm: v })} />
-            </label>
-            <label className="ld-canvas-setting" title="Keep text and codes this far inside the edge, drawn as a dashed outline. 0 is off.">
-              Safe area
-              <NumberField aria-label="Safe area (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.safeAreaMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ safeAreaMm: v })} />
-            </label>
           </div>
+        </div>
+
+        {/* Canvas workspace settings — the grid step, bleed and safe area, and
+            the one-line reminder of how the rulers work. */}
+        <div className="ld-canvas-settings">
+          <label className="ld-canvas-setting" title="Grid spacing — dragging and arrow keys snap to the same step">
+            Grid
+            <Select aria-label="Grid step" value={String(Number(draft.canvas?.gridMm) || 1)} onChange={(e) => changeCanvas({ gridMm: Number(e.target.value) })}>
+              <option value="0.5">0.5 mm</option>
+              <option value="1">1 mm</option>
+              <option value="2">2 mm</option>
+              <option value="5">5 mm</option>
+              <option value="10">10 mm</option>
+            </Select>
+          </label>
+          <label className="ld-canvas-setting" title="Extra area beyond the cut edge, drawn as a dashed outline. 0 is off.">
+            Bleed
+            <NumberField aria-label="Bleed (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.bleedMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ bleedMm: v })} />
+          </label>
+          <label className="ld-canvas-setting" title="Keep text and codes this far inside the edge, drawn as a dashed outline. 0 is off.">
+            Safe area
+            <NumberField aria-label="Safe area (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.safeAreaMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ safeAreaMm: v })} />
+          </label>
+          <span className="ld-canvas-settings__hint">Drag from a ruler to place a guide; double-click one to remove it. Alt+arrow nudges 10 mm.</span>
         </div>
 
         {/* v0.1.64: align/distribute — the original designer's AlignmentToolbar.

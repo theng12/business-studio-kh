@@ -11554,7 +11554,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 .ld-ruler--y span { left: 3px; transform: translateY(2px); }
 .ld-bleed { position: absolute; border: 1px dashed #f59e0b; pointer-events: none; z-index: 4; }
 .ld-safe-area { position: absolute; border: 1px dashed #0ea5e9; pointer-events: none; z-index: 39; }
-.ld-guide--user { background: none; pointer-events: auto; z-index: 41; }
+/* Two classes, because `.ld-guide` (the transient snap line) is declared later
+ * in this file and would otherwise win on equal specificity — a user guide must
+ * stay clickable and above the elements. */
+.ld-guide.ld-guide--user { background: none; pointer-events: auto; z-index: 41; }
 .ld-guide--user.ld-guide--x { background: linear-gradient(to right, transparent 2px, #0ea5e9 2px 3px, transparent 3px); cursor: col-resize; }
 .ld-guide--user.ld-guide--y { background: linear-gradient(to bottom, transparent 2px, #0ea5e9 2px 3px, transparent 3px); cursor: row-resize; }
 .ld-guide--user.is-dragging.ld-guide--x { background: linear-gradient(to right, transparent 2px, #0284c7 2px 3px, transparent 3px); }
@@ -11647,6 +11650,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 .ld-inspector-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }
 .inspector-grid .ld-inspector-note { grid-column: 1 / -1; }
 .ld-dpi-warn { color: var(--c-warning-text, #92400e); background: var(--c-warning-bg, #fffbeb); border: 1px solid var(--c-warning-border, #fde68a); border-radius: 6px; padding: 6px 8px; }
+.ld-canvas-settings { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin: -4px 0 10px; font-size: var(--fs-xs); color: var(--c-text-muted); }
+.ld-canvas-settings__hint { margin-left: auto; opacity: .8; }
 .ld-canvas-setting { display: flex; align-items: center; gap: 4px; color: var(--c-text-muted); font-size: var(--fs-xs); white-space: nowrap; }
 .ld-canvas-setting input[type="number"] { width: 52px; }
 .ld-sample-picker { display: flex; align-items: center; gap: 6px; color: var(--c-text-muted); font-size: var(--fs-sm); white-space: nowrap; }
