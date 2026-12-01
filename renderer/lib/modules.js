@@ -419,6 +419,11 @@ export function startPage({ caps, isAvailable = () => true, lastPages = {}, modu
 export const SIDEBAR_LAYOUT_KEY = 'Sidebar.layout';
 export const SIDEBAR_HIDDEN_KEY = 'Sidebar.hidden';
 export const SIDEBAR_SECTIONS_KEY = 'Sidebar.collapsedSections';
+export const SIDEBAR_NAMED_KEY = 'Sidebar.railNamed';
+export const SIDEBAR_COLLAPSED_KEY = 'Sidebar.collapsed';
+/* Below this window width the named rail would squeeze the page list, so the
+ * rail stays icons-only and the toggle says why. */
+export const RAIL_NAMED_MIN_WIDTH = 1100;
 /* Fired after a save so the Sidebar and the Settings panel, both mounted,
  * agree without a reload. */
 export const SIDEBAR_PREFS_EVENT = 'sidebar-prefs-changed';
@@ -438,11 +443,12 @@ function stringList(raw) {
  * update replaces the .app around but never touches.
  */
 export function loadSidebarPrefs(storage = globalThis.localStorage) {
-  const prefs = { layout: 'rail', hidden: [], collapsedSections: [] };
+  const prefs = { layout: 'rail', hidden: [], collapsedSections: [], railNamed: false };
   try {
     if (storage?.getItem(SIDEBAR_LAYOUT_KEY) === 'classic') prefs.layout = 'classic';
     prefs.hidden = stringList(storage?.getItem(SIDEBAR_HIDDEN_KEY));
     prefs.collapsedSections = stringList(storage?.getItem(SIDEBAR_SECTIONS_KEY));
+    prefs.railNamed = storage?.getItem(SIDEBAR_NAMED_KEY) === 'true';
   } catch { /* first run / blocked storage: defaults */ }
   return prefs;
 }
@@ -452,14 +458,28 @@ export function saveSidebarPrefs(prefs, storage = globalThis.localStorage) {
     layout: prefs?.layout === 'classic' ? 'classic' : 'rail',
     hidden: Array.isArray(prefs?.hidden) ? [...new Set(prefs.hidden.filter((id) => typeof id === 'string'))] : [],
     collapsedSections: Array.isArray(prefs?.collapsedSections) ? [...new Set(prefs.collapsedSections.filter((id) => typeof id === 'string'))] : [],
+    railNamed: Boolean(prefs?.railNamed),
   };
   try {
     storage?.setItem(SIDEBAR_LAYOUT_KEY, next.layout);
     storage?.setItem(SIDEBAR_HIDDEN_KEY, JSON.stringify(next.hidden));
     storage?.setItem(SIDEBAR_SECTIONS_KEY, JSON.stringify(next.collapsedSections));
+    storage?.setItem(SIDEBAR_NAMED_KEY, next.railNamed ? 'true' : 'false');
   } catch { /* memory only for this session */ }
   try { globalThis.dispatchEvent?.(new Event(SIDEBAR_PREFS_EVENT)); } catch { /* no DOM (tests) */ }
   return next;
+}
+
+/** The named rail applies only when the owner chose it and the window is wide
+ *  enough that the page list stays usable. */
+export function railNamed(prefs, viewportWidth) {
+  return Boolean(prefs?.railNamed) && Number(viewportWidth) >= RAIL_NAMED_MIN_WIDTH;
+}
+
+/** The sidebar's collapsed (icon-only) preference — shared with Settings,
+ *  which shows its own tab strip when the column cannot. */
+export function loadSidebarCollapsed(storage = globalThis.localStorage) {
+  try { return storage?.getItem(SIDEBAR_COLLAPSED_KEY) === 'true'; } catch { return false; }
 }
 
 /** Add an id to the hidden list, or take it out. */

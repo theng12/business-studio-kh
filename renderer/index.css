@@ -18,8 +18,10 @@
   /* The studio shell sets the sidebar to 232 px; the rail layout adds its
      column on top of this. */
   --sidebar-width: 232px;
-  /* 0.1.128: the Modules rail column, beside the classic page list. */
+  /* 0.1.128: the Modules rail column, beside the classic page list; the named
+     state widens it to show each module's name. */
   --rail-width: 60px;
+  --rail-named-width: 170px;
   --titlebar-height: 38px;
   /* Radii — THE scale (UI pass, 2026-10). The later "studio shell" block
      hard-codes 7/9/11/12/13/15/16/17px; page packages map those onto these:
@@ -331,6 +333,30 @@ input, textarea, select {
   border-color: var(--c-border);
   color: var(--c-text);
 }
+/* 0.1.128: the brand row's controls (names toggle + collapse), right-aligned. */
+.sidebar__brand-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sidebar__brand-actions .sidebar__collapse-btn { margin-left: 0; }
+.sidebar__names-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--c-text-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.sidebar__names-btn:hover { background: var(--c-hover-bg); border-color: var(--c-border); color: var(--c-text); }
+.sidebar__names-btn[aria-pressed="true"] { background: var(--c-active-bg); color: var(--c-text); }
 
 /* v0.26.30: collapsed-state overrides. The strategy is "hide text,
    keep icons" — every text label gets display:none, every icon /
@@ -474,6 +500,23 @@ input, textarea, select {
   stroke: currentColor;
   opacity: 0.75;
 }
+/* 0.1.128: the named rail — icons plus each module's name, ~170 px. */
+.sidebar.sidebar--rail-named {
+  width: calc(var(--rail-named-width) + var(--sidebar-width));
+  grid-template-columns: var(--rail-named-width) minmax(0, 1fr);
+}
+.sidebar.sidebar--rail-named.is-collapsed { width: calc(var(--rail-named-width) + 56px); }
+.rail.is-named { width: var(--rail-named-width); align-items: stretch; }
+.rail.is-named .rail__btn { width: 100%; justify-content: flex-start; gap: 10px; padding: 0 var(--s-3); }
+.rail__name {
+  display: none;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail.is-named .rail__name { display: inline; }
+.rail.is-named .rail__footer .rail__btn { justify-content: flex-start; }
 
 .sidebar__brand {
   display: flex;
@@ -9366,6 +9409,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
   gap: 24px;
   align-items: start;
 }
+/* 0.1.128: when the rail's page column already lists the tabs, the page
+   shows the section alone. */
+.settings-shell--one { grid-template-columns: 1fr; }
 .settings-tabs {
   display: flex;
   flex-direction: column;

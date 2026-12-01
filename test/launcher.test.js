@@ -252,12 +252,12 @@ test('the UI crawl reaches every listed page through its own module', () => {
 test('the Modules rail filters the sidebar, display-only (Settings → General → Sidebar)', () => {
   const store = memoryStorage();
   // Default: the rail, everything shown. A blocked storage reads the same.
-  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'rail', hidden: [], collapsedSections: [] });
-  assert.deepEqual(reg.loadSidebarPrefs(throwingStorage), { layout: 'rail', hidden: [], collapsedSections: [] });
+  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'rail', hidden: [], collapsedSections: [], railNamed: false });
+  assert.deepEqual(reg.loadSidebarPrefs(throwingStorage), { layout: 'rail', hidden: [], collapsedSections: [], railNamed: false });
   // Round trip; an unusable layout falls back to the rail, junk hidden entries drop.
-  reg.saveSidebarPrefs({ layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'] }, store);
-  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'] });
-  assert.deepEqual(reg.saveSidebarPrefs({ layout: 'nope', hidden: 'junk' }, store), { layout: 'rail', hidden: [], collapsedSections: [] });
+  reg.saveSidebarPrefs({ layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'], railNamed: true }, store);
+  assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'], railNamed: true });
+  assert.deepEqual(reg.saveSidebarPrefs({ layout: 'nope', hidden: 'junk' }, store), { layout: 'rail', hidden: [], collapsedSections: [], railNamed: false });
 
   const fuel = reg.getModule('fuel');
   const before = reg.visibleModules(['*']).map((m) => m.id);
@@ -296,6 +296,18 @@ test('the Modules rail filters the sidebar, display-only (Settings → General �
   assert.match(sidebarSrc, /aria-expanded=\{open\}/);
   assert.match(sidebarSrc, /className="sidebar__children"/);
   assert.match(sidebarSrc, /const open = !key \|\| !rail \|\| sectionOpen\(prefs\.collapsedSections, key, section\.pages, activeModule\);/);
+
+  // Named rail: only when chosen AND the window can keep the page list usable.
+  assert.equal(reg.RAIL_NAMED_MIN_WIDTH, 1100);
+  assert.equal(reg.railNamed({ railNamed: true }, 1440), true);
+  assert.equal(reg.railNamed({ railNamed: true }, 900), false, 'icons only when space is short');
+  assert.equal(reg.railNamed({ railNamed: false }, 1440), false);
+  assert.match(sidebarSrc, /aria-label=\{named \? 'Hide module names' : 'Show module names'\}/);
+  assert.match(sidebarSrc, /Widen the window to at least \$\{RAIL_NAMED_MIN_WIDTH\} px/);
+  assert.match(sidebarSrc, /className=\{`rail\$\{named \? ' is-named' : ''\}`\}/);
+  // Settings has its own rail item, so System always opens History first.
+  assert.match(sidebarSrc, /const lastPages = mod\.id === 'system' \? \{\} : loadLastPages\(\);/);
+  assert.equal(reg.entryPage(reg.getModule('system'), { caps: ['*'], lastPages: {} }), 'history');
 });
 
 /* ── review follow-ups (2026-10-08) ─────────────────────────────────────── */

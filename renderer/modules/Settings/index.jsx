@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import { hasCap } from '../../lib/capabilities.js';
+import { SIDEBAR_PREFS_EVENT, loadSidebarCollapsed, loadSidebarPrefs } from '../../lib/modules.js';
 import { Button, Input, Modal, Select } from '../../components/ui.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { MARKETPLACE_PRESETS } from '../../lib/presets.js';
@@ -104,6 +105,22 @@ export function useSettingsTab() {
 }
 
 /**
+ * True when the rail's page column is showing Settings' tabs: the page then
+ * renders only the section (one control, not two). Classic — or a collapsed
+ * rail, where the column cannot be read — keeps the page's own strip.
+ */
+function useColumnOwnsTabs() {
+  const read = () => loadSidebarPrefs().layout === 'rail' && !loadSidebarCollapsed();
+  const [owns, setOwns] = useState(read);
+  useEffect(() => {
+    const refresh = () => setOwns(read());
+    window.addEventListener(SIDEBAR_PREFS_EVENT, refresh);
+    return () => window.removeEventListener(SIDEBAR_PREFS_EVENT, refresh);
+  }, []);
+  return owns;
+}
+
+/**
  * The tabs this Mac and this account may see — the same filter the page's
  * tab rail uses, exposed so the sidebar's Settings column cannot disagree.
  */
@@ -150,6 +167,7 @@ export function Settings() {
   // round-trip to Library + back doesn't drop you back on General.
   // 0.1.128: shared with the sidebar's Settings column (useSettingsTab).
   const [tab, selectTab] = useSettingsTab();
+  const columnOwnsTabs = useColumnOwnsTabs();
   // v0.49.33: refreshAppConfig is no longer subscribed here — the only
   // call site was the bgRemovalEngine / removeBgApiKey patch handler,
   // both of which are gone with the paid bg-removal engine.
@@ -311,11 +329,15 @@ export function Settings() {
           drifted in this session. */}
       <RestartBanner config={config} snapshot={bootSnapshot} addToast={addToast} />
 
-      <div className="settings-shell">
+      <div className={`settings-shell${columnOwnsTabs ? ' settings-shell--one' : ''}`}>
         {/* v0.22.13: vertical tab rail on the left. Each button is
             also accessible via keyboard (focus + Enter); the rail
             stays put as a sibling of the scrollable pane so navigating
-            doesn't lose your place. */}
+            doesn't lose your place.
+            0.1.128: in the Modules rail the page column lists these same
+            tabs and is the control — the page then shows only the section.
+            Classic, or a collapsed rail, keeps this strip. */}
+        {columnOwnsTabs ? null : (
         <nav className="settings-tabs" aria-label="Settings sections">
           {settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem })
             .map((t) => (
@@ -330,8 +352,9 @@ export function Settings() {
             </button>
           ))}
         </nav>
+        )}
 
-        <div className="settings-pane">
+        <div className="settings-pane" data-settings-tab={tab}>
 
         {tab === 'this-mac' && (
           <div className="settings-page">

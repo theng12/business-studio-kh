@@ -5,7 +5,7 @@ import { useAppStore } from '../store/index.js';
 import { hasCap } from '../lib/capabilities.js';
 import { WhatsNewModal } from './WhatsNewModal.jsx';
 import { hasUnseenWhatsNew, loadLastSeenVersion, saveLastSeenVersion } from '../lib/whatsNewSeen.js';
-import { HOME_PAGE, SIDEBAR_PREFS_EVENT, entryPage, getPage, loadLastPages, loadSidebarPrefs, moduleOfPage, noCompanyReason, saveSidebarPrefs, sectionKey, sectionOpen, visibleModules, visibleSections } from '../lib/modules.js';
+import { HOME_PAGE, RAIL_NAMED_MIN_WIDTH, SIDEBAR_COLLAPSED_KEY, SIDEBAR_PREFS_EVENT, entryPage, getPage, loadLastPages, loadSidebarCollapsed, loadSidebarPrefs, moduleOfPage, noCompanyReason, railNamed, saveSidebarPrefs, sectionKey, sectionOpen, visibleModules, visibleSections } from '../lib/modules.js';
 import { IconHome, NavIcon } from './navIcons.jsx';
 // 0.1.128: Settings' tab list and shared tab state — one source for the page's
 // tab strip and the sidebar's Settings column.
@@ -23,13 +23,10 @@ import { settingsTabsFor, useSettingsTab } from '../modules/Settings/index.jsx';
  * Same load-on-init / save-on-change pattern the Library uses for its
  * view toggle (v0.26.23). Falls back to expanded on any read error.
  */
-const SIDEBAR_COLLAPSED_KEY = 'Sidebar.collapsed';
-function loadSidebarCollapsed() {
-  try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true'; }
-  catch { return false; }
-}
 function saveSidebarCollapsed(v) {
   try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, v ? 'true' : 'false'); } catch {}
+  // Settings shows its own tab strip when the collapsed column cannot.
+  try { globalThis.dispatchEvent?.(new Event(SIDEBAR_PREFS_EVENT)); } catch {}
 }
 
 /* 2026-10-08: the nav list moved to renderer/lib/modules.js (the module
@@ -171,6 +168,22 @@ export function Sidebar({ onSearch }) {
   }, []);
   const rail = prefs.layout === 'rail';
   const hidden = prefs.hidden;
+  // 0.1.128: icons only, or icons + module names when the window is wide
+  // enough to keep the page list usable (RAIL_NAMED_MIN_WIDTH).
+  const [viewport, setViewport] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setViewport(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const named = rail && railNamed(prefs, viewport);
+  function toggleRailNames() {
+    if (!prefs.railNamed && viewport < RAIL_NAMED_MIN_WIDTH) {
+      addToast(`Widen the window to at least ${RAIL_NAMED_MIN_WIDTH} px to show module names`, 'info');
+      return;
+    }
+    setPrefs(saveSidebarPrefs({ ...prefs, railNamed: !prefs.railNamed }));
+  }
   // Settings is a rail item of its own; its page column lists the tabs.
   const appMode = useAppStore((s) => s.appMode);
   const [settingsTab, selectSettingsTab] = useSettingsTab();
@@ -183,7 +196,11 @@ export function Sidebar({ onSearch }) {
   });
 
   function openRailModule(mod) {
-    const page = entryPage(mod, { caps, isAvailable: isModuleAvailable, lastPages: loadLastPages(), hidden });
+    // 0.1.128: Settings is the rail's own item. Without this, a remembered
+    // Settings page would make the System icon open Settings and the System
+    // column (History) could never appear — History must stay reachable.
+    const lastPages = mod.id === 'system' ? {} : loadLastPages();
+    const page = entryPage(mod, { caps, isAvailable: isModuleAvailable, lastPages, hidden });
     if (page) setActiveModule(page);
   }
   const homeKeys = platform === 'darwin' ? '⌘⇧H' : 'Ctrl+Shift+H';
@@ -317,6 +334,23 @@ export function Sidebar({ onSearch }) {
       <div className="sidebar__brand">
         <div className="sidebar__brand-mark">MS</div>
         <div className="sidebar__brand-name">Business Studio KH</div>
+        <div className="sidebar__brand-actions">
+        {/* 0.1.128: icons only ↔ icons + module names, in the sidebar chrome
+            beside the collapse control. */}
+        {rail ? (
+          <button
+            type="button"
+            className="sidebar__names-btn"
+            onClick={toggleRailNames}
+            aria-pressed={named}
+            title={named ? 'Hide module names' : viewport >= RAIL_NAMED_MIN_WIDTH ? 'Show module names' : `Show module names (needs a window at least ${RAIL_NAMED_MIN_WIDTH} px wide)`}
+            aria-label={named ? 'Hide module names' : 'Show module names'}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </button>
+        ) : null}
         {/* v0.26.30: collapse toggle. Chevron flips direction based
             on state — points LEFT when expanded (click to collapse,
             chevron points away from content), points RIGHT when
@@ -337,13 +371,14 @@ export function Sidebar({ onSearch }) {
             {collapsed ? <path d="M8 8h4M10.5 5.5 13 8l-2.5 2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M12 8H8m1.5-2.5L7 8l2.5 2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />}
           </svg>
         </button>
+        </div>
       </div>
     );
   }
 
   function renderRail() {
     return (
-      <nav className="rail" aria-label="Modules">
+      <nav className={`rail${named ? ' is-named' : ''}`} aria-label="Modules">
         <button
           type="button"
           className={`rail__btn${onHome ? ' is-active' : ''}`}
@@ -353,6 +388,7 @@ export function Sidebar({ onSearch }) {
           aria-current={onHome ? 'page' : undefined}
         >
           <IconHome className="rail__icon" />
+          <span className="rail__name">Home</span>
         </button>
         <div className="rail__list">
           {visibleModules(caps, hidden).map((mod) => {
@@ -371,6 +407,7 @@ export function Sidebar({ onSearch }) {
                 disabled={disabled}
               >
                 <NavIcon name={mod.icon} className="rail__icon" />
+                <span className="rail__name">{mod.name}</span>
               </button>
             );
           })}
@@ -386,6 +423,7 @@ export function Sidebar({ onSearch }) {
             aria-current={activeModule === 'settings' ? 'page' : undefined}
           >
             <NavIcon name="settings" className="rail__icon" />
+            <span className="rail__name">Settings</span>
           </button>
         </div>
       </nav>
@@ -394,7 +432,7 @@ export function Sidebar({ onSearch }) {
 
   return (
     <>
-      <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}${rail ? ' sidebar--rail' : ''}`}>
+      <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}${rail ? ' sidebar--rail' : ''}${named ? ' sidebar--rail-named' : ''}`}>
         {/* 0.1.128: in the rail layout the brand, the app name, the company
             dropdown and the collapse control sit in one header block that
             spans the rail and the page column together. Classic keeps them

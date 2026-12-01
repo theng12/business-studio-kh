@@ -94,3 +94,18 @@ test('Support is reachable as a Settings tab and its page route still exists', (
   // Support is no longer a footer button in either layout.
   assert.doesNotMatch(sidebar, /onClick=\{\(\) => setActiveModule\('support'\)\}/);
 });
+
+test('the rail column owns the Settings tabs; the page repeats no strip', () => {
+  // In the rail (expanded) the column is the control, so the page hides its
+  // own strip; Classic, or a collapsed rail, keeps it.
+  assert.match(settings, /const columnOwnsTabs = useColumnOwnsTabs\(\);/);
+  assert.match(settings, /function useColumnOwnsTabs\(\) \{[\s\S]{0,220}loadSidebarPrefs\(\)\.layout === 'rail' && !loadSidebarCollapsed\(\)/);
+  assert.match(settings, /\{columnOwnsTabs \? null : \(\s*<nav className="settings-tabs"/);
+  assert.match(settings, /className=\{`settings-shell\$\{columnOwnsTabs \? ' settings-shell--one' : ''\}`\}/);
+  assert.match(css, /\.settings-shell--one \{ grid-template-columns: 1fr; \}/);
+  // The sidebar's collapse change notifies Settings through the same event.
+  assert.match(sidebar, /function saveSidebarCollapsed\(v\)[\s\S]{0,220}SIDEBAR_PREFS_EVENT/);
+  // History stays reachable: the System rail item still lists its pages.
+  const reg = loadSettings();
+  assert.ok(reg.SETTINGS_TABS.some((t) => t.key === 'support'));
+});
