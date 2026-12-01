@@ -51,9 +51,52 @@ export function fitScale(containerW, containerH, wMm, hMm, padding = 64) {
   return Math.max(0.3, Math.min(10, Math.min(sx, sy)));
 }
 
-/** Round to whole mm when snapping is on; otherwise leave the free value. */
-export function snapMm(value, on) {
-  return on ? Math.round(value) : value;
+/** Round to the grid step (default 1 mm) when snapping is on. */
+export function snapMm(value, on, step = 1) {
+  const s = Number(step) > 0 ? Number(step) : 1;
+  return on ? Math.round(Number(value) / s) * s : value;
+}
+
+/** An element's rotation after a step, kept inside (-180, 180]. */
+export function rotateBy(deg, delta = 0) {
+  let next = ((Number(deg) || 0) + delta) % 360;
+  if (next > 180) next -= 360;
+  if (next <= -180) next += 360;
+  return next;
+}
+
+/**
+ * Rotate a whole selection about its centre: every element's position orbits
+ * the shared centre and its own rotation turns by the same angle, so a group
+ * turns as one piece. Used by the group rotate button and the 90° steps.
+ *
+ * No clamping here on purpose: clamping each element to the label separately
+ * would pull the group apart. A rotation that runs off the label is left
+ * honest — the user sees it and can undo.
+ */
+export function rotateSelection(elements, deg) {
+  const list = (elements || []).filter(Boolean);
+  if (!list.length) return [];
+  const box = unionBounds(list);
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const rad = ((Number(deg) || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return list.map((el) => {
+    const ex = el.x + el.width / 2;
+    const ey = el.y + el.height / 2;
+    const nx = cx + (ex - cx) * cos - (ey - cy) * sin;
+    const ny = cy + (ex - cx) * sin + (ey - cy) * cos;
+    return {
+      id: el.id,
+      patch: {
+        x: nx - el.width / 2,
+        y: ny - el.height / 2,
+        rotation: rotateBy(el.rotation, deg),
+      },
+    };
+  });
 }
 
 /** Clamp a box so it stays inside the label. */
@@ -173,21 +216,32 @@ export function marqueeHits(elements, rect) {
  * smallest correction inside the threshold, and report the line that was
  * matched so the canvas can draw it.
  */
-export function smartGuides({ x, y, width, height }, siblings, threshold = SNAP_GUIDE_MM) {
+export function smartGuides({ x, y, width, height }, siblings, threshold = SNAP_GUIDE_MM, guideLines = []) {
   const others = (siblings || []).filter((s) => s && s.visible !== false);
+  // The user's own dragged guides are fixed snap targets too, so a line pulled
+  // from the ruler behaves exactly like a sibling's edge.
+  const lines = (Array.isArray(guideLines) ? guideLines : [])
+    .map((g) => ({ axis: g?.axis, value: Number(g?.value) }))
+    .filter((g) => (g.axis === 'x' || g.axis === 'y') && Number.isFinite(g.value));
   const guides = [];
   let nextX = x;
   let nextY = y;
-  if (!others.length) return { x: nextX, y: nextY, guides };
+  if (!others.length && !lines.length) return { x: nextX, y: nextY, guides };
 
-  const xTargets = others.flatMap((s) => {
-    const b = rotatedBounds(s);
-    return [b.x, b.x + b.width / 2, b.x + b.width];
-  });
-  const yTargets = others.flatMap((s) => {
-    const b = rotatedBounds(s);
-    return [b.y, b.y + b.height / 2, b.y + b.height];
-  });
+  const xTargets = [
+    ...others.flatMap((s) => {
+      const b = rotatedBounds(s);
+      return [b.x, b.x + b.width / 2, b.x + b.width];
+    }),
+    ...lines.filter((g) => g.axis === 'x').map((g) => g.value),
+  ];
+  const yTargets = [
+    ...others.flatMap((s) => {
+      const b = rotatedBounds(s);
+      return [b.y, b.y + b.height / 2, b.y + b.height];
+    }),
+    ...lines.filter((g) => g.axis === 'y').map((g) => g.value),
+  ];
   const xEdges = [x, x + width / 2, x + width];
   const yEdges = [y, y + height / 2, y + height];
 

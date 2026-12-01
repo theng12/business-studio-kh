@@ -205,6 +205,11 @@ function initDb(dataDir) {
      Additive + nullable → legacy templates default to "no inset". */
   addColumnIfMissing(db, 'image_templates', 'inset', 'TEXT');
 
+  /* v0.1.129: label designer workspace settings (JSON) — dragged guides, the
+     grid step, and the bleed / safe-area widths. Nullable, so a template
+     written before this opens with the canvas defaults and prints unchanged. */
+  addColumnIfMissing(db, 'label_templates', 'canvas', 'TEXT');
+
   /* v0.28.0: perceptual hash (dHash, 16-hex chars) for near-duplicate
      detection. Byte-level content_hash only catches identical files; this
      catches the same photo re-saved on a different Mac (re-compressed /

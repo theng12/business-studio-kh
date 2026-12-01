@@ -123,6 +123,19 @@ export function elementHasContent(element, product) {
   return hasFieldValue(product, element.field || 'name');
 }
 
+/** The print resolution an image element actually gets, from its pixel width
+ *  and the width it is printed at. Advisory only \u2014 the label still prints \u2014
+ *  but a soft logo is worth saying out loud. */
+export function effectiveDpi(naturalPx, mm) {
+  const px = Number(naturalPx);
+  const size = Number(mm);
+  if (!(px > 0) || !(size > 0)) return 0;
+  return px / (size / 25.4);
+}
+
+/** Below this, an image prints visibly soft. 300 is sharp for offset print. */
+export const LOW_DPI_WARN = 200;
+
 export const KHMER_RE = /[\u1780-\u17FF\u19E0-\u19FF]/;
 export function labelLineHeight(element, text) {
   const explicit = Number(element?.lineHeight);

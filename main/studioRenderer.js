@@ -313,15 +313,51 @@ function productValue(product, field) {
   return product[field] ?? '';
 }
 
-async function barcodeUri(value, type = 'code128', includeText = true) {
+const QR_ECLEVELS = new Set(['L', 'M', 'Q', 'H']);
+const BARCODE_TEXT_ALIGN = new Set(['left', 'center', 'right']);
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+}
+
+/* A barcode or QR image. `opts` are the element's own settings — quiet zone,
+ * the human-readable number's size and side, QR error correction and module
+ * size — so the canvas preview and the printed label are built by the same
+ * call. An option left unset keeps the old default, so a saved template prints
+ * exactly as it did before these controls existed. Mirrored in
+ * renderer/modules/LabelStudio/LabelTemplates.jsx (the preview call). */
+/* The bwip-js parameters for one barcode/QR. Pure and exported so the test can
+ * pin every control without decoding a PNG. */
+function barcodeParams(text, type = 'code128', includeText = true, opts = {}) {
+  const isQr = type === 'qr';
+  const bcid = isQr ? 'qrcode' : type === 'ean13' ? 'ean13' :
+    type === 'upca' ? 'upca' : type === 'code39' ? 'code39' : 'code128';
+  // bwip-js wants the quiet zone in its own units; 0 is the historical default.
+  const quiet = clampInt(opts.quietZone, 0, 60, 0);
+  const params = { bcid, text, backgroundcolor: 'FFFFFF', paddingwidth: quiet, paddingheight: quiet };
+  if (isQr) {
+    params.scale = clampInt(opts.qrScale, 1, 20, 4);
+    const ec = String(opts.qrEclevel || '').toUpperCase();
+    if (QR_ECLEVELS.has(ec)) params.eclevel = ec;
+  } else {
+    params.scale = 4;
+    params.height = 12;
+    params.includetext = includeText;
+    if (includeText) {
+      if (Number.isFinite(Number(opts.barcodeTextSize)) && Number(opts.barcodeTextSize) > 0) {
+        params.textsize = clampInt(opts.barcodeTextSize, 4, 40, 10);
+      }
+      if (BARCODE_TEXT_ALIGN.has(opts.barcodeTextAlign)) params.textxalign = opts.barcodeTextAlign;
+    }
+  }
+  return params;
+}
+
+async function barcodeUri(value, type = 'code128', includeText = true, opts = {}) {
   const text = String(value ?? '').trim();
   if (!text) return '';
-  const bcid = type === 'qr' ? 'qrcode' : type === 'ean13' ? 'ean13' :
-    type === 'upca' ? 'upca' : type === 'code39' ? 'code39' : 'code128';
   try {
-    const bytes = await bwipjs.toBuffer({ bcid, text, scale: 4, height: 12,
-      includetext: includeText && bcid !== 'qrcode', textxalign: 'center',
-      paddingwidth: 0, paddingheight: 0, backgroundcolor: 'FFFFFF' });
+    const bytes = await bwipjs.toBuffer(barcodeParams(text, type, includeText, opts));
     return `data:image/png;base64,${bytes.toString('base64')}`;
   } catch {
     return '';
@@ -366,7 +402,7 @@ async function renderLabel(template, product, brand = null, preview = false) {
     }
     if (el.type === 'barcode' || el.type === 'qr') {
       const value = el.manualValue || productValue(product, el.field || (el.type === 'qr' ? 'sku' : 'barcode'));
-      const src = await barcodeUri(value, el.type === 'qr' ? 'qr' : el.format, el.showText !== false);
+      const src = await barcodeUri(value, el.type === 'qr' ? 'qr' : el.format, el.showText !== false, el);
       parts.push(src ? `<img src="${src}" style="${style};object-fit:fill"/>` : `<div class="empty-element" style="${style}">No ${el.type} value</div>`);
       continue;
     }
@@ -400,13 +436,32 @@ async function labelsDocument({ template, products, brands = [], layout = {}, pr
   const repeated = labels.flatMap((html) => Array.from({ length: copies }, () => html));
   const fonts = embeddedFontCss(JSON.stringify({ template, products }), { preview });
   const singleSize = `${template.widthMm}mm ${template.heightMm}mm`;
+  /* An explicit sheet grid (labels across × down) when the caller sends one:
+   * the labels are sliced into pages of that many so a page break lands exactly
+   * where the grid ends, and the columns are fixed rather than auto-filled.
+   * Without it the old auto-fill flow is unchanged. */
+  const columns = Math.floor(Number(layout.columns));
+  const rows = Math.floor(Number(layout.rows));
+  const packed = mode !== 'single' && columns > 0 && rows > 0;
+  let body;
+  let packedCss = '';
+  if (packed) {
+    const perPage = columns * rows;
+    const pages = [];
+    for (let i = 0; i < repeated.length; i += perPage) pages.push(repeated.slice(i, i + perPage));
+    body = pages.map((page) => `<div class="sheet-page">${page.join('')}</div>`).join('');
+    packedCss = `.sheet-page{display:grid;grid-template-columns:repeat(${columns},${template.widthMm}mm);grid-auto-rows:${template.heightMm}mm;gap:${gap}mm;align-content:start}.sheet-page+.sheet-page{break-before:page;page-break-before:always}`;
+  } else {
+    body = repeated.join('');
+  }
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     @page { size: ${mode === 'single' ? singleSize : `${pageSize} ${orientation}`}; margin: ${mode === 'single' ? '0' : `${margin}mm`}; }
     ${fonts}*{box-sizing:border-box}html,body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"MS Noto Khmer","MS Noto Thai","MS Noto SC","MS Noto JP","MS Noto KR","MS Noto",Arial,sans-serif;color:#111827;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    body{display:${mode === 'single' ? 'block' : 'grid'};grid-template-columns:repeat(auto-fill,${template.widthMm}mm);grid-auto-rows:${template.heightMm}mm;gap:${gap}mm;align-content:start}
+    body{display:${mode === 'single' || packed ? 'block' : 'grid'};grid-template-columns:repeat(auto-fill,${template.widthMm}mm);grid-auto-rows:${template.heightMm}mm;gap:${gap}mm;align-content:start}
     .label{position:relative;overflow:hidden;break-inside:avoid;page-break-inside:avoid}.empty-element{border:1px dashed #cbd5e1;color:#94a3b8;font-size:7pt;display:flex;align-items:center;justify-content:center}
+    ${packedCss}
     ${mode === 'single' ? '.label{break-after:page}.label:last-child{break-after:auto}' : ''}
-  </style></head><body>${repeated.join('')}</body></html>`;
+  </style></head><body>${body}</body></html>`;
 }
 
 function catalogValue(product, key, config) {
@@ -527,4 +582,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, barcodeParams, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };

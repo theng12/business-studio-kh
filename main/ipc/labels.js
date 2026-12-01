@@ -61,7 +61,9 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
     };
   });
 
-  expose('labels:barcodePreview', async ({ value, format } = {}) => ({ dataUrl: await barcodeUri(value, format, true) }));
+  expose('labels:barcodePreview', async ({ value, format, options } = {}) => ({
+    dataUrl: await barcodeUri(value, format, options?.showText !== false, options || {}),
+  }));
   exposeLocal('labels:saveBarcode', async ({ value, format, outputFolder } = {}) => {
     if (!outputFolder) throw new Error('Pick an output folder');
     const dataUrl = await barcodeUri(value, format, true);
