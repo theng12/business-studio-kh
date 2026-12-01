@@ -74,3 +74,33 @@ export function labelLineHeight(element, text) {
   if (Number.isFinite(explicit) && explicit > 0) return explicit;
   return KHMER_RE.test(String(text ?? '')) ? 1.45 : 1.15;
 }
+
+/**
+ * The font-size multiplier for a text box that asks to shrink to fit.
+ *
+ * Pure and mirrored in main/studioRenderer.js so the canvas and the printer
+ * scale by exactly the same amount. It estimates the average glyph advance at
+ * 0.55 em (or the element's letter spacing); a real metric read is not
+ * available in the static print document.
+ *
+ * shortcut: average glyph width, upgrade to measured metrics if labels need
+ * exact fitting for unusual fonts.
+ */
+export function fittedFontScale(el, text) {
+  if (!el?.shrinkToFit) return 1;
+  const raw = String(text ?? '');
+  if (!raw) return 1;
+  const fontSize = Math.max(1, Number(el.fontSize) || 10);
+  const widthPt = (Math.max(0, Number(el.width) || 0) / 25.4) * 72;
+  const heightPt = (Math.max(0, Number(el.height) || 0) / 25.4) * 72;
+  if (!(widthPt > 0) || !(heightPt > 0)) return 1;
+  const spacing = Math.max(0, Number(el.letterSpacing) || 0);
+  const lineHeight = labelLineHeight(el, raw);
+  const lines = raw.split('\n');
+  const longest = Math.max(...lines.map((line) => line.length));
+  const advance = 0.55 * fontSize + spacing;
+  const charsPerLine = Math.max(1, Math.floor(widthPt / Math.max(advance, 0.1)));
+  const estimatedLines = Math.max(lines.length, Math.ceil(longest / charsPerLine));
+  const heightNeeded = estimatedLines * fontSize * lineHeight;
+  return Math.max(0.3, Math.min(1, heightPt / heightNeeded));
+}

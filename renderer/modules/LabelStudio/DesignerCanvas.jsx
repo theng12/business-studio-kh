@@ -6,7 +6,7 @@ import {
 } from './designerGeometry.js';
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { priceEntry } from '../../lib/prices.js';
-import { labelLineHeight, labelPriceAmount, labelPriceSource } from './labelFields.js';
+import { fittedFontScale, labelLineHeight, labelPriceAmount, labelPriceSource } from './labelFields.js';
 import { shapeProps, withOpacity } from './shapeStyle.js';
 
 /**
@@ -763,9 +763,14 @@ function ElementPreview({ element, pxPerMm, sample }) {
         // that lacks Khmer/Thai/CJK still falls back to a face that has them —
         // the same order the print document uses (main/studioRenderer.js).
         fontFamily: element.fontFamily ? `${element.fontFamily}, "MS Noto Khmer", "MS Noto Thai", "MS Noto SC", "MS Noto JP", "MS Noto KR", "MS Noto", Arial, sans-serif` : undefined,
-        fontSize: `${Math.max(1, ptToPx(Number(element.fontSize) || 10, pxPerMm))}px`,
+        fontSize: `${Math.max(1, ptToPx((Number(element.fontSize) || 10) * fittedFontScale(element, text), pxPerMm))}px`,
         fontWeight: Number(element.fontWeight) || 400,
         fontStyle: element.italic ? 'italic' : 'normal',
+        letterSpacing: Number(element.letterSpacing) > 0 ? `${ptToPx(Number(element.letterSpacing), pxPerMm)}px` : undefined,
+        textDecoration: element.underline ? 'underline' : undefined,
+        WebkitTextStroke: Number(element.outlineWidth) > 0
+          ? `${Math.max(0.1, ptToPx(Number(element.outlineWidth), pxPerMm))}px ${element.outlineColor || '#000000'}`
+          : undefined,
         // 1.45 for Khmer, 1.15 otherwise — the same rule the printer uses.
         lineHeight: labelLineHeight(element, text),
         textAlign: element.align || 'left',

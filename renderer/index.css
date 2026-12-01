@@ -11688,6 +11688,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-text); }
 .label-designer-page .studio-inspector label { font-size: var(--fs-xs); font-weight: 600; }
 .label-designer-page .studio-inspector label.ld-aspect-lock { flex-direction: row; align-items: center; gap: var(--s-2); font-weight: 500; }
 .label-designer-page .studio-inspector label.ld-aspect-lock input { width: auto; }
+.label-designer-page .studio-inspector .ld-check-row { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.label-designer-page .studio-inspector label.ld-check { flex-direction: row; align-items: center; gap: var(--s-1); font-weight: 500; }
+.label-designer-page .studio-inspector label.ld-check input { width: auto; }
 .label-designer-page .inspector-title { align-items: center; }
 .label-designer-page .inspector-title span { font-size: var(--fs-xs); color: var(--c-text-muted); letter-spacing: 0.04em; }
 .label-designer-page .inspector-empty-icon { color: var(--c-text-subtle); margin-bottom: var(--s-2); }

@@ -171,8 +171,25 @@ function Inspector({ element, selectionCount = 0, priceGroups = [], onChange, on
     <label>Rotation<NumberField min={-180} max={180} value={element.rotation || 0} target={element.id} onCommit={(v, id) => set('rotation', v, id)} /></label>
     {!NON_TEXT_TYPES.includes(element.type) ? <label>Font family<FontFamilyPicker value={element.fontFamily || ''} onChange={(v) => set('fontFamily', v)} /></label> : null}
     {!NON_TEXT_TYPES.includes(element.type) ? <div className="inspector-grid"><label>Font size<NumberField live min={1} max={200} step="0.5" value={element.fontSize || 10} target={element.id} onCommit={(v, id) => set('fontSize', v, id)} /></label><label>Weight<Select value={element.fontWeight || 400} onChange={(e) => set('fontWeight', Number(e.target.value))}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label><label>Color<Input type="color" value={element.color || '#111827'} onChange={(e) => set('color', e.target.value)} /></label><label>Align<Select value={element.align || 'left'} onChange={(e) => set('align', e.target.value)}><option>left</option><option>center</option><option>right</option></Select></label></div> : null}
+    {!NON_TEXT_TYPES.includes(element.type) ? <>
+      <div className="inspector-grid">
+        <label>Letter spacing<NumberField min={0} max={20} step="0.1" value={Number(element.letterSpacing) || 0} target={element.id} onCommit={(v, id) => set('letterSpacing', v, id)} /></label>
+        <label>Line height<NumberField min={0.8} max={3} step="0.05" value={Number(element.lineHeight) || ''} placeholder="Auto" target={element.id} onCommit={(v, id) => set('lineHeight', v, id)} /></label>
+        <label>Vertical align<Select value={element.verticalAlign || 'center'} onChange={(e) => set('verticalAlign', e.target.value)}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
+        <label>Outline width<NumberField min={0} max={10} step="0.1" value={Number(element.outlineWidth) || 0} target={element.id} onCommit={(v, id) => set('outlineWidth', v, id)} /></label>
+        <label>Outline colour<Input type="color" value={element.outlineColor || '#000000'} onChange={(e) => set('outlineColor', e.target.value)} /></label>
+      </div>
+      <div className="ld-check-row">
+        <label className="ld-check"><input type="checkbox" checked={!!element.italic} onChange={(e) => set('italic', e.target.checked)} /> Italic</label>
+        <label className="ld-check"><input type="checkbox" checked={!!element.underline} onChange={(e) => set('underline', e.target.checked)} /> Underline</label>
+        <label className="ld-check"><input type="checkbox" checked={!!element.shrinkToFit} onChange={(e) => set('shrinkToFit', e.target.checked)} /> Shrink to fit</label>
+      </div>
+    </> : null}
     {SHAPE_INSPECTED.includes(element.type) ? <>
-      {!isLineType(element.type) ? <label>Fill<Input type="color" value={shapeProps(element).fill || '#eef2ff'} onChange={(e) => set('fill', e.target.value)} /></label> : null}
+      {!isLineType(element.type) ? <div className="inspector-grid">
+        <label>Fill<Input type="color" value={shapeProps(element).fill || '#eef2ff'} onChange={(e) => set('fill', e.target.value)} /></label>
+        <label>Fill opacity<NumberField live min={0} max={100} step="5" value={Math.round(shapeProps(element).fillOpacity * 100)} target={element.id} onCommit={(v, id) => set('fillOpacity', v / 100, id)} /></label>
+      </div> : null}
       <div className="inspector-grid">
         <label>Line colour<Input type="color" value={shapeProps(element).strokeColor} onChange={(e) => set('strokeColor', e.target.value)} /></label>
         <label>Line thickness<NumberField min={0} max={20} step="0.5" value={shapeProps(element).strokeWidth} target={element.id} onCommit={(v, id) => set('strokeWidth', v, id)} /></label>

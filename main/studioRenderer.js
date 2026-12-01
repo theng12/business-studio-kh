@@ -23,6 +23,28 @@ function labelLineHeight(el, text) {
   return KHMER_RE.test(String(text ?? '')) ? 1.45 : 1.15;
 }
 
+/* Mirror of fittedFontScale in renderer/modules/LabelStudio/labelFields.js —
+ * the canvas and the printer must shrink a text box by the same amount.
+ * shortcut: average 0.55 em glyph advance; see the renderer copy. */
+function fittedFontScale(el, text) {
+  if (!el?.shrinkToFit) return 1;
+  const raw = String(text ?? '');
+  if (!raw) return 1;
+  const fontSize = Math.max(1, Number(el.fontSize) || 10);
+  const widthPt = (Math.max(0, Number(el.width) || 0) / 25.4) * 72;
+  const heightPt = (Math.max(0, Number(el.height) || 0) / 25.4) * 72;
+  if (!(widthPt > 0) || !(heightPt > 0)) return 1;
+  const spacing = Math.max(0, Number(el.letterSpacing) || 0);
+  const lineHeight = labelLineHeight(el, raw);
+  const lines = raw.split('\n');
+  const longest = Math.max(...lines.map((line) => line.length));
+  const advance = 0.55 * fontSize + spacing;
+  const charsPerLine = Math.max(1, Math.floor(widthPt / Math.max(advance, 0.1)));
+  const estimatedLines = Math.max(lines.length, Math.ceil(longest / charsPerLine));
+  const heightNeeded = estimatedLines * fontSize * lineHeight;
+  return Math.max(0.3, Math.min(1, heightPt / heightNeeded));
+}
+
 /* v0.1.25: resolved lazily rather than at module load.
  *
  * `require('./db')` pulls in better-sqlite3, which is compiled for Electron's
@@ -297,7 +319,11 @@ async function renderLabel(template, product, brand = null, preview = false) {
     if (el.type === 'country' && !value) value = product.countryOfOrigin || '';
     value = `${el.prefix || ''}${value ?? ''}${el.suffix || ''}`;
     const family = el.fontFamily ? `font-family:${esc(el.fontFamily)},${FONT_STACK};` : '';
-    parts.push(`<div style="${style};display:flex;align-items:${el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center'};justify-content:${el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start'};${family}font-size:${Number(el.fontSize) || 10}pt;font-weight:${Number(el.fontWeight) || 400};font-style:${el.italic ? 'italic' : 'normal'};text-align:${el.align || 'left'};line-height:${labelLineHeight(el, value)};color:${esc(el.color || '#111827')};overflow:hidden;white-space:${el.wrap === false ? 'nowrap' : 'normal'}">${esc(value)}</div>`);
+    const fontSize = (Number(el.fontSize) || 10) * fittedFontScale(el, value);
+    const spacing = Number(el.letterSpacing) > 0 ? `letter-spacing:${Number(el.letterSpacing)}pt;` : '';
+    const decoration = el.underline ? 'text-decoration:underline;' : '';
+    const stroke = Number(el.outlineWidth) > 0 ? `-webkit-text-stroke:${Number(el.outlineWidth)}pt ${esc(el.outlineColor || '#000000')};` : '';
+    parts.push(`<div style="${style};display:flex;align-items:${el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center'};justify-content:${el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start'};${family}${spacing}${decoration}${stroke}font-size:${fontSize}pt;font-weight:${Number(el.fontWeight) || 400};font-style:${el.italic ? 'italic' : 'normal'};text-align:${el.align || 'left'};line-height:${labelLineHeight(el, value)};color:${esc(el.color || '#111827')};overflow:hidden;white-space:${el.wrap === false ? 'nowrap' : 'normal'}">${esc(value)}</div>`);
   }
   return `<section class="label" style="width:${template.widthMm}mm;height:${template.heightMm}mm;background:${esc(template.backgroundColor || '#fff')}">${parts.join('')}</section>`;
 }
@@ -443,4 +469,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, productValue, labelLineHeight, shapeProps, withOpacity, SHAPE_TYPES };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, assetDataUri, embeddedFontCss, esc, labelPriceAmount, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };
