@@ -306,7 +306,7 @@ test('the shortcuts list comes from the nav and follows the account', async () =
   for (const k of ['⌘1', '⌘6', '⌘7', '⌘8', '⌘9', '⌘,']) assert.ok(all.includes(k), `${k} missing`);
   assert.equal(all[all.length - 1], '⌘,');
   const viewer = navShortcutRows(NAV, [], '⌘').map((r) => r.action);
-  assert.ok(viewer.includes('Dashboard'));
+  assert.ok(viewer.includes('Product Overview'));
   assert.ok(!viewer.includes('AI Studio'), 'a module this account cannot open is not advertised');
 });
 

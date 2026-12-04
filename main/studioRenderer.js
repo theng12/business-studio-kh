@@ -273,38 +273,69 @@ function formatDateValue(value, mode) {
   return `${y}-${mo}-${d}`;
 }
 
-function hasFieldValue(product, field) {
+function brandFieldValue(brand, field) {
+  if (!brand || typeof brand !== 'object') return '';
+  if (field === 'brand.name') return String(brand.name ?? '');
+  const meta = brand.labelMeta && typeof brand.labelMeta === 'object' ? brand.labelMeta : {};
+  if (field === 'brand.contactLine') {
+    const joined = [meta.website, meta.email, meta.phone].filter((x) => typeof x === 'string' && x.trim()).join('   ');
+    return joined || String(meta.footerNote ?? '');
+  }
+  if (typeof field === 'string' && field.startsWith('brand.')) {
+    const key = field.slice(6);
+    return String(meta[key] ?? '');
+  }
+  return '';
+}
+
+function resolveBrandAccent(el, brand) {
+  if (!el?.brandAccent) return { visible: true, color: null };
+  const meta = brand?.labelMeta && typeof brand.labelMeta === 'object' ? brand.labelMeta : {};
+  const pos = meta.accentPosition || 'none';
+  if (pos === 'none') return { visible: false, color: null };
+  const targetPos = el.brandAccentPosition || 'any';
+  if ((targetPos === 'top' || targetPos === 'bottom') && pos !== targetPos) {
+    return { visible: false, color: null };
+  }
+  return { visible: true, color: brand?.color || el.fill || '#111827' };
+}
+
+function hasFieldValue(product, field, brand = null) {
   if (!field) return false;
+  if (typeof field === 'string' && field.startsWith('brand.')) {
+    return brandFieldValue(brand, field).trim() !== '';
+  }
   const source = priceSourceFor(field);
   if (source) { const entry = priceEntry(product, source); return !!entry && entry.amount != null; }
   const value = product?.[field];
   return value != null && String(value).trim() !== '';
 }
 
-function elementShown(element, product) {
+function elementShown(element, product, brand = null) {
   if (!element?.showIfField) return true;
-  const has = hasFieldValue(product, element.showIfField);
+  const has = hasFieldValue(product, element.showIfField, brand);
   return element.showIfWhen === 'empty' ? !has : has;
 }
 
-function elementHasContent(element, product) {
+function elementHasContent(element, product, brand = null) {
   if (!element?.hideWhenEmpty) return true;
   if (element.manualValue != null && element.manualValue !== '') return true;
-  return hasFieldValue(product, element.field || 'name');
+  return hasFieldValue(product, element.field || 'name', brand);
 }
 
 /** A content element's text with its own price/date formatting and its own
  *  field as the source. Mirrors the canvas (DesignerCanvas ElementPreview). */
-function elementFieldText(el, product) {
+function elementFieldText(el, product, brand = null) {
   const field = el.field || 'name';
   const source = priceSourceFor(field);
   if (source) return labelPriceText(el, priceEntry(product, source));
-  const value = productValue(product, field);
+  const value = productValue(product, field, brand);
   return el.type === 'date' ? formatDateValue(value, el.dateFormat) : value;
 }
 
-function productValue(product, field) {
+function productValue(product, field, brand = null) {
   if (!field) return '';
+  if (typeof field === 'string' && field.startsWith('brand.')) return brandFieldValue(brand, field);
   if (field.startsWith('custom.')) return product.customFields?.[field.slice(7)] ?? '';
   // v0.1.55: a group value is { amount, currency } (or a legacy bare number),
   // so every price goes through priceEntry rather than off the column/map.
@@ -379,11 +410,14 @@ async function renderLabel(template, product, brand = null, preview = false) {
     if (el.visible === false) continue;
     // Hide-when-empty and the per-element condition apply to field elements
     // only — a shape or image has no field to be empty.
-    if (CONTENT_TYPES.includes(el.type) && (!elementShown(el, product) || !elementHasContent(el, product))) continue;
+    if (CONTENT_TYPES.includes(el.type) && (!elementShown(el, product, brand) || !elementHasContent(el, product, brand))) continue;
     const style = elementStyle(el);
     if (['rect', 'colorbar', 'strip', 'ellipse'].includes(el.type)) {
+      const accent = resolveBrandAccent(el, brand);
+      if (!accent.visible) continue;
       const s = shapeProps(el);
-      const bg = s.fill ? withOpacity(s.fill, s.fillOpacity) : 'transparent';
+      const fillColor = accent.color || s.fill;
+      const bg = fillColor ? withOpacity(fillColor, s.fillOpacity) : 'transparent';
       const radius = el.type === 'ellipse' ? '50%' : `${s.radius}px`;
       parts.push(`<div style="${style};background:${esc(bg)};border:${s.strokeWidth}px solid ${esc(s.strokeColor)};border-radius:${radius}"></div>`);
       continue;
@@ -394,21 +428,31 @@ async function renderLabel(template, product, brand = null, preview = false) {
       continue;
     }
     if (el.type === 'productImage' || el.type === 'logo' || el.type === 'image' || el.type === 'cert') {
-      const rel = el.type === 'productImage' ? product.mainImagePath : el.type === 'logo' ? brand?.icon : el.src;
-      const stamp = el.type === 'productImage' ? product.updatedAt : el.type === 'logo' ? brand?.updatedAt : null;
+      const rel = el.type === 'productImage'
+        ? product.mainImagePath
+        : el.type === 'logo'
+          ? (el.src || brand?.icon)
+          : el.type === 'cert'
+            ? (el.src || brand?.labelMeta?.certBadge)
+            : el.src;
+      const stamp = el.type === 'productImage'
+        ? product.updatedAt
+        : ((el.type === 'logo' || el.type === 'cert') && !el.src)
+          ? brand?.updatedAt
+          : null;
       const src = preview ? previewImageSrc(rel, stamp) : assetDataUri(rel);
       parts.push(src ? `<img src="${src}" style="${style};object-fit:${esc(el.fit || 'contain')}"/>` : '');
       continue;
     }
     if (el.type === 'barcode' || el.type === 'qr') {
-      const value = el.manualValue || productValue(product, el.field || (el.type === 'qr' ? 'sku' : 'barcode'));
+      const value = el.manualValue || productValue(product, el.field || (el.type === 'qr' ? 'sku' : 'barcode'), brand);
       const src = await barcodeUri(value, el.type === 'qr' ? 'qr' : el.format, el.showText !== false, el);
       parts.push(src ? `<img src="${src}" style="${style};object-fit:fill"/>` : `<div class="empty-element" style="${style}">No ${el.type} value</div>`);
       continue;
     }
     // A cleared "Manual text" box is '' — that means "use the product field",
     // as its placeholder says and as the designer canvas draws it.
-    let value = el.manualValue != null && el.manualValue !== '' ? el.manualValue : elementFieldText(el, product);
+    let value = el.manualValue != null && el.manualValue !== '' ? el.manualValue : elementFieldText(el, product, brand);
     if (el.type === 'date' && !value) value = formatDateValue(new Date().toLocaleDateString('en-CA'), el.dateFormat);
     if (el.type === 'country' && !value) value = product.countryOfOrigin || '';
     value = `${el.prefix || ''}${value ?? ''}${el.suffix || ''}`;
@@ -424,9 +468,22 @@ async function renderLabel(template, product, brand = null, preview = false) {
 
 /* `preview: true` — same meaning as for buildCatalogHtml below: shown in the
  * app's own iframe, so app-image URLs and no embedded fonts. */
-async function labelsDocument({ template, products, brands = [], layout = {}, preview = false }) {
+async function labelsDocument({ template, products, brands = [], brandTemplates = [], brandAutoMatch = false, layout = {}, preview = false }) {
   const brandsById = new Map(brands.map((b) => [b.id, b]));
-  const labels = await Promise.all(products.map((p) => renderLabel(template, p, brandsById.get(p.brandId), preview)));
+  const pickTemplate = (product) => {
+    if (!brandAutoMatch || !product?.brandId || !Array.isArray(brandTemplates) || !brandTemplates.length) {
+      return template;
+    }
+    const w = Number(template.widthMm) || 0;
+    const h = Number(template.heightMm) || 0;
+    const match = brandTemplates.find((t) =>
+      t?.brandId === product.brandId
+      && Math.abs(Number(t.widthMm) - w) < 0.05
+      && Math.abs(Number(t.heightMm) - h) < 0.05
+    );
+    return match || template;
+  };
+  const labels = await Promise.all(products.map((p) => renderLabel(pickTemplate(p), p, brandsById.get(p.brandId), preview)));
   const mode = layout.mode || 'sheet';
   const pageSize = layout.pageSize || 'A4';
   const orientation = layout.orientation || 'portrait';
@@ -434,7 +491,7 @@ async function labelsDocument({ template, products, brands = [], layout = {}, pr
   const gap = Math.max(0, layout.gapMm != null && layout.gapMm !== '' && Number.isFinite(Number(layout.gapMm)) ? Number(layout.gapMm) : 2);
   const copies = Math.max(1, Math.min(100, Number(layout.copies) || 1));
   const repeated = labels.flatMap((html) => Array.from({ length: copies }, () => html));
-  const fonts = embeddedFontCss(JSON.stringify({ template, products }), { preview });
+  const fonts = embeddedFontCss(JSON.stringify({ template, brandTemplates: brandAutoMatch ? brandTemplates : [], products, brands }), { preview });
   const singleSize = `${template.widthMm}mm ${template.heightMm}mm`;
   /* An explicit sheet grid (labels across × down) when the caller sends one:
    * the labels are sliced into pages of that many so a page break lands exactly
@@ -582,4 +639,4 @@ function buildCatalogHtml({ project, products, brands = [], categories = [], com
  * including the Khmer/Thai/JP/SC fallbacks — and the offscreen render window
  * cannot reach `assets/fonts` on its own, so the font CSS has to be inlined.
  * Re-exporting beats copying: one place decides which scripts get embedded. */
-module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, barcodeParams, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };
+module.exports = { labelsDocument, buildCatalogHtml, barcodeUri, barcodeParams, assetDataUri, embeddedFontCss, esc, labelPriceAmount, labelPriceText, formatDateValue, hasFieldValue, elementShown, elementHasContent, CONTENT_TYPES, productValue, brandFieldValue, resolveBrandAccent, labelLineHeight, fittedFontScale, shapeProps, withOpacity, SHAPE_TYPES };

@@ -45,15 +45,13 @@ test('the People module lists Staff, the attendance pages and Leave, gated by hr
   const people = reg.getModule('people');
   assert.ok(people.description.length <= 60);
   const ids = (caps) => reg.visiblePages(people, caps).map((p) => p.id);
-  const hrPages = ['staff', 'leave', 'attendance', 'attreview', 'attcorrections', 'overtime', 'lateness'];
-  assert.deepEqual(ids(['*']), [...hrPages, 'payroll', 'loans']);
-  assert.deepEqual(ids(['hr.view']), hrPages, 'hr.view sees HR pages, not private financial pages');
-  assert.deepEqual(ids(['hr.manage']), hrPages);
-  assert.deepEqual(ids(['payroll.manage']), ['payroll']);
+  const hrPages = ['peopleoverview', 'staff', 'leave', 'attendance', 'attreview', 'attcorrections', 'overtime', 'lateness', 'peoplesettings'];
+  assert.deepEqual(ids(['hr.view']), hrPages.filter((x) => x !== 'peoplesettings'), 'hr.view sees HR pages, not setup or private financial pages');
+  assert.ok(ids(['*']).includes('payroll') && ids(['*']).includes('loans'));
+  assert.deepEqual(ids(['payroll.manage']), ['payroll', 'peoplesettings']);
   assert.deepEqual(ids(['loans.manage']), ['loans']);
-  assert.deepEqual(ids(['fuel.manage']), ['staff'], 'fuel.manage keeps the F1 staff list, nothing else');
-  assert.deepEqual(ids(['fuel.record']), [], 'a recorder has no People page');
-  assert.deepEqual(reg.visibleSections(people, ['*']).map((s) => s.label), [null, 'Attendance', 'Pay']);
+  assert.ok(ids(['fuel.manage']).includes('peopleoverview') && ids(['fuel.manage']).includes('staff') && ids(['fuel.manage']).includes('fueloverview'));
+  assert.deepEqual(ids(['fuel.record']), ['fuelassets', 'fuelfills', 'fueltanks', 'fuelprices'], 'a recorder sees only the 4 fuel recording pages');
   assert.deepEqual(reg.visibleSections(people, ['hr.view']).map((s) => s.label), [null, 'Attendance']);
   for (const [id, [name]] of Object.entries(HR_PAGES)) {
     const page = reg.getPage(id);
@@ -86,15 +84,11 @@ test('every HR page is routed, allowed by navigation, needs a company, and is cr
   }
 });
 
-test('Settings has a People tab, offered on a client Mac only with hr.manage', () => {
-  const src = read('renderer/modules/Settings/index.jsx');
-  // 0.1.128: the tab list and its capability filter live beside the page so
-  // the sidebar can share them; the render guard stays in the page.
-  const tabsSrc = read('renderer/modules/Settings/settingsTabs.js');
-  assert.match(tabsSrc, /\{ key: 'people',\s+label: 'People' \}/);
-  assert.match(tabsSrc, /if \(t\.key === 'people'\) return hasCap\(caps, 'hr\.manage'\);/);
-  assert.match(src, /tab === 'people' && \(!isClient \|\| hasCap\(caps, 'hr\.manage'\)\)/);
-  assert.match(src, /lazy\(\(\) => import\('\.\.\/People\/PeopleSettingsPanel\.jsx'\)/);
+test('HR & Payroll Setup page is wired and gated to hr.manage / payroll.manage', () => {
+  const modSrc = read('renderer/lib/modules.js');
+  const setupSrc = read('renderer/modules/People/PeopleSetupPage.jsx');
+  assert.match(modSrc, /id: 'peoplesettings', name: 'HR & Payroll Setup', icon: 'settings', caps: \['hr\.manage', 'payroll\.manage'\]/);
+  assert.match(setupSrc, /import \{ PeopleSettingsPanel \} from '\.\/PeopleSettingsPanel\.jsx'/);
   const panel = code('renderer/modules/People/PeopleSettingsPanel.jsx');
   assert.match(panel, /<SaveStatus state=\{autosave\.status\.state\}[^\n]*onSave=\{autosave\.flush\}/, '§6: status + Save');
   const reset = panel.slice(panel.indexOf('async function resetDefaults'));

@@ -32,20 +32,23 @@ function load(rel) {
   return mod.exports;
 }
 
-test('the registry has an Assets module: view or manage opens it, a counter (A3) has no page yet', () => {
+test('the registry has an Assets section inside Accounting & Finance: view or manage opens it, a counter (A3) sees none of those pages', () => {
   const reg = load('renderer/lib/modules.js');
-  const mod = reg.getModule('assets');
-  assert.ok(mod, 'Assets module');
-  assert.deepEqual(mod.sections.flatMap((s) => s.pages.map((p) => p.id)), PAGES);
-  for (const p of mod.sections[0].pages) assert.deepEqual(p.caps, ['assets.view', 'assets.manage'], p.id);
-  assert.deepEqual(mod.badge.caps, ['assets.view', 'assets.manage']);
+  const mod = reg.getModule('finance');
+  assert.ok(mod, 'Accounting & Finance module');
+  const assetSection = mod.sections.find((s) => s.label === 'Asset Management');
+  assert.ok(assetSection, 'Asset Management section exists');
+  assert.deepEqual(assetSection.pages.filter((p) => PAGES.includes(p.id)).map((p) => p.id), PAGES);
+  for (const p of assetSection.pages.filter((x) => PAGES.includes(x.id))) {
+    assert.deepEqual(p.caps, ['assets.view', 'assets.manage'], p.id);
+  }
   assert.ok(mod.description.length <= 60);
   const icons = read('renderer/components/navIcons.jsx');
   for (const icon of ['IconAssets', 'IconAssetRegister', 'IconDepreciation', 'IconTaxYear', 'IconAssetReport']) {
     assert.match(icons, new RegExp(`function ${icon}\\(`), icon);
   }
   assert.equal(reg.visiblePages(mod, ['assets.count']).length, 0);
-  assert.equal(reg.moduleOfPage('assettax').id, 'assets');
+  assert.equal(reg.moduleOfPage('assettax').id, 'finance');
 });
 
 test('every Assets page is routed (lazily) and allowed by the navigation slice, and needs a company', () => {
@@ -61,17 +64,16 @@ test('every Assets page is routed (lazily) and allowed by the navigation slice, 
   for (const id of PAGES) assert.doesNotMatch(always, new RegExp(`'${id}'`));
 });
 
-test('Settings has Assets and Branches tabs, offered on a client Mac only to who can use them', () => {
+test('Settings hosts Branches and Accounting & Finance routes Asset Setup', () => {
+  const app = read('renderer/App.jsx');
   const src = read('renderer/modules/Settings/index.jsx');
   const tabs = read('renderer/modules/Settings/settingsTabs.js');
-  assert.match(tabs, /\{ key: 'assets',\s+label: 'Assets' \}/);
-  assert.match(tabs, /\{ key: 'branches',\s+label: 'Branches' \}/);
-  assert.match(tabs, /if \(t\.key === 'assets'\) return hasCap\(caps, 'assets\.manage'\) \|\| canManageSystem;/);
-  assert.match(src, /lazy\(\(\) => import\('\.\.\/Assets\/AssetSettingsPanel\.jsx'\)/);
+  assert.match(tabs, /\{ key: 'company',\s+label: 'Company & Branches'/);
+  assert.match(app, /lazy\(\(\) => import\('\.\/modules\/Assets\/AssetSettingsPanel\.jsx'\)/);
   assert.match(src, /lazy\(\(\) => import\('\.\.\/Assets\/BranchesPanel\.jsx'\)/);
   const panel = code(`${DIR}/AssetSettingsPanel.jsx`);
-  assert.match(panel, /\{caps\.isAdmin \? <MonthLocks \/> : null\}/, 'closing months is the admin\'s');
-  assert.match(panel, /\{caps\.canRates \? <RatesSection \/> : null\}/);
+  assert.match(panel, /activeTab === 'locks' && caps\.isAdmin \? <MonthLocks \/> : null/, 'closing months is the admin\'s');
+  assert.match(panel, /activeTab === 'rates' && caps\.canRates \? <RatesSection \/> : null/);
   assert.match(code(`${DIR}/BranchesPanel.jsx`), /caps\.canBranches \?/);
 });
 

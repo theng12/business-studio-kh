@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * Searchable product picker for the AI Studio Source section. The native
@@ -26,8 +27,10 @@ export function ProductCombobox({ id, products, value, onChange, placeholder = '
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const wrapRef = useRef(null);
+  const popRef = useRef(null);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const [popPos, setPopPos] = useState(null);
 
   const selected = useMemo(
     () => products.find((p) => p.id === value) ?? null,
@@ -46,11 +49,49 @@ export function ProductCombobox({ id, products, value, onChange, placeholder = '
     return base.slice(0, 100);
   }, [products, query]);
 
-  // Close on click-outside.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopPos(null);
+      return undefined;
+    }
+    function measure() {
+      const el = wrapRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) {
+        setOpen(false);
+        return;
+      }
+      const spaceBelow = window.innerHeight - r.bottom - 12;
+      const spaceAbove = r.top - 12;
+      const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(180, Math.min(360, openUp ? spaceAbove : spaceBelow));
+      const width = Math.max(r.width, 280);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      setPopPos({
+        left,
+        width,
+        top: openUp ? undefined : r.bottom + 4,
+        bottom: openUp ? (window.innerHeight - r.top + 4) : undefined,
+        maxHeight,
+      });
+    }
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [open]);
+
+  // Close on click-outside (checking both trigger and portaled popover).
   useEffect(() => {
     if (!open) return undefined;
     function onMouseDown(e) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+      if (wrapRef.current?.contains(e.target)) return;
+      if (popRef.current?.contains(e.target)) return;
+      setOpen(false);
     }
     window.addEventListener('mousedown', onMouseDown);
     return () => window.removeEventListener('mousedown', onMouseDown);
@@ -119,8 +160,22 @@ export function ProductCombobox({ id, products, value, onChange, placeholder = '
         <span className="product-combobox__chev" aria-hidden><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2.5 4l2.5 2.5L7.5 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
       </button>
 
-      {open ? (
-        <div className="product-combobox__pop" role="listbox">
+      {open && popPos && typeof document !== 'undefined' ? createPortal(
+        <div
+          ref={popRef}
+          className="product-combobox__pop"
+          role="listbox"
+          style={{
+            position: 'fixed',
+            left: popPos.left,
+            width: popPos.width,
+            top: popPos.top,
+            bottom: popPos.bottom,
+            right: 'auto',
+            maxHeight: popPos.maxHeight,
+            zIndex: 2000,
+          }}
+        >
           <input
             ref={inputRef}
             type="text"
@@ -164,7 +219,8 @@ export function ProductCombobox({ id, products, value, onChange, placeholder = '
               </li>
             ) : null}
           </ul>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

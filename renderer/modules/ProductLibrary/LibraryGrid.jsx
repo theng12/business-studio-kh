@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Select } from '../../components/ui.jsx';
-import { CompactAttribution } from '../../components/Attribution.jsx';
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { ConnImg } from '../../components/ConnImg.jsx';
-import { PROCESS_STATUS_OPTIONS, findOption } from './libraryConstants.js';
+import { priceEntry, formatPriceEntry } from '../../lib/prices.js';
+import { STATUS_OPTIONS, findOption } from './libraryConstants.js';
 
 // Card-size presets for Grid view. The value is the `min` track size handed
 // to the grid via the `--lib-card-min` CSS custom property; with the side
@@ -104,24 +104,22 @@ export function GridView({
   brandsById,
   onOpen,
   onPreview,
+  onProcess,
   selectedProductId,
   cardMinPx = 220,
   hoverPreview = true,
-  // v0.26.48: bulk-select props mirror the table view contract.
-  // `selectedIds` is a Set of product ids that are currently checked
-  // for bulk operations (Edit selected / Process selected / Delete).
-  // Distinct from `selectedProductId` (the singular "side panel is
-  // open on this one"). Both can be active at once; visually the
-  // multi-select state uses a small corner checkbox + a green ring,
-  // while the side-panel-open state uses the existing accent ring.
   selectedIds,
+  hasAnyBulkSelection = false,
   onToggleSelected,
 }) {
   // The grid's column min track is driven by `--lib-card-min`; setting it
   // inline keeps the CSS file dumb and lets the user's selection take
   // effect immediately without a reflow of the stylesheet.
   return (
-    <div className="lib-grid" style={{ '--lib-card-min': `${cardMinPx}px` }}>
+    <div
+      className={`lib-grid${hasAnyBulkSelection ? ' has-bulk-selection' : ''}`}
+      style={{ '--lib-card-min': `${cardMinPx}px` }}
+    >
       {rows.map((p) => (
         <GridCard
           key={p.id}
@@ -129,6 +127,7 @@ export function GridView({
           brand={p.brandId ? brandsById.get(p.brandId) : null}
           onOpen={onOpen}
           onPreview={onPreview}
+          onProcess={onProcess}
           selected={p.id === selectedProductId}
           hoverPreview={hoverPreview}
           bulkSelected={selectedIds?.has(p.id) ?? false}
@@ -142,15 +141,11 @@ export function GridView({
 const CYCLE_INTERVAL_MS = 1200;
 
 const GridCard = memo(function GridCard({
-  product: p, brand, onOpen, onPreview, selected, hoverPreview = true,
-  // v0.26.48: bulk-select props. `bulkSelected` is whether THIS card
-  // is in the multi-select set; `onToggleSelected` is the parent's
-  // toggle callback. Both optional — if `onToggleSelected` is
-  // undefined the checkbox doesn't render (e.g. if a future caller
-  // wants a read-only grid).
+  product: p, brand, onOpen, onPreview, onProcess, selected, hoverPreview = true,
   bulkSelected = false, onToggleSelected,
 }) {
-  const proc = findOption(PROCESS_STATUS_OPTIONS, p.processStatus);
+  const stat = findOption(STATUS_OPTIONS, p.status);
+  const retailText = formatPriceEntry(priceEntry(p, 'retail'));
   const hasMulti = (p.imageCount || 0) > 1;
 
   // Lazy-fetch the full image list only when the user hovers a multi-image
@@ -324,36 +319,47 @@ const GridCard = memo(function GridCard({
             aria-label={`${p.imageCount} images`}
             title={`${p.imageCount} images — hover to preview`}
           >
-            +{Math.max(0, (p.imageCount || 1) - 1)}
+            {p.imageCount} photos
           </span>
         ) : null}
-        {brand ? (
-          <span
-            className="lib-card__brand-dot"
-            style={{ background: brand.color || '#1c1c1f' }}
-            title={brand.name}
-          />
+        {onProcess ? (
+          <button
+            type="button"
+            className="lib-card__studio-btn"
+            onClick={(e) => { e.stopPropagation(); onProcess(p); }}
+            title="Open in Studio (Image Workspace, AI Studio, Overlay Studio)"
+          >Studio</button>
         ) : null}
       </div>
       <div className="lib-card__body">
-        <div className="lib-card__sku">{p.sku}</div>
-        {p.name ? <div className="lib-card__name">{p.name}</div> : null}
-        <div className="lib-card__meta">
-          {p.colorFinish ? <span className="muted">{p.colorFinish}</span> : null}
-          <span className="muted">{p.imageCount}/50</span>
-        </div>
-        <div className="lib-card__badges">
-          {proc ? <Badge tone={proc.tone}>{proc.label}</Badge> : null}
-        </div>
-        {/* v0.22.5: small attribution line under the badges so the
-            grid card shows who edited last + when. Mirrors the new
-            table "Edited" column. Stays hidden if there's no updatedAt
-            (fresh import with no edit history). */}
-        {p.updatedAt ? (
-          <div className="lib-card__attribution">
-            <CompactAttribution updatedAt={p.updatedAt} updatedByUserId={p.updatedByUserId} />
+        {(brand || p.productType === 'bundle' || p.productType === 'service' || (stat && p.status !== 'active')) ? (
+          <div className="lib-card__top">
+            <span className="lib-card__brand">{brand?.name ?? ''}</span>
+            <span className="lib-card__badges">
+              {p.productType === 'bundle' ? <Badge tone="blue">Kit</Badge> : null}
+              {p.productType === 'service' ? <Badge tone="slate">Service</Badge> : null}
+              {stat && p.status !== 'active' ? <Badge tone={stat.tone}>{stat.label}</Badge> : null}
+            </span>
           </div>
         ) : null}
+        <div className="lib-card__sku" title={p.sku}>{p.sku}</div>
+        <div className="lib-card__name" title={p.name || undefined}>{p.name || <span className="muted">Unnamed product</span>}</div>
+        <div className="lib-card__footer">
+          {retailText ? <span className="lib-card__price">{retailText}</span> : <span className="muted">—</span>}
+          {p.productType !== 'service' ? (
+            p.stockQty == null ? (
+              <span className="lib-card__stock muted">—</span>
+            ) : Number(p.stockQty) <= 0 ? (
+              <span className="lib-card__stock lib-card__stock--out">Out</span>
+            ) : (
+              <span className="lib-card__stock">
+                {p.productType === 'bundle'
+                  ? `${Number(p.stockQty).toLocaleString()} sets`
+                  : `${Number(p.stockQty).toLocaleString()} in stock`}
+              </span>
+            )
+          ) : null}
+        </div>
       </div>
     </div>
   );

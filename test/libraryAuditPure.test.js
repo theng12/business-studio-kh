@@ -283,9 +283,10 @@ test('Library: company switch forgets the panel and the selection', () => {
 
 test('Modal: busy blocks Esc, the backdrop and the X', () => {
   const ui = read('renderer/components/ui.jsx');
-  assert.match(ui, /if \(busyRef\.current\) return;\s*onClose\?\.\(\);/);
+  assert.match(ui, /if \(busyRef\.current\) return;[\s\S]{0,120}onClose\?\.\(\);/);
+  assert.match(ui, /e\.stopPropagation\(\);\s*requestClose\(\);/);
   assert.match(ui, /if \(!closeOnBackdrop \|\| busy\) return;/);
-  assert.match(ui, /onClick=\{busy \? undefined : onClose\}/);
+  assert.match(ui, /onClick=\{busy \? undefined : requestClose\}/);
   for (const file of ['AutoMatchModal', 'ImportModal', 'BulkOverlayRunModal', 'BulkSocialRunModal', 'BulkEditModal']) {
     assert.match(read(`renderer/modules/ProductLibrary/${file}.jsx`), /busy=\{/, `${file} must pass busy`);
   }

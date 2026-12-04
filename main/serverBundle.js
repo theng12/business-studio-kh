@@ -76,7 +76,14 @@ const PORTABLE_CONFIG_KEYS = [
   // engine is gone, only the bundled local @imgly engine remains.
   // v0.1.46: kieApiKey / falApiKey / kieConcurrency / falConcurrency
   // were removed with the kie.ai + fal.ai providers.
+  'geminiApiKey',
   'openaiApiKey',
+  'togetherApiKey',
+  'falApiKey',
+  'customAiBaseUrl',
+  'customAiApiKey',
+  'customAiModelId',
+  'aiDisabledModels',
   'openaiConcurrency',
   'customPresets',
   'defaultTokens',

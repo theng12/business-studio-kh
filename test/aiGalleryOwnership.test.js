@@ -43,7 +43,7 @@ test('local and RPC gallery promotion authorize source before any product/file s
       '../db/companies': companies, '../db/products': products,
       '../db/productImages': { listByProduct: () => [], addFromSource: async () => { sideEffects.push('import'); return { image: { id: 'image', filepath: 'image.png' } }; } },
       '../db/aiTasks': {}, '../db/aiPrompts': {}, '../db/aiGallery': gallery,
-      '../ai/models': {}, '../ai/costs': {}, '../ai/providers/openai': {}, '../ai/queueRunner': {},
+      '../ai/models': {}, '../ai/costs': {}, '../ai/providers/registry': { listProviders: () => [] }, '../ai/queueRunner': {},
       '../imageManager': { MAX_IMAGES_PER_PRODUCT: 50 }, '../db': { getDataDir: () => '/synthetic-data' },
       '../util/fileKinds': require('../main/util/fileKinds'),
     });

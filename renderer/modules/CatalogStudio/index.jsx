@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, EmptyState, Field, Input, Modal, Pagination, Select, paginate } from '../../components/ui.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
-import { shortcutBlocked } from '../../components/ShortcutsModal.jsx';
+import { shortcutBlocked } from '../../lib/shortcutGuard.js';
 import { SaveStatus } from '../../components/SaveStatus.jsx';
 import { GenerationExperience } from '../../components/GenerationExperience.jsx';
 import { useAppStore } from '../../store/index.js';
@@ -16,6 +16,7 @@ import { CatalogPreview } from './CatalogPreview.jsx';
 import { previewFontsKey, rememberPreviewFonts } from './previewFonts.js';
 import { keepTypedName } from '../LabelStudio/editorRules.js';
 import { timeAgo } from '../../lib/format.js';
+import { selectSettingsTab } from '../Settings/settingsTabs.js';
 
 /* v0.1.63: the design controls, the theme list and the card-field defaults all
  * moved out of this file so the template builder can share them. The five
@@ -159,6 +160,7 @@ export function CatalogEditor({ projectId, onBack }) {
   const products = useAppStore((s) => s.allProducts ?? s.products);
   const refreshAllProducts = useAppStore((s) => s.refreshAllProducts);
   const brands = useAppStore((s) => s.brands) ?? []; const categories = useAppStore((s) => s.categories) ?? []; const addToast = useAppStore((s) => s.addToast);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
   const companySwitching = useAppStore((s) => s.companySwitching);
   // v0.1.55: this company's named price groups, so the catalog can print one.
   // `?? []` because the component tests stub the store with only the slices a
@@ -176,6 +178,10 @@ export function CatalogEditor({ projectId, onBack }) {
   // The PDF this session exported last, for the "Open PDF" button.
   const [lastExport, setLastExport] = useState(null);
   const [printing, setPrinting] = useState(false);
+  const [tgModalOpen, setTgModalOpen] = useState(false);
+  const [tgCaption, setTgCaption] = useState('');
+  const [tgSending, setTgSending] = useState(false);
+  const [tgError, setTgError] = useState('');
   const [previewState, setPreviewState] = useState('refreshing'); const [previewError, setPreviewError] = useState('');
   // Which remembered font set the current preview HTML expects (previewFonts.js).
   const [previewFonts, setPreviewFonts] = useState('');
@@ -388,6 +394,26 @@ export function CatalogEditor({ projectId, onBack }) {
       addToast(parseConflictError(e) ? 'This catalog changed elsewhere. Use Save to review it before printing.' : e.message, 'error');
     } finally { setPrinting(false); }
   }
+  function openTelegramModal() {
+    setTgCaption(project?.name || 'Product Catalog');
+    setTgError('');
+    setTgModalOpen(true);
+  }
+  async function sendCatalogToTelegram() {
+    setTgSending(true);
+    setTgError('');
+    try {
+      if (dirty.current) await flushPending();
+      const current = latest.current || project;
+      await window.api.catalogStudio.sendToTelegram(current.id, tgCaption);
+      setTgModalOpen(false);
+      addToast('Sent catalog PDF to Telegram', 'success');
+    } catch (e) {
+      setTgError(e.message || 'Failed to send PDF to Telegram');
+    } finally {
+      setTgSending(false);
+    }
+  }
   if (!project) return <div className="page-loading">Loading catalog…</div>;
   if (templateDraft) {
     return (
@@ -422,6 +448,7 @@ export function CatalogEditor({ projectId, onBack }) {
           Save as template
         </Button>
         <Button onClick={printCatalog} disabled={printing || working}>{printing ? 'Preparing…' : 'Print…'}</Button>
+        <Button onClick={openTelegramModal} disabled={working || printing}>Send to Telegram</Button>
         {lastExport ? <Button onClick={openExport} title={lastExport}>Open PDF</Button> : null}
         <Button variant="primary" onClick={exportPdf}>Export PDF</Button>
       </>}
@@ -460,6 +487,46 @@ export function CatalogEditor({ projectId, onBack }) {
         <CatalogPreview preview={preview} fontsKey={previewFonts} onRefresh={refreshPreview} config={c} state={previewState} error={previewError} />
       </div>}
     <GenerationExperience open={working} title="Building your catalog" progress={progress} phase={Math.min(3, Math.floor(progress / 28))} detail={project.name} />
+    <Modal
+      open={tgModalOpen}
+      onClose={() => !tgSending && setTgModalOpen(false)}
+      title="Send catalog PDF to Telegram"
+      footer={(
+        <>
+          <Button onClick={() => setTgModalOpen(false)} disabled={tgSending}>Cancel</Button>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setTgModalOpen(false);
+              selectSettingsTab('studio', 'telegram');
+              setActiveModule('settings');
+            }}
+            disabled={tgSending}
+          >
+            Telegram settings
+          </Button>
+          <Button variant="primary" onClick={() => { void sendCatalogToTelegram(); }} disabled={tgSending}>
+            {tgSending ? 'Building & sending…' : 'Send PDF'}
+          </Button>
+        </>
+      )}
+    >
+      <p className="muted" style={{ marginTop: 0 }}>
+        Builds the catalog PDF with your current design and sends it as a document to your configured Telegram channel or chat.
+      </p>
+      <Field label="Message caption (optional)">
+        {({ id }) => (
+          <Input
+            id={id}
+            value={tgCaption}
+            onChange={(e) => setTgCaption(e.target.value)}
+            placeholder="Optional message caption…"
+            maxLength={1024}
+          />
+        )}
+      </Field>
+      {tgError ? <div className="field__error" role="alert" style={{ marginTop: 10 }}>{tgError}</div> : null}
+    </Modal>
   </section>;
 }
 

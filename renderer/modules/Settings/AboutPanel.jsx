@@ -15,7 +15,6 @@ import { useAppStore } from '../../store/index.js';
 import { Button } from '../../components/ui.jsx';
 
 export function AboutCard({ versionInfo }) {
-  const setActiveModule = useAppStore((s) => s.setActiveModule);
   /* v0.1.25: the main-process handler now THROWS when the OS refuses to open
    * the folder (it used to report success regardless — see
    * main/util/openPath.js). An uncaught rejection here would be invisible, so
@@ -33,12 +32,12 @@ export function AboutCard({ versionInfo }) {
     <section className="about-panel">
       <AboutRow
         title="Business Studio KH"
-        hint="Product catalogue, images, labels and purchase orders for your business."
+        hint="Complete ERP, inventory, sales, accounting, HR, and product studio suite for your business."
       >
         <span className="about-card__version">v{versionInfo?.app ?? '—'}</span>
       </AboutRow>
 
-      <AboutRow title="Build" hint="What this copy of the app runs on.">
+      <AboutRow title="Build" hint="Runtime and OS architecture on this computer.">
         <div className="about-card__grid">
           <AboutItem label="Platform"  value={versionInfo ? `${versionInfo.platform} · ${versionInfo.arch}` : '—'} />
           <AboutItem label="Electron"  value={versionInfo?.electron ?? '—'} />
@@ -47,16 +46,10 @@ export function AboutCard({ versionInfo }) {
         </div>
       </AboutRow>
 
-      <AboutRow title="Folders" hint="Where this Mac keeps your data and the app's logs.">
+      <AboutRow title="Folders" hint="Where this computer keeps your data and application logs.">
         <div className="setting-control-row">
           <Button onClick={() => openFolder(() => window.api?.app.openDataFolder())}>Open data folder</Button>
           <Button onClick={() => openFolder(() => window.api?.app.openLogsFolder())}>Open logs folder</Button>
-        </div>
-      </AboutRow>
-
-      <AboutRow title="Support this app" hint="The app is free. You can help keep it maintained.">
-        <div className="setting-control-row">
-          <Button onClick={() => setActiveModule('support')}>Support this app</Button>
         </div>
       </AboutRow>
 

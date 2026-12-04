@@ -89,11 +89,11 @@ async function loadComponent(file, exportName, harness) {
   const req = createRequire(path.join(ROOT, 'package.json'));
   const out = await esbuild.build({
     entryPoints: [path.join(ROOT, file)], bundle: true, write: false, format: 'cjs',
-    platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'zustand', 'react-dom/client'], logLevel: 'silent',
+    platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'zustand', 'react-dom', 'react-dom/client'], logLevel: 'silent',
   });
   const mod = { exports: {} };
   const fn = new Function('require', 'module', 'exports', out.outputFiles[0].text);
-  fn((id) => id === 'react' ? harness.react : id === 'react/jsx-runtime' ? harness.jsxRuntime : id === 'zustand' ? harness.zustand : id === 'react-dom/client' ? { createRoot: () => ({ render() {}, unmount() {} }) } : req(id), mod, mod.exports);
+  fn((id) => id === 'react' ? harness.react : id === 'react/jsx-runtime' ? harness.jsxRuntime : id === 'zustand' ? harness.zustand : id === 'react-dom' ? { createPortal: (node) => node } : id === 'react-dom/client' ? { createRoot: () => ({ render() {}, unmount() {} }) } : req(id), mod, mod.exports);
   return mod.exports[exportName];
 }
 

@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { getDb } = require('./index');
-const { getCallerUserId } = require('./_util');
+const { getCallerUserId, parseJson } = require('./_util');
 const { brandDir, companyDir, productAssetDir } = require('../util/assetPath');
 
 // Late-required to break circular dependencies.
@@ -19,6 +19,22 @@ function audit(fn) {
   try { fn(getAudit()); } catch (_) { /* best-effort */ }
 }
 
+const ACCENT_POSITIONS = new Set(['none', 'top', 'bottom']);
+const LABEL_META_KEYS = ['tagline', 'website', 'email', 'phone', 'distributor', 'address', 'footerNote', 'certBadge'];
+
+function normalizeLabelMeta(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const out = {};
+  for (const key of LABEL_META_KEYS) {
+    const val = typeof src[key] === 'string' ? src[key].trim() : '';
+    if (val) out[key] = val;
+  }
+  const pos = typeof src.accentPosition === 'string' ? src.accentPosition.trim().toLowerCase() : 'none';
+  if (ACCENT_POSITIONS.has(pos) && pos !== 'none') out.accentPosition = pos;
+  else out.accentPosition = 'none';
+  return out;
+}
+
 function rowToBrand(row) {
   if (!row) return null;
   return {
@@ -27,6 +43,7 @@ function rowToBrand(row) {
     name: row.name,
     color: row.color,
     icon: row.icon,
+    labelMeta: normalizeLabelMeta(parseJson(row.label_meta, {})),
     productCount: row.product_count ?? 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -81,7 +98,7 @@ function getByName(companyId, name) {
   return rowToBrand(row);
 }
 
-function create({ companyId, name, color, icon }) {
+function create({ companyId, name, color, icon, labelMeta }) {
   if (!companyId) throw new Error('companyId is required');
   const trimmed = (name ?? '').trim();
   if (!trimmed) throw new Error('Brand name is required');
@@ -89,12 +106,13 @@ function create({ companyId, name, color, icon }) {
   if (existing) return existing;
   const id = crypto.randomUUID();
   const ts = Date.now();
+  const cleanMeta = normalizeLabelMeta(labelMeta);
   getDb()
     .prepare(
-      `INSERT INTO brands (id, company_id, name, color, icon, created_at, updated_at, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO brands (id, company_id, name, color, icon, label_meta, created_at, updated_at, updated_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(id, companyId, trimmed, color ?? null, icon ?? null, ts, ts, getCallerUserId());
+    .run(id, companyId, trimmed, color ?? null, icon ?? null, JSON.stringify(cleanMeta), ts, ts, getCallerUserId());
   const created = get(id);
   audit((a) => a.log({
     entityType: 'brand', entityId: id, action: 'create',
@@ -209,6 +227,10 @@ function update(id, patch) {
   if ('name' in patch && patch.name?.trim()) { sets.push('name = @name'); params.name = patch.name.trim(); }
   if ('color' in patch) { sets.push('color = @color'); params.color = patch.color ?? null; }
   if ('icon' in patch)  { sets.push('icon = @icon');   params.icon  = patch.icon  ?? null; }
+  if ('labelMeta' in patch) {
+    sets.push('label_meta = @labelMeta');
+    params.labelMeta = JSON.stringify(normalizeLabelMeta(patch.labelMeta));
+  }
   if (sets.length === 0) return existing;
   sets.push('updated_at = @updatedAt');
   sets.push('updated_by_user_id = @updatedByUserId');
@@ -250,6 +272,7 @@ function update(id, patch) {
   if ('name' in params) auditPatch.name = params.name;
   if ('color' in params) auditPatch.color = params.color;
   if ('icon' in params) auditPatch.icon = params.icon;
+  if ('labelMeta' in params) auditPatch.labelMeta = parseJson(params.labelMeta, {});
   audit((a) => a.logUpdate({ entityType: 'brand', entityId: id, beforeRow: existing, patch: auditPatch }));
 
   return get(id);

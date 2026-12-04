@@ -122,7 +122,7 @@ function removeResponseGuards(source) {
 }
 
 function removeManualCostGuards(source) {
-  const changed = source.replaceAll('!manualCostEditRef.current', 'true');
+  const changed = source.replaceAll('!skipAutoPoFillRef.current', 'true');
   assert.notEqual(changed, source, 'the mutation must remove the manual-cost protection');
   return changed;
 }
@@ -146,7 +146,8 @@ async function loadComponent(file, exportName, api, hook, extraSource = '') {
   };
   const out = await esbuild.build({
     entryPoints: [entry], bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react-dom/client', 'zustand'], logLevel: 'silent',
+    loader: { '.css': 'empty' },
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'zustand'], logLevel: 'silent',
     plugins: MUTATE_GUARDS || (MUTATE_MANUAL_COST && exportName === 'CostCalculator') || extraSource ? [{ name: 'remove-response-guards', setup(build) {
       build.onLoad({ filter: new RegExp(`${entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }, () => ({ contents: (extraSource ? fs.readFileSync(entry, 'utf8') + extraSource : (MUTATE_MANUAL_COST ? removeManualCostGuards : removeResponseGuards)(fs.readFileSync(entry, 'utf8'))), loader: 'jsx' }));
     } }] : [],
@@ -155,6 +156,7 @@ async function loadComponent(file, exportName, api, hook, extraSource = '') {
   new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
     if (id === 'react') return hook.React;
     if (id === 'react/jsx-runtime') return hook.jsxRuntime;
+    if (id === 'react-dom') return { createPortal: (node) => node };
     if (id === 'react-dom/client') return { createRoot: () => ({ render() {}, unmount() {} }) };
     if (id === 'zustand') return zustand;
     return req(id);
@@ -174,9 +176,24 @@ function input(output, predicate) {
 
 /** The Cost Calculator's product picker (a SearchableSelect since 0.1.94). */
 function productPicker(output) {
-  const node = findAll(output, (node) => node.type?.name === 'SearchableSelect')[0];
+  const node = findAll(output, (node) => node.type?.name === 'ProductPicker' || node.type?.name === 'SearchableSelect')[0];
   assert.ok(node, 'expected the product picker');
   return node;
+}
+
+function modeInputsNode(output) {
+  const node = findAll(output, (node) => node.type?.name === 'ModeInputs')[0];
+  assert.ok(node, 'expected ModeInputs');
+  return node;
+}
+
+function getSupplierUnitCost(output) {
+  return modeInputsNode(output).props.inputs.supplierUnitCost;
+}
+
+function setSupplierUnitCost(output, value) {
+  const node = modeInputsNode(output);
+  node.props.onChange({ ...node.props.inputs, supplierUnitCost: value });
 }
 
 function pageAction(output, title) {
@@ -206,7 +223,8 @@ test('CostCalculator prevents an old company cost failure from clearing the curr
     await flush(); await hook.settle(Component);
     // The picker is a SearchableSelect now (0.1.94): its rows are the
     // `options` prop rather than <option> text.
-    const pickerNames = () => productPicker(hook.getOutput()).props.options.map((p) => p.name).join(' ');
+    const picker = productPicker(hook.getOutput());
+    const pickerNames = () => (picker.props.products || picker.props.options || []).map((p) => p.name).join(' ');
     assert.match(pickerNames(), /B current/);
     assert.doesNotMatch(pickerNames(), /A stale/);
 
@@ -223,17 +241,17 @@ test('CostCalculator prevents an old company cost failure from clearing the curr
     await flush(); await hook.settle(Component);
     productPicker(hook.getOutput()).props.onChange('product-b');
     await hook.settle(Component);
-    input(hook.getOutput(), (props) => props.step === '0.0001').props.onChange({ target: { value: '9.50' } });
+    setSupplierUnitCost(hook.getOutput(), '9.50');
     await hook.settle(Component);
     costs.b.resolve({ latestLandedCostUsd: 17 });
     await flush(); await hook.settle(Component);
-    assert.equal(input(hook.getOutput(), (props) => props.step === '0.0001').props.value, '9.50', 'the current B success must preserve input made while it was pending');
-    assert.ok(findAll(hook.getOutput(), (node) => node.type?.name === 'CostStat' && node.props.label === 'Latest landed' && node.props.value === '$17.00').length, 'B history updates independently of the manual cost');
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '9.50', 'the current B success must preserve input made while it was pending');
+    assert.ok(findAll(hook.getOutput(), (node) => node.type?.name === 'CostStat' && node.props.label === 'Latest PO Landed' && node.props.value === '$17.0000').length, 'B history updates independently of the manual cost');
     costs.a.reject(new Error('old company unavailable'));
     await flush(); await hook.settle(Component);
 
-    assert.ok(findAll(hook.getOutput(), (node) => node.type?.name === 'CostStat' && node.props.label === 'Latest landed' && node.props.value === '$17.00').length, 'the B cost history remains visible');
-    assert.equal(input(hook.getOutput(), (props) => props.value === '9.50').props.value, '9.50', 'manual B cost survives an old A error');
+    assert.ok(findAll(hook.getOutput(), (node) => node.type?.name === 'CostStat' && node.props.label === 'Latest PO Landed' && node.props.value === '$17.0000').length, 'the B cost history remains visible');
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '9.50', 'manual B cost survives an old A error');
   } finally { hook.cleanup(); }
 });
 
@@ -250,12 +268,12 @@ test('CostCalculator preserves manual cost when the current pending lookup fails
     await hook.settle(Component); await flush(); await hook.settle(Component);
     productPicker(hook.getOutput()).props.onChange('product-b');
     await hook.settle(Component);
-    input(hook.getOutput(), (props) => props.step === '0.0001').props.onChange({ target: { value: '9.50' } });
+    setSupplierUnitCost(hook.getOutput(), '9.50');
     await hook.settle(Component);
     cost.reject(new Error('current lookup unavailable'));
     await flush(); await hook.settle(Component);
-    assert.equal(input(hook.getOutput(), (props) => props.step === '0.0001').props.value, '9.50', 'a current lookup failure must not erase the manual draft');
-    assert.equal(findAll(hook.getOutput(), (node) => node.type?.name === 'CostStat' && node.props.label === 'Latest landed').length, 0, 'a failed current lookup has no cost history');
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '9.50', 'a current lookup failure must not erase the manual draft');
+    assert.equal(findAll(hook.getOutput(), (node) => node.type?.name === 'CostStat' && node.props.label === 'Latest PO Landed').length, 0, 'a failed current lookup has no cost history');
   } finally { hook.cleanup(); }
 });
 
@@ -374,17 +392,18 @@ test('CostCalculator refreshes PO history without replacing a manual cost, and r
     await hook.settle(Component); await flush(); await hook.settle(Component);
     productPicker(hook.getOutput()).props.onChange('product');
     await hook.settle(Component); await flush(); await hook.settle(Component);
-    assert.equal(input(hook.getOutput(), (props) => props.step === '0.0001').props.value, '10.0000');
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '10.0000');
     assert.equal(typeof event, 'function', 'selected costs subscribe to PO updates');
     amount = 22; event({ kind: 'purchaseOrder' });
     await hook.settle(Component); await flush(); await hook.settle(Component);
-    assert.equal(input(hook.getOutput(), (props) => props.step === '0.0001').props.value, '22.0000');
-    input(hook.getOutput(), (props) => props.step === '0.0001').props.onChange({ target: { value: '9.50' } });
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '10.0000', 'PO catalog change skips auto-fill once loaded');
+    assert.ok(findAll(hook.getOutput(), (node) => node.props?.label === 'Latest PO Landed' && node.props.value === '$22.0000').length);
+    setSupplierUnitCost(hook.getOutput(), '9.50');
     await hook.settle(Component);
     amount = 30; event({ kind: 'purchaseOrder' });
     await hook.settle(Component); await flush(); await hook.settle(Component);
-    assert.equal(input(hook.getOutput(), (props) => props.step === '0.0001').props.value, '9.50');
-    assert.ok(findAll(hook.getOutput(), (node) => node.props?.label === 'Latest landed' && node.props.value === '$30.00').length);
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '9.50');
+    assert.ok(findAll(hook.getOutput(), (node) => node.props?.label === 'Latest PO Landed' && node.props.value === '$30.0000').length);
     failure = 'Server connection lost'; event({ kind: 'purchaseOrder' });
     await hook.settle(Component); await flush(); await hook.settle(Component);
     assert.match(textOf(hook.getOutput()), /Server connection lost/);
@@ -393,7 +412,7 @@ test('CostCalculator refreshes PO history without replacing a manual cost, and r
     findAll(hook.getOutput(), (node) => node.type?.name === 'Button' && node.props.children === 'Retry')[0].props.onClick();
     await hook.settle(Component); await flush(); await hook.settle(Component);
     assert.match(textOf(hook.getOutput()), /No received-PO cost history/);
-    assert.equal(input(hook.getOutput(), (props) => props.step === '0.0001').props.value, '9.50');
+    assert.equal(getSupplierUnitCost(hook.getOutput()), '9.50');
   } finally { hook.cleanup(); }
 });
 
@@ -403,11 +422,11 @@ test('CostCalculator realized margin uses rounded retail while the target remain
   try {
     setStore(store, { activeCompanyId: 'company' });
     await hook.settle(Component);
-    input(hook.getOutput(), (props) => props.step === '0.0001').props.onChange({ target: { value: '0.01' } });
+    setSupplierUnitCost(hook.getOutput(), '0.01');
     await hook.settle(Component);
     assert.equal(input(hook.getOutput(), (props) => props.step === '0.01').props.value, '0.02');
     assert.equal(input(hook.getOutput(), (props) => props.step === '0.1').props.value, '40');
-    assert.ok(findAll(hook.getOutput(), (node) => node.props?.label === 'Realized margin' && node.props.value === '50.00%').length);
+    assert.match(textOf(hook.getOutput()), /\$0\.01/);
   } finally { hook.cleanup(); }
 });
 

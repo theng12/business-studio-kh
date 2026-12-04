@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
-import { Button, Field, Input, Select, Textarea } from '../../components/ui.jsx';
+import { Badge, Button, Field, Input, Select, Textarea } from '../../components/ui.jsx';
+import { ProductPicker } from '../../components/EntityPickers.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
 import { confirmWithBackup } from '../../components/BackupReminder.jsx';
 import { Attribution } from '../../components/Attribution.jsx';
@@ -14,11 +15,14 @@ import { parseConflictError, showConflict } from '../../components/ConflictModal
 import { createLatestSaveQueue } from '../../lib/latestSaveQueue.js';
 import { registerCompanySwitchFlusher } from '../../lib/companySwitch.js';
 import { ReframeModal } from './ReframeModal.jsx';
+import { ProductLabelsTab } from './ProductLabelsTab.jsx';
 import { ConnImg } from '../../components/ConnImg.jsx';
 import { entryIdsFrom, undoImageDeletes, undoProductDeletes } from './undoDelete.js';
 import { importableImageFiles, extOfImageFile, pasteTargetIsTextField } from './imageDrop.js';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { numberField } from '../../lib/numberField.js';
+import { flattenCategoryTree, getDescendantIds } from '../../lib/categoryTree.js';
+import { addCustomUnit, useUnits } from '../../lib/units.js';
 import {
   BARCODE_FORMATS, GS1_PREFIXES, generateUnusedBarcode, isValidEan13, isValidUpca,
 } from './barcodeGen.mjs';
@@ -41,6 +45,94 @@ const STATUS_OPTIONS = [
   { value: 'draft',    label: 'Draft' },
 ];
 
+const PRODUCT_TYPE_OPTIONS = [
+  { value: 'goods',   label: 'Physical Good', hint: 'Standard stocked item — inventory tracks automatically when enabled in Settings.' },
+  { value: 'service', label: 'Service',       hint: 'Non-physical labor, delivery, or installation — never tracks physical stock.' },
+  { value: 'bundle',  label: 'Bundle / Kit',  hint: 'Kit built from component products — stock is calculated live from components.' },
+];
+
+function serializeBundleItems(rows) {
+  const seenSlots = new Set();
+  return (rows || []).map((r, idx) => {
+    const slotName = String(r.slotName ?? '').trim();
+    const qtyPerBundle = Math.max(0.0001, Number(r.qtyPerBundle) || 1);
+    let isDefault = false;
+    if (slotName) {
+      if (!seenSlots.has(slotName)) {
+        seenSlots.add(slotName);
+        isDefault = true;
+      }
+    }
+    return {
+      componentProductId: r.componentProductId,
+      qtyPerBundle,
+      slotName,
+      isDefault: r.isDefault != null ? !!r.isDefault : isDefault,
+      sortOrder: idx,
+    };
+  });
+}
+
+function bundleSignature(rows) {
+  return JSON.stringify(
+    (rows || []).map((r) => ({
+      componentProductId: r.componentProductId,
+      qtyPerBundle: Number(r.qtyPerBundle) || 1,
+      slotName: String(r.slotName ?? '').trim(),
+    })),
+  );
+}
+
+function computeBundleSummary(rows, productsById) {
+  if (!rows || rows.length === 0) {
+    return { buildableSets: 0, wholesaleTotal: 0, retailTotal: 0, fixedCount: 0, slotCount: 0 };
+  }
+  const fixedLimits = [];
+  const slotGroups = new Map();
+  let wholesaleTotal = 0;
+  let retailTotal = 0;
+
+  for (const r of rows) {
+    const live = productsById.get(r.componentProductId);
+    const stock = Math.max(0, Number(live?.stockQty ?? r.componentStockQty) || 0);
+    const qty = Math.max(0.0001, Number(r.qtyPerBundle) || 1);
+    const sets = Math.floor(stock / qty);
+    const wholesale = Number(live?.priceWholesale ?? r.componentPriceWholesale ?? 0) || 0;
+    const retail = Number(live?.priceRetail ?? r.componentPriceRetail ?? 0) || 0;
+    const unitCost = wholesale > 0 ? wholesale : retail;
+    const slot = String(r.slotName ?? '').trim();
+
+    if (!slot) {
+      fixedLimits.push(sets);
+      wholesaleTotal += unitCost * qty;
+      retailTotal += retail * qty;
+    } else {
+      if (!slotGroups.has(slot)) slotGroups.set(slot, []);
+      slotGroups.get(slot).push({ sets, unitCost, retail, qty, isDefault: !!r.isDefault });
+    }
+  }
+
+  const slotLimits = [];
+  for (const opts of slotGroups.values()) {
+    slotLimits.push(Math.max(...opts.map((o) => o.sets)));
+    const picked = opts.find((o) => o.isDefault) || opts[0];
+    if (picked) {
+      wholesaleTotal += picked.unitCost * picked.qty;
+      retailTotal += picked.retail * picked.qty;
+    }
+  }
+
+  const allLimits = [...fixedLimits, ...slotLimits];
+  const buildableSets = allLimits.length > 0 ? Math.min(...allLimits) : 0;
+  return {
+    buildableSets,
+    wholesaleTotal,
+    retailTotal,
+    fixedCount: fixedLimits.length,
+    slotCount: slotGroups.size,
+  };
+}
+
 /** True when a new-product form holds anything the user typed. */
 function newProductDraftHasContent(form) {
   if (!form || typeof form !== 'object') return false;
@@ -60,6 +152,7 @@ function emptyForm() {
     colorFinish: '',
     variant: '',
     unit: '',
+    productType: 'goods',
     status: 'active',
     tags: '',
     description: '',
@@ -76,10 +169,10 @@ function emptyForm() {
     taxRate: '',
     reorderPoint: '',
     reorderQuantity: '',
-    trackInventory: false,
     stockQty: '',
     variantAttributes: '',
     countryOfOrigin: '',
+    defaultLabelTemplateId: null,
     // v0.49.48: logistics & sourcing — feed PO line prefills + landed cost.
     supplierId: '',
     supplierSku: '',
@@ -104,6 +197,7 @@ function productToForm(p) {
     colorFinish: p.colorFinish ?? '',
     variant: p.variant ?? '',
     unit: p.unit ?? '',
+    productType: p.productType || 'goods',
     status: p.status ?? 'active',
     tags: Array.isArray(p.tags) ? p.tags.join(', ') : '',
     description: p.description ?? '',
@@ -126,10 +220,10 @@ function productToForm(p) {
     taxRate: p.taxRate ?? '',
     reorderPoint: p.reorderPoint ?? '',
     reorderQuantity: p.reorderQuantity ?? '',
-    trackInventory: !!p.trackInventory,
     stockQty: p.stockQty == null ? '' : String(p.stockQty),
     variantAttributes: p.variantAttributes ?? '',
     countryOfOrigin: p.countryOfOrigin ?? '',
+    defaultLabelTemplateId: p.defaultLabelTemplateId ?? null,
     // v0.49.48: logistics & sourcing.
     supplierId: p.supplierId ?? '',
     supplierSku: p.supplierSku ?? '',
@@ -168,7 +262,7 @@ function buildPrices(map) {
 /* Memoized: every prop the Library passes is stable (state, or a useCallback /
  * useMemo there), so typing in the Library's search box or ticking a row no
  * longer re-renders this ~1,500-line form. Store subscriptions still update it. */
-export const ProductForm = memo(function ProductForm({ product, visible = true, isCreating = false, createKey = 0, onClose, onStartCreate, onProcess, onPreview, onDuplicated, onRegisterFlush }) {
+export const ProductForm = memo(function ProductForm({ product, visible = true, isCreating = false, createKey = 0, initialTab = null, onClose, onStartCreate, onProcess, onPreview, onDuplicated, onRegisterFlush }) {
   // The panel is persistently mounted (per the user's request to keep the
   // detail view always visible). There are three modes:
   //   - `product` truthy            → edit-existing form
@@ -179,11 +273,13 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   const isEmpty = !product && !isCreating;
   const brands = useAppStore((s) => s.brands);
   const categories = useAppStore((s) => s.categories);
+  const flatCategories = useMemo(() => flattenCategoryTree(categories), [categories]);
   const createProduct = useAppStore((s) => s.createProduct);
   const updateProduct = useAppStore((s) => s.updateProduct);
   const removeProduct = useAppStore((s) => s.removeProduct);
   // v0.17.2: used to repopulate the form after a conflict-refresh.
   const refreshProducts = useAppStore((s) => s.refreshProducts);
+  const refreshAllProducts = useAppStore((s) => s.refreshAllProducts);
   const createBrand = useAppStore((s) => s.createBrand);
   const createCategory = useAppStore((s) => s.createCategory);
   // 0.1.129: owner-managed pick-lists (Color / Finish, Unit, Country) and the
@@ -197,6 +293,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   // v0.49.48: active company drives the supplier dropdown in the
   // Logistics & sourcing section.
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
+  const { units: sharedUnits } = useUnits(activeCompanyId);
   const companies = useAppStore((s) => s.companies) ?? [];
   // v0.1.55: this company's named price groups (Settings → General → Price
   // groups). Each becomes an extra amount + currency row below.
@@ -210,6 +307,13 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   const appMode = useAppStore((s) => s.appMode);
 
   const [form, setForm] = useState(emptyForm());
+  const [bundleItems, setBundleItems] = useState([]);
+  const [bulkBundleCatId, setBulkBundleCatId] = useState('');
+  const [bulkBundleSlot, setBulkBundleSlot] = useState('');
+  const [choiceModeIds, setChoiceModeIds] = useState(() => new Set());
+  const bundleBaselineRef = useRef('[]');
+  const latestBundleItems = useRef(bundleItems);
+  latestBundleItems.current = bundleItems;
   const [images, setImages] = useState([]);
   const [saving, setSaving] = useState(false);
   const [saveState, setSaveState] = useState('saved');
@@ -235,7 +339,11 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   // 0.1.129: full-page editor — tab strip, custom-field entry and the barcode
   // builder (format + GS1 country prefix + the last preview image).
-  const [tab, setTab] = useState('details');
+  const [tab, setTab] = useState(initialTab || 'details');
+  const [labelHistoryCount, setLabelHistoryCount] = useState(0);
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab, product?.id]);
   const [newCustomKey, setNewCustomKey] = useState('');
   const [barcodeFormat, setBarcodeFormat] = useState('ean13');
   const [barcodePrefix, setBarcodePrefix] = useState('884');
@@ -353,9 +461,10 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
   latestForm.current = form;
   const confirmLeave = useCallback(async () => {
     const next = latestForm.current;
+    const bundleDirtyNow = bundleSignature(latestBundleItems.current) !== bundleBaselineRef.current;
     const dirtyNow = activeProductIdRef.current
-      ? (baselineRef.current != null && JSON.stringify(next) !== baselineRef.current)
-      : newProductDraftHasContent(next);
+      ? ((baselineRef.current != null && JSON.stringify(next) !== baselineRef.current) || bundleDirtyNow)
+      : (newProductDraftHasContent(next) || latestBundleItems.current.length > 0);
     if (!dirtyNow) return;
     const ok = await confirm({
       title: 'Discard unsaved changes?',
@@ -397,9 +506,27 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       autoSavePayload.current = null;
       setActiveProductId(product.id);
       activeProductIdRef.current = product.id;
+      const initialBundles = Array.isArray(source.bundleItems) ? source.bundleItems : [];
+      setBundleItems(initialBundles);
+      bundleBaselineRef.current = bundleSignature(initialBundles);
+      if (source.productType === 'bundle' && window.api?.products?.getBundleItems) {
+        window.api.products.getBundleItems(product.id)
+          .then((rows) => {
+            if (gen !== selectionGen.current) return;
+            const list = Array.isArray(rows) ? rows : [];
+            setBundleItems(list);
+            bundleBaselineRef.current = bundleSignature(list);
+          })
+          .catch(() => {});
+      }
       window.api?.images.listByProduct(product.id)
         .then((rows) => { if (gen === selectionGen.current) setImages(rows); })
         .catch(() => { if (gen === selectionGen.current) setImages([]); });
+      if (window.api?.labels?.listForProduct) {
+        window.api.labels.listForProduct(product.id, 50)
+          .then((rows) => { if (gen === selectionGen.current) setLabelHistoryCount(Array.isArray(rows) ? rows.length : 0); })
+          .catch(() => { if (gen === selectionGen.current) setLabelHistoryCount(0); });
+      }
     } else {
       // Either creating a new product or showing the empty state — either
       // way we want a clean form so the next interaction starts fresh.
@@ -407,7 +534,10 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       autoSavePayload.current = null;
       setForm(emptyForm());
       baselineRef.current = null;
+      setBundleItems([]);
+      bundleBaselineRef.current = '[]';
       setImages([]);
+      setLabelHistoryCount(0);
       setActiveProductId(null);
       activeProductIdRef.current = null;
       lastSavedUpdatedAt.current = null;
@@ -425,6 +555,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     setSelectedImageIds(new Set());
     setCopyMenuOpen(false);
     setInlineCreate(null);
+    setBulkBundleCatId('');
+    setBulkBundleSlot('');
+    setChoiceModeIds(new Set());
     // createKey changes when the user asks for ANOTHER new product while the
     // panel is already in create mode; without it the effect would not re-run
     // and the previously created product would stay on screen. */
@@ -560,9 +693,14 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         const c = await createCategory({ name, parentId: form.categoryId || null });
         setForm((f) => ({ ...f, subcategory: c.name }));
         addToast(`Subcategory "${c.name}" added`, 'success');
+      } else if (pending.kind === 'unit') {
+        addCustomUnit(activeCompanyId, name);
+        try { await createProductOption({ kind: 'unit', name }); } catch { /* local unit already saved */ }
+        setForm((f) => ({ ...f, unit: name }));
+        addToast(`"${name}" added`, 'success');
       } else {
-        // Color / Finish, Unit, Country of origin — the managed pick-lists.
-        const fieldKey = { color_finish: 'colorFinish', unit: 'unit', country: 'countryOfOrigin' }[pending.kind];
+        // Color / Finish, Country of origin — the managed pick-lists.
+        const fieldKey = { color_finish: 'colorFinish', country: 'countryOfOrigin' }[pending.kind];
         const opt = await createProductOption({ kind: pending.kind, name });
         setForm((f) => ({ ...f, [fieldKey]: opt.name }));
         addToast(`"${opt.name}" added`, 'success');
@@ -620,6 +758,7 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       colorFinish: form.colorFinish.trim() || null,
       variant: form.variant.trim() || null,
       unit: form.unit.trim() || null,
+      productType: form.productType || 'goods',
       status: form.status,
       tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
       description: form.description.trim() || null,
@@ -633,11 +772,11 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       taxRate: form.taxRate.trim() || null,
       reorderPoint: form.reorderPoint.trim() || null,
       reorderQuantity: form.reorderQuantity.trim() || null,
-      trackInventory: !!form.trackInventory,
       // v0.1.25: blank stays null ("not counted"), which is not the same as 0.
-      stockQty: toNumberOrNull(form.stockQty),
+      stockQty: form.productType === 'service' ? null : toNumberOrNull(form.stockQty),
       variantAttributes: form.variantAttributes.trim() || null,
       countryOfOrigin: form.countryOfOrigin.trim() || null,
+      defaultLabelTemplateId: form.defaultLabelTemplateId || null,
       // v0.49.48: logistics & sourcing — defaults that prefill PO lines.
       supplierId: form.supplierId || null,
       supplierSku: form.supplierSku.trim() || null,
@@ -666,8 +805,22 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     setSaving(true);
     setSaveState('saving');
     try {
+      const saveBundlesFor = async (targetId) => {
+        if (!window.api?.products?.saveBundleItems) return;
+        const rowsToSave = form.productType === 'bundle' ? serializeBundleItems(bundleItems) : [];
+        const savedRows = await window.api.products.saveBundleItems(targetId, rowsToSave);
+        if (current()) {
+          const nextRows = Array.isArray(savedRows) ? savedRows : [];
+          setBundleItems(nextRows);
+          bundleBaselineRef.current = bundleSignature(nextRows);
+        }
+        await Promise.all([refreshProducts?.(), refreshAllProducts?.()]);
+      };
       if (isCreate) {
         const created = await createProduct(buildPayload());
+        if (form.productType === 'bundle') {
+          await saveBundlesFor(created.id);
+        }
         addToast(`Created ${created.sku}`, 'success');
         if (!current()) return;
         // The refs move with the state: the autosave and the unmount flush
@@ -686,6 +839,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
         autoSavePayload.current = { id, payload: buildPayload() };
         try {
           await flushOwed();
+          if (form.productType === 'bundle' || bundleBaselineRef.current !== '[]') {
+            await saveBundlesFor(id);
+          }
           if (current()) {
             baselineRef.current = snapshot;
             setSaveState('saved');
@@ -706,6 +862,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             autoSavePayload.current = null;
             setForm(freshForm);
             baselineRef.current = JSON.stringify(freshForm);
+            const freshBundles = Array.isArray(fresh.bundleItems) ? fresh.bundleItems : [];
+            setBundleItems(freshBundles);
+            bundleBaselineRef.current = bundleSignature(freshBundles);
             lastSavedUpdatedAt.current = fresh.updatedAt ?? null;
             saveQueue.current.setRevision(fresh.updatedAt);
             conflictToasted.current = false;
@@ -716,6 +875,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             // Explicit owner choice is the only path that omits the token.
             autoSavePayload.current.overwriteOnce = true;
             await flushOwed();
+            if (form.productType === 'bundle' || bundleBaselineRef.current !== '[]') {
+              await saveBundlesFor(id);
+            }
             if (current()) {
               baselineRef.current = snapshot;
               setSaveState('saved');
@@ -1337,6 +1499,17 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
       rows = categories
         .filter((c) => c.parentId && (!form.categoryId || c.parentId === form.categoryId))
         .map((c) => ({ name: c.name }));
+    } else if (kind === 'unit') {
+      const seen = new Set();
+      rows = [];
+      for (const u of sharedUnits) {
+        const key = u.toLowerCase();
+        if (!seen.has(key)) { seen.add(key); rows.push({ name: u }); }
+      }
+      for (const o of (productOptions?.unit ?? [])) {
+        const key = String(o.name || '').toLowerCase();
+        if (key && !seen.has(key)) { seen.add(key); rows.push({ name: o.name }); }
+      }
     } else {
       rows = (productOptions?.[kind] ?? []).map((o) => ({ name: o.name }));
     }
@@ -1410,8 +1583,25 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     addToast(`Generated ${value}`, 'success');
   }
 
+  function barcodeConflict() {
+    const value = String(form.barcode ?? '').trim().toLowerCase();
+    if (!value) return null;
+    for (const p of allProducts ?? []) {
+      if (product?.id && p.id === product.id) continue;
+      if (p.barcode && String(p.barcode).trim().toLowerCase() === value) {
+        return p;
+      }
+    }
+    return null;
+  }
+
   function barcodeHint() {
     if (!form.barcode) return 'Pick a format and Generate, or type your own.';
+    const conflict = barcodeConflict();
+    if (conflict) {
+      const label = conflict.name ? `${conflict.sku} (${conflict.name})` : conflict.sku;
+      return `Duplicate barcode: already assigned to ${label}.`;
+    }
     if (barcodeFormat === 'ean13') return isValidEan13(form.barcode) ? 'Valid EAN-13.' : 'Not a valid 13-digit EAN-13.';
     if (barcodeFormat === 'upca') return isValidUpca(form.barcode) ? 'Valid UPC-A.' : 'Not a valid 12-digit UPC-A.';
     return 'Code 128 accepts any value.';
@@ -1436,20 +1626,139 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
     setNewCustomKey('');
   }
 
+  /* ─── Bundle / Kit components ─────────────────────────────────── */
+
+  const productsById = useMemo(
+    () => new Map((allProducts ?? []).map((p) => [p.id, p])),
+    [allProducts],
+  );
+
+  const eligibleBundleComponents = useMemo(() => {
+    const added = new Set(bundleItems.map((b) => b.componentProductId));
+    return (allProducts ?? []).filter((p) => (
+      p.id !== activeProductId
+      && p.productType !== 'service'
+      && !added.has(p.id)
+    ));
+  }, [allProducts, activeProductId, bundleItems]);
+
+  const bundleSummary = useMemo(
+    () => computeBundleSummary(bundleItems, productsById),
+    [bundleItems, productsById],
+  );
+
+  function addBundleComponent(productId) {
+    if (!productId) return;
+    const comp = productsById.get(productId);
+    if (!comp) return;
+    setBundleItems((prev) => {
+      if (prev.some((r) => r.componentProductId === productId)) return prev;
+      return [
+        ...prev,
+        {
+          componentProductId: comp.id,
+          componentSku: comp.sku,
+          componentName: comp.name || comp.sku,
+          componentStockQty: comp.stockQty ?? 0,
+          componentPriceRetail: comp.priceRetail ?? 0,
+          componentPriceWholesale: comp.priceWholesale ?? 0,
+          qtyPerBundle: 1,
+          slotName: '',
+          isDefault: false,
+        },
+      ];
+    });
+  }
+
+  function updateBundleRow(componentProductId, patch) {
+    setBundleItems((prev) => prev.map((r) => (
+      r.componentProductId === componentProductId ? { ...r, ...patch } : r
+    )));
+  }
+
+  function removeBundleRow(componentProductId) {
+    setBundleItems((prev) => prev.filter((r) => r.componentProductId !== componentProductId));
+  }
+
+  function addBundleComponentsByCategory() {
+    if (!bulkBundleCatId) return;
+    const catIds = getDescendantIds(categories, bulkBundleCatId);
+    const matches = eligibleBundleComponents.filter((p) => p.categoryId && catIds.has(p.categoryId));
+    if (matches.length === 0) {
+      addToast('No eligible physical products left to add in that category.', 'info');
+      return;
+    }
+    const cleanSlot = bulkBundleSlot.trim();
+    setBundleItems((prev) => {
+      const existingIds = new Set(prev.map((r) => r.componentProductId));
+      const addedRows = matches
+        .filter((comp) => !existingIds.has(comp.id))
+        .map((comp) => ({
+          componentProductId: comp.id,
+          componentSku: comp.sku,
+          componentName: comp.name || comp.sku,
+          componentStockQty: comp.stockQty ?? 0,
+          componentPriceRetail: comp.priceRetail ?? 0,
+          componentPriceWholesale: comp.priceWholesale ?? 0,
+          qtyPerBundle: 1,
+          slotName: cleanSlot,
+          isDefault: false,
+        }));
+      return [...prev, ...addedRows];
+    });
+    const catObj = flatCategories.find((c) => c.id === bulkBundleCatId);
+    const catName = catObj?.name || 'selected category';
+    const slotNote = cleanSlot ? ` (slot: ${cleanSlot})` : '';
+    setBulkBundleCatId('');
+    addToast(`Added ${matches.length} item${matches.length === 1 ? '' : 's'} from ${catName}${slotNote}`, 'success');
+  }
+
   const TABS = [
     ['details', 'Details'],
+    ...(form.productType === 'bundle' ? [['bundle', 'Bundle / Kit']] : []),
     ['pricing', 'Pricing'],
     ['logistics', 'Logistics'],
     ['images', 'Images'],
     ['barcodes', 'Barcodes'],
+    ...(!isCreate && activeProductId ? [['labels', 'Labels']] : []),
     ['custom', 'Custom fields'],
   ];
+  const effectiveTab = (tab === 'bundle' && form.productType !== 'bundle')
+    || (tab === 'labels' && (isCreate || !activeProductId))
+    ? 'details'
+    : tab;
+
+  async function handlePinLabelTemplate(nextTemplateId) {
+    if (!activeProductId || isCreate) return;
+    const val = nextTemplateId || null;
+    const gen = selectionGen.current;
+    setForm((f) => ({ ...f, defaultLabelTemplateId: val }));
+    try {
+      const updated = await updateProduct(activeProductId, {
+        defaultLabelTemplateId: val,
+        expectedUpdatedAt: lastSavedUpdatedAt.current,
+      });
+      if (gen === selectionGen.current) {
+        noteSaved(gen, activeProductId, updated?.updatedAt);
+        if (baselineRef.current) {
+          const prev = JSON.parse(baselineRef.current);
+          baselineRef.current = JSON.stringify({ ...prev, defaultLabelTemplateId: val });
+        }
+        setSaveState('saved');
+        setSavedAt(Date.now());
+        addToast(val ? 'Default label template saved for this product' : 'Default label template cleared', 'success');
+      }
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  }
   const pageTitle = isCreate ? 'New product' : (form.name?.trim() || form.sku?.trim() || 'Product');
   // 0.1.129: deliberate save — "Unsaved changes" while the form differs from
   // the last saved/loaded snapshot (a new product: once anything is typed).
+  const bundleDirty = bundleSignature(bundleItems) !== bundleBaselineRef.current;
   const dirty = isCreate
-    ? newProductDraftHasContent(form)
-    : baselineRef.current != null && JSON.stringify(form) !== baselineRef.current;
+    ? (newProductDraftHasContent(form) || bundleItems.length > 0)
+    : ((baselineRef.current != null && JSON.stringify(form) !== baselineRef.current) || bundleDirty);
   const customEntries = Object.entries(form.customFields ?? {});
 
   if (isEmpty) {
@@ -1549,9 +1858,6 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                 ) : null}
               </div>
             ) : null}
-            {!isCreate ? (
-              <Button onClick={handleProcess} title="Choose where to process this product: Image Workspace, AI Studio, Overlay or Social post">Process →</Button>
-            ) : null}
             <Button onClick={onClose}>{isCreate ? 'Cancel' : 'Close'}</Button>
             <Button variant="primary" disabled={!skuValid || saving} onClick={handleSave}>
               {saving ? 'Saving…' : isCreate ? 'Create' : 'Save'}
@@ -1566,20 +1872,44 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
             key={key}
             type="button"
             role="tab"
-            aria-selected={tab === key}
-            className={`product-editor__tab${tab === key ? ' is-active' : ''}`}
+            aria-selected={effectiveTab === key}
+            className={`product-editor__tab${effectiveTab === key ? ' is-active' : ''}`}
             onClick={() => setTab(key)}
           >
             {label}
+            {key === 'bundle' && bundleItems.length > 0 ? <span className="product-editor__tab-count">{bundleItems.length}</span> : null}
             {key === 'images' && images.length > 0 ? <span className="product-editor__tab-count">{images.length}</span> : null}
+            {key === 'labels' && labelHistoryCount > 0 ? <span className="product-editor__tab-count">{labelHistoryCount}</span> : null}
           </button>
         ))}
       </div>
 
       <div className="product-editor__body">
-        <div hidden={tab !== 'details'}>
+        <div hidden={effectiveTab !== 'details'}>
           <div className="form-grid product-editor__grid">
-            <Field label="SKU" required error={skuError} span="full">
+            <Field
+              label="Product Type"
+              span="full"
+              hint={PRODUCT_TYPE_OPTIONS.find((o) => o.value === (form.productType || 'goods'))?.hint}
+            >
+              <div className="segments" role="group" aria-label="Product type" style={{ alignSelf: 'flex-start' }}>
+                {PRODUCT_TYPE_OPTIONS.map((opt) => {
+                  const active = (form.productType || 'goods') === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`segment${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => setForm((f) => ({ ...f, productType: opt.value }))}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <Field label="SKU" required error={skuError}>
               {({ id }) => (
                 <Input
                   id={id}
@@ -1592,27 +1922,49 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
               )}
             </Field>
 
+            <Field label="Secondary Item Code" hint="Optional alt SKU / supplier code">
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={form.secondaryCode}
+                  onChange={setField('secondaryCode')}
+                  placeholder="e.g. FD22-R11SS"
+                />
+              )}
+            </Field>
+
             <Field label="Name">
               {({ id }) => <Input id={id} value={form.name} onChange={setField('name')} />}
             </Field>
 
             <Field label="Status">
               {({ id }) => (
-                <Select id={id} value={form.status} onChange={setField('status')}>
-                  {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </Select>
+                <SearchableSelect
+                  id={id}
+                  value={form.status}
+                  options={STATUS_OPTIONS}
+                  getLabel={(o) => o.label}
+                  getValue={(o) => o.value}
+                  onChange={(v) => setForm((f) => ({ ...f, status: v || 'active' }))}
+                  placeholder="Pick a status"
+                />
               )}
             </Field>
 
             <Field label="Brand">
               {({ id }) => inlineCreateField('brand') ?? (
                 <div className="field__row">
-                  <Select id={id} value={form.brandId} onChange={setField('brandId')}>
-                    <option value="">— Unassigned —</option>
-                    {brands.map((b) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </Select>
+                  <SearchableSelect
+                    id={id}
+                    value={form.brandId || ''}
+                    options={brands}
+                    getLabel={(b) => b.name}
+                    getValue={(b) => b.id}
+                    onChange={(v) => setForm((f) => ({ ...f, brandId: v }))}
+                    emptyLabel="— Unassigned —"
+                    emptyValue=""
+                    placeholder="Pick a brand"
+                  />
                   <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'brand', name: '' })} title="Create new brand" aria-label="Create new brand">
                     +
                   </button>
@@ -1626,12 +1978,14 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                   <SearchableSelect
                     id={id}
                     value={form.categoryId || ''}
-                    options={categories}
-                    getLabel={(c) => c.name}
+                    options={flatCategories}
+                    getLabel={(c) => c.pathLabel}
                     getValue={(c) => c.id}
-                    getSecondary={(c) => c.productCount != null
-                      ? `${c.productCount} product${c.productCount === 1 ? '' : 's'}`
-                      : null}
+                    getSearchText={(c) => `${c.pathLabel} ${c.name}`}
+                    getSecondary={(c) => {
+                      const count = c.hasChildren ? c.totalProductCount : (c.productCount ?? 0);
+                      return `${count} product${count === 1 ? '' : 's'}${c.hasChildren ? ' total' : ''}`;
+                    }}
                     onChange={(v) => setForm((f) => ({ ...f, categoryId: v }))}
                     emptyLabel="— Uncategorized —"
                     emptyValue=""
@@ -1687,7 +2041,324 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
           </div>
         </div>
 
-        <div hidden={tab !== 'pricing'}>
+        {form.productType === 'bundle' ? (
+          <div hidden={effectiveTab !== 'bundle'}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div
+                className="dash-panel"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'row',
+                  minHeight: 0,
+                  flexWrap: 'wrap',
+                  gap: 20,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 16px',
+                }}
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Live Buildable Sets</div>
+                    <div style={{ fontSize: 20, fontWeight: 700, marginTop: 2 }}>
+                      {bundleSummary.buildableSets.toLocaleString()} {bundleSummary.buildableSets === 1 ? 'set' : 'sets'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Estimated Component Cost</div>
+                    <div style={{ fontSize: 20, fontWeight: 700, marginTop: 2 }}>
+                      ${bundleSummary.wholesaleTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {bundleSummary.retailTotal > 0 && Math.abs(bundleSummary.retailTotal - bundleSummary.wholesaleTotal) > 0.005 ? (
+                        <span className="muted" style={{ fontSize: 12, fontWeight: 400, marginLeft: 8 }}>
+                          (Retail: ${bundleSummary.retailTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Composition</div>
+                    <div style={{ fontSize: 13, marginTop: 4 }}>
+                      {bundleSummary.fixedCount} fixed{bundleSummary.slotCount > 0 ? ` · ${bundleSummary.slotCount} choice slot${bundleSummary.slotCount === 1 ? '' : 's'}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <Badge tone={bundleSummary.buildableSets > 0 ? 'emerald' : 'amber'}>
+                  {bundleItems.length === 0 ? 'No components yet' : bundleSummary.buildableSets > 0 ? 'In stock' : 'Out of stock'}
+                </Badge>
+              </div>
+
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  background: 'var(--c-hover-bg, rgba(148, 163, 184, 0.08))',
+                  border: '1px solid var(--c-border)',
+                  fontSize: 12,
+                  lineHeight: 1.5,
+                }}
+              >
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>How Bundle / Kit Options Work (Fixed vs. Swappable Choice)</div>
+                <div className="muted">
+                  • <strong>Fixed</strong>: Always included in every kit sold (stock is deducted automatically).<br />
+                  • <strong>Choice (Group Label)</strong>: Give alternative parts the <strong>exact same label</strong> (for example <code style={{ fontSize: 11 }}>Outlet</code> or <code style={{ fontSize: 11 }}>Tile Finish</code>). On Invoices &amp; Quotations, they combine into one swappable dropdown — and that label is printed on the invoice, so rename &ldquo;Option 1&rdquo; to something clear for your customer.
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field__label">Add component product</span>
+                <ProductPicker
+                  products={eligibleBundleComponents}
+                  value=""
+                  onChange={addBundleComponent}
+                  placeholder="Search & add a component product by SKU, name, or barcode…"
+                  showInStockToggle={false}
+                />
+              </div>
+
+              <div className="field">
+                <span className="field__label">Or add all products from a Category / Sub-category</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 200px', minWidth: 180 }}>
+                    <SearchableSelect
+                      value={bulkBundleCatId}
+                      options={flatCategories}
+                      getLabel={(c) => c.pathLabel}
+                      getValue={(c) => c.id}
+                      getSearchText={(c) => `${c.pathLabel} ${c.name}`}
+                      getSecondary={(c) => {
+                        const count = c.hasChildren ? c.totalProductCount : (c.productCount ?? 0);
+                        return `${count} product${count === 1 ? '' : 's'}${c.hasChildren ? ' total' : ''}`;
+                      }}
+                      onChange={(v) => setBulkBundleCatId(v || '')}
+                      emptyLabel="— Pick a category —"
+                      emptyValue=""
+                      placeholder="Pick a category or sub-category…"
+                    />
+                  </div>
+                  <div style={{ flex: '0 1 185px', minWidth: 150 }}>
+                    <Input
+                      value={bulkBundleSlot}
+                      onChange={(e) => setBulkBundleSlot(e.target.value)}
+                      placeholder="Group label (optional)"
+                      aria-label="Choice group label for added category products"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={addBundleComponentsByCategory}
+                    disabled={!bulkBundleCatId}
+                  >
+                    + Add Category
+                  </Button>
+                </div>
+              </div>
+
+              {bundleItems.length === 0 ? (
+                <div className="muted" style={{ padding: '20px 16px', textAlign: 'center', border: '1px dashed var(--line)', borderRadius: 8 }}>
+                  No components added yet. Pick 2 or more products above to build this Bundle / Kit.
+                </div>
+              ) : (
+                <div className="lib-table-wrap">
+                  <datalist id="bundle-slot-suggestions">
+                    {Array.from(new Set(bundleItems.map((b) => String(b.slotName || '').trim()).filter(Boolean))).map((s) => (
+                      <option key={s} value={s} />
+                    ))}
+                  </datalist>
+                  <table className="lib-table">
+                    <thead>
+                      <tr>
+                        <th>Component</th>
+                        <th style={{ width: 96 }}>Stock</th>
+                        <th style={{ width: 105 }}>Qty per Set</th>
+                        <th style={{ width: 320 }}>Included Mode &amp; Choice Group</th>
+                        <th style={{ width: 44 }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bundleItems.map((row) => {
+                        const live = productsById.get(row.componentProductId);
+                        const sku = live?.sku ?? row.componentSku ?? '';
+                        const name = live?.name ?? row.componentName ?? sku;
+                        const stock = Number(live?.stockQty ?? row.componentStockQty ?? 0) || 0;
+                        const existingSlots = Array.from(
+                          new Set(bundleItems.map((b) => String(b.slotName || '').trim()).filter(Boolean)),
+                        );
+                        const isChoice = Boolean(String(row.slotName || '').trim()) || choiceModeIds.has(row.componentProductId);
+                        return (
+                          <tr key={row.componentProductId}>
+                            <td>
+                              <div style={{ fontWeight: 500 }}>{name || sku}</div>
+                              {sku && name !== sku ? <div className="muted" style={{ fontSize: 12 }}>{sku}</div> : null}
+                            </td>
+                            <td>
+                              <Badge tone={stock > 0 ? 'emerald' : 'amber'}>
+                                {stock.toLocaleString()}
+                              </Badge>
+                            </td>
+                            <td>
+                              <Input
+                                type="number"
+                                min="0.01"
+                                step="1"
+                                aria-label={`Quantity per set for ${name || sku}`}
+                                value={row.qtyPerBundle}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  updateBundleRow(row.componentProductId, {
+                                    qtyPerBundle: raw === '' ? '' : Math.max(0.01, Number(raw) || 1),
+                                  });
+                                }}
+                                onBlur={() => {
+                                  if (!row.qtyPerBundle || Number(row.qtyPerBundle) <= 0) {
+                                    updateBundleRow(row.componentProductId, { qtyPerBundle: 1 });
+                                  }
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div className="segments" style={{ flexShrink: 0 }} role="group" aria-label={`Slot type for ${name || sku}`}>
+                                  <button
+                                    type="button"
+                                    className={`segment${!isChoice ? ' is-active' : ''}`}
+                                    aria-pressed={!isChoice}
+                                    onClick={() => {
+                                      setChoiceModeIds((prev) => {
+                                        const next = new Set(prev);
+                                        next.delete(row.componentProductId);
+                                        return next;
+                                      });
+                                      updateBundleRow(row.componentProductId, { slotName: '' });
+                                    }}
+                                  >
+                                    Fixed
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`segment${isChoice ? ' is-active' : ''}`}
+                                    aria-pressed={isChoice}
+                                    onClick={() => {
+                                      setChoiceModeIds((prev) => {
+                                        const next = new Set(prev);
+                                        next.add(row.componentProductId);
+                                        return next;
+                                      });
+                                      if (!String(row.slotName || '').trim()) {
+                                        updateBundleRow(row.componentProductId, {
+                                          slotName: existingSlots[0] || 'Option 1',
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    Choice
+                                  </button>
+                                </div>
+                                {isChoice ? (
+                                  <Input
+                                    list="bundle-slot-suggestions"
+                                    value={row.slotName ?? ''}
+                                    aria-label={`Choice group label for ${name || sku}`}
+                                    placeholder="Group label (e.g. Outlet, Color)"
+                                    onChange={(e) => updateBundleRow(row.componentProductId, { slotName: e.target.value })}
+                                    onBlur={() => {
+                                      const cleaned = String(row.slotName ?? '').trim();
+                                      if (!cleaned) {
+                                        setChoiceModeIds((prev) => {
+                                          const next = new Set(prev);
+                                          next.delete(row.componentProductId);
+                                          return next;
+                                        });
+                                        updateBundleRow(row.componentProductId, { slotName: '' });
+                                      }
+                                    }}
+                                    style={{ minWidth: 0, flex: 1 }}
+                                  />
+                                ) : (
+                                  <span className="muted" style={{ fontSize: 12 }}>Always included</span>
+                                )}
+                              </div>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Remove ${name || sku}`}
+                                title="Remove component"
+                                onClick={() => removeBundleRow(row.componentProductId)}
+                              >
+                                ×
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {bundleItems.length > 0 ? (() => {
+                const fixedRows = [];
+                const choiceGroups = new Map();
+                for (const row of bundleItems) {
+                  const slot = String(row.slotName || '').trim();
+                  const live = productsById.get(row.componentProductId);
+                  const label = live?.name || row.componentName || live?.sku || row.componentSku || 'Item';
+                  const qty = Number(row.qtyPerBundle) || 1;
+                  if (!slot) {
+                    fixedRows.push({ key: row.componentProductId, qty, label });
+                  } else {
+                    if (!choiceGroups.has(slot)) choiceGroups.set(slot, []);
+                    choiceGroups.get(slot).push({ qty, label });
+                  }
+                }
+                return (
+                  <div
+                    style={{
+                      border: '1px solid var(--c-border)',
+                      borderRadius: 8,
+                      padding: '10px 14px',
+                      background: 'var(--c-surface)',
+                    }}
+                  >
+                    <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+                      Live Invoice &amp; Cashier Preview (Shown on Sales &amp; Printout)
+                    </div>
+                    <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                      <span>{form.name || form.sku || 'This Bundle / Kit'}</span>
+                      <Badge tone="sky">KIT</Badge>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 14, fontSize: 12 }}>
+                      {fixedRows.map((f) => (
+                        <div key={f.key}>
+                          <span className="muted">↳</span> <strong>{f.qty} ×</strong> {f.label} <span className="muted">(Fixed — always included)</span>
+                        </div>
+                      ))}
+                      {Array.from(choiceGroups.entries()).map(([slot, opts]) => {
+                        const previewNames = opts.slice(0, 3).map((o) => o.label).join(', ');
+                        const moreCount = opts.length - 3;
+                        return (
+                          <div key={slot} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className="muted">↳ {slot}:</span>
+                            <Badge tone={opts.length >= 2 ? 'emerald' : 'amber'}>
+                              {opts.length >= 2 ? `Dropdown · Pick 1 of ${opts.length}` : 'Only 1 option — add another with this label to swap'}
+                            </Badge>
+                            <span className="muted">
+                              ({previewNames}{moreCount > 0 ? `, +${moreCount} more` : ''})
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })() : null}
+            </div>
+          </div>
+        ) : null}
+
+        <div hidden={effectiveTab !== 'pricing'}>
           <div className="form-grid product-editor__grid">
             <Field label="Retail price">
               {({ id }) => (
@@ -1760,99 +2431,103 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
           </div>
         </div>
 
-        <div hidden={tab !== 'logistics'}>
-          <div className="form-grid product-editor__grid">
-            <Field label="Country of origin">
-              {({ id }) => pickList(id, {
-                kind: 'country',
-                value: form.countryOfOrigin,
-                onPick: (v) => setForm((f) => ({ ...f, countryOfOrigin: v })),
-                emptyLabel: '— None —',
-                placeholder: 'Pick a country',
-              })}
-            </Field>
+        <div hidden={effectiveTab !== 'logistics'}>
+          {form.productType === 'service' ? (
+            <div className="settings-note" role="note">
+              <strong>Services do not track physical inventory.</strong> Stock levels, carton dimensions, and reorder points are not used for service items.
+            </div>
+          ) : (
+            <div className="form-grid product-editor__grid">
+              <Field label="Country of origin">
+                {({ id }) => pickList(id, {
+                  kind: 'country',
+                  value: form.countryOfOrigin,
+                  onPick: (v) => setForm((f) => ({ ...f, countryOfOrigin: v })),
+                  emptyLabel: '— None —',
+                  placeholder: 'Pick a country',
+                })}
+              </Field>
 
-            <Field label="Expiry date">
-              {({ id }) => <Input id={id} type="date" value={form.expiryDate} onChange={setField('expiryDate')} />}
-            </Field>
+              <Field label="Expiry date">
+                {({ id }) => <Input id={id} type="date" value={form.expiryDate} onChange={setField('expiryDate')} />}
+              </Field>
 
-            <Field label="Default supplier">
-              {({ id }) => inlineCreateField('supplier') ?? (
-                <div className="field__row">
-                  <SearchableSelect
-                    id={id}
-                    value={form.supplierId || ''}
-                    options={suppliers}
-                    getLabel={(s) => s.name}
-                    getValue={(s) => s.id}
-                    getSecondary={(s) => (s.status === 'archived' ? 'archived' : null)}
-                    onChange={(v) => setForm((f) => ({ ...f, supplierId: v }))}
-                    emptyLabel="— none —"
-                    emptyValue=""
-                    placeholder="Pick a supplier"
-                  />
-                  <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'supplier', name: '' })} title="Create new supplier" aria-label="Create new supplier">
-                    +
-                  </button>
-                </div>
+              <Field label="Default supplier">
+                {({ id }) => inlineCreateField('supplier') ?? (
+                  <div className="field__row">
+                    <SearchableSelect
+                      id={id}
+                      value={form.supplierId || ''}
+                      options={suppliers}
+                      getLabel={(s) => s.name}
+                      getValue={(s) => s.id}
+                      getSecondary={(s) => (s.status === 'archived' ? 'archived' : null)}
+                      onChange={(v) => setForm((f) => ({ ...f, supplierId: v }))}
+                      emptyLabel="— none —"
+                      emptyValue=""
+                      placeholder="Pick a supplier"
+                    />
+                    <button type="button" className="field__inline-btn" onClick={() => setInlineCreate({ kind: 'supplier', name: '' })} title="Create new supplier" aria-label="Create new supplier">
+                      +
+                    </button>
+                  </div>
+                )}
+              </Field>
+
+              <Field label="Supplier SKU" hint="The supplier's own item code">
+                {({ id }) => <Input id={id} value={form.supplierSku} onChange={setField('supplierSku')} />}
+              </Field>
+
+              <Field label="HS code" hint="Customs tariff code">
+                {({ id }) => <Input id={id} value={form.hsCode} onChange={setField('hsCode')} placeholder="e.g. 6907.21" />}
+              </Field>
+
+              <Field label="Units per carton">
+                {({ id }) => <Input id={id} {...numberField({ step: 1, min: 0, allowDecimal: false })} value={form.cartonQty} onChange={setField('cartonQty')} />}
+              </Field>
+
+              <Field label="Carton W (cm)">
+                {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonWCm} onChange={setField('cartonWCm')} />}
+              </Field>
+
+              <Field label="Carton H (cm)">
+                {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonHCm} onChange={setField('cartonHCm')} />}
+              </Field>
+
+              <Field label="Carton D (cm)">
+                {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonDCm} onChange={setField('cartonDCm')} />}
+              </Field>
+
+              <Field label="Weight per unit (kg)">
+                {({ id }) => <Input id={id} {...numberField({ step: 0.001, min: 0 })} value={form.weightPerUnitKg} onChange={setField('weightPerUnitKg')} />}
+              </Field>
+
+              <Field label="Reorder point">
+                {({ id }) => <Input id={id} value={form.reorderPoint} onChange={setField('reorderPoint')} />}
+              </Field>
+
+              <Field label="Reorder quantity">
+                {({ id }) => <Input id={id} value={form.reorderQuantity} onChange={setField('reorderQuantity')} />}
+              </Field>
+
+              {form.productType === 'bundle' ? (
+                <Field label="Stock on hand" hint="Calculated live from component stock in the Bundle / Kit tab.">
+                  <Input value={`${bundleSummary.buildableSets.toLocaleString()} buildable sets`} disabled />
+                </Field>
+              ) : (
+                <Field label="Stock on hand" hint="How many you have now. Leave blank if you don't count it.">
+                  {({ id }) => <Input id={id} {...numberField({ step: 1, min: 0 })} value={form.stockQty} onChange={setField('stockQty')} placeholder="e.g. 24" />}
+                </Field>
               )}
-            </Field>
 
-            <Field label="Supplier SKU" hint="The supplier's own item code">
-              {({ id }) => <Input id={id} value={form.supplierSku} onChange={setField('supplierSku')} />}
-            </Field>
-
-            <Field label="HS code" hint="Customs tariff code">
-              {({ id }) => <Input id={id} value={form.hsCode} onChange={setField('hsCode')} placeholder="e.g. 6907.21" />}
-            </Field>
-
-            <Field label="Units per carton">
-              {({ id }) => <Input id={id} {...numberField({ step: 1, min: 0, allowDecimal: false })} value={form.cartonQty} onChange={setField('cartonQty')} />}
-            </Field>
-
-            <Field label="Carton W (cm)">
-              {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonWCm} onChange={setField('cartonWCm')} />}
-            </Field>
-
-            <Field label="Carton H (cm)">
-              {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonHCm} onChange={setField('cartonHCm')} />}
-            </Field>
-
-            <Field label="Carton D (cm)">
-              {({ id }) => <Input id={id} {...numberField({ step: 0.1, min: 0 })} value={form.cartonDCm} onChange={setField('cartonDCm')} />}
-            </Field>
-
-            <Field label="Weight per unit (kg)">
-              {({ id }) => <Input id={id} {...numberField({ step: 0.001, min: 0 })} value={form.weightPerUnitKg} onChange={setField('weightPerUnitKg')} />}
-            </Field>
-
-            <Field label="Reorder point">
-              {({ id }) => <Input id={id} value={form.reorderPoint} onChange={setField('reorderPoint')} />}
-            </Field>
-
-            <Field label="Reorder quantity">
-              {({ id }) => <Input id={id} value={form.reorderQuantity} onChange={setField('reorderQuantity')} />}
-            </Field>
-
-            <Field label="Stock on hand" hint="How many you have now. Leave blank if you don't count it.">
-              {({ id }) => <Input id={id} {...numberField({ step: 1, min: 0 })} value={form.stockQty} onChange={setField('stockQty')} placeholder="e.g. 24" />}
-            </Field>
-
-            <Field label="Variant attributes">
-              {({ id }) => <Input id={id} value={form.variantAttributes} onChange={setField('variantAttributes')} placeholder="Color: Red, Size: M" />}
-            </Field>
-
-            <label className="field field--full">
-              <span className="field__label">Inventory</span>
-              <span className="field__row">
-                <input type="checkbox" checked={form.trackInventory} onChange={(e) => setForm((f) => ({ ...f, trackInventory: e.target.checked }))} />
-                Track inventory for this product
-              </span>
-            </label>
-          </div>
+              <Field label="Variant attributes">
+                {({ id }) => <Input id={id} value={form.variantAttributes} onChange={setField('variantAttributes')} placeholder="Color: Red, Size: M" />}
+              </Field>
+            </div>
+          )}
         </div>
 
-        <div hidden={tab !== 'images'}>
+        <div hidden={effectiveTab !== 'images'}>
           <div className="product-editor__images">
             <div className="image-grid__header">
               <span className="field__label">
@@ -1915,6 +2590,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
                   ) : null}
                 </div>
               ) : null}
+              <Button onClick={handleProcess} disabled={!activeProductId} title="Open this product in Image Workspace, AI Studio, or Overlay Studio">
+                Open in Studio…
+              </Button>
               <Button onClick={handleAddImage} disabled={!activeProductId || images.length >= MAX_IMAGES || importingImages}>
                 {importingImages ? 'Adding…' : '+ Add image'}
               </Button>
@@ -1980,9 +2658,9 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
           </div>
         </div>
 
-        <div hidden={tab !== 'barcodes'}>
+        <div hidden={effectiveTab !== 'barcodes'}>
           <div className="form-grid product-editor__grid">
-            <Field label="Barcode" hint={barcodeHint()}>
+            <Field label="Barcode" hint={barcodeConflict() ? undefined : barcodeHint()} error={barcodeConflict() ? barcodeHint() : undefined}>
               {({ id }) => <Input id={id} value={form.barcode} onChange={setField('barcode')} inputMode="numeric" />}
             </Field>
 
@@ -2039,7 +2717,21 @@ export const ProductForm = memo(function ProductForm({ product, visible = true, 
           </div>
         </div>
 
-        <div hidden={tab !== 'custom'}>
+        {!isCreate && activeProductId ? (
+          <div hidden={effectiveTab !== 'labels'}>
+            <ProductLabelsTab
+              productId={activeProductId}
+              companyId={activeCompanyId}
+              productSnapshot={product}
+              brand={brands.find((b) => b.id === (form.brandId || product?.brandId)) || null}
+              defaultTemplateId={form.defaultLabelTemplateId || null}
+              onPinDefaultTemplate={handlePinLabelTemplate}
+              onHistoryCountChange={setLabelHistoryCount}
+            />
+          </div>
+        ) : null}
+
+        <div hidden={effectiveTab !== 'custom'}>
           <div className="product-editor__custom">
             <p className="field__hint">
               Free-form fields stored per product and included in the export workbook. Add any name and value.

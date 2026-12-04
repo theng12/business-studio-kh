@@ -22,6 +22,14 @@ function productRows(ids) {
 
 function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActiveCompany }) {
   expose('labels:listTemplates', ({ companyId } = {}) => templates.ensureStarters(companyId));
+  expose('labels:listStarters', () => templates.listStarters());
+  expose('labels:createFromStarter', ({ companyId, starterId, brandId } = {}) => {
+    const cid = companyId || companies.getActiveId();
+    const created = templates.createFromStarter(cid, starterId, { brandId: brandId || null });
+    const list = Array.isArray(created) ? created : [created];
+    for (const row of list) emitCatalogChange('labels', 'create', row.id);
+    return created;
+  });
   expose('labels:getTemplate', ({ id } = {}) => assertEntityInActiveCompany(templates.get(id), 'Label template'));
   expose('labels:createTemplate', (input = {}) => {
     const row = templates.create(input); emitCatalogChange('labels', 'create', row.id); return row;
@@ -75,6 +83,12 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
   exposeLocal('labels:importAsset', async ({ sourcePath, name } = {}) => imageManager.importAsset('labels', sourcePath, name || 'label-art'));
   exposeLocal('labels:listPrinters', () => renderer.listPrinters());
   expose('labels:listRuns', ({ companyId, limit } = {}) => runs.list(companyId, limit));
+  expose('labels:listForProduct', ({ productId, limit } = {}) => {
+    const product = productsDb.get(productId);
+    assertEntityInActiveCompany(product, 'Product');
+    return runs.listForProduct(productId, limit);
+  });
+  expose('labels:countsByProduct', ({ companyId } = {}) => runs.countsByProduct(companyId || companies.getActiveId()));
   expose('labels:deleteRun', ({ id } = {}) => { const removed = runs.remove(id); emitCatalogChange('labels', 'run-delete', id); return removed; });
   exposeLocal('labels:openOutput', async ({ outputPath } = {}) => {
     if (!outputPath || typeof outputPath !== 'string') throw new Error('Output path required');
@@ -99,13 +113,15 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
    */
 
   /** The label document for a batch, for a caller that will render it itself. */
-  expose('labels:buildDocument', async ({ companyId, templateId, productIds, layout = {}, perProduct = false } = {}) => {
+  expose('labels:buildDocument', async ({ companyId, templateId, productIds, layout = {}, perProduct = false, brandAutoMatch = false } = {}) => {
     const template = templates.get(templateId);
     if (!template) throw new Error('Label template not found');
     assertEntityInActiveCompany(template, 'Label template');
     const products = productRows(productIds);
     if (!products.length) throw new Error('Select at least one product');
-    const brands = brandsDb.list(companyId);
+    const cid = companyId || template.companyId;
+    const brands = brandsDb.list(cid);
+    const brandTemplates = brandAutoMatch ? templates.list(cid) : [];
     // The caller needs the physical size to size its render window, and the
     // template name for the output filename — both travel with the document so a
     // client does not have to ask twice.
@@ -124,14 +140,14 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
           productId: product.id,
           sku: product.sku || product.name || product.id,
           html: await labelsDocument({
-            template, products: [product], brands, layout: { ...layout, mode: 'single' },
+            template, products: [product], brands, brandTemplates, brandAutoMatch, layout: { ...layout, mode: 'single' },
           }),
         });
       }
       return { documents, ...meta };
     }
 
-    return { html: await labelsDocument({ template, products, brands, layout }),
+    return { html: await labelsDocument({ template, products, brands, brandTemplates, brandAutoMatch, layout }),
       products: products.map((product) => ({ productId: product.id, sku: product.sku })), ...meta };
   });
 
@@ -188,20 +204,22 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
     }
   });
 
-  exposeLocal('labels:generate', async ({ companyId, templateId, productIds, outputFolder, format = 'pdf', layout = {} } = {}) => {
+  exposeLocal('labels:generate', async ({ companyId, templateId, productIds, outputFolder, format = 'pdf', layout = {}, brandAutoMatch = false } = {}) => {
     const template = templates.get(templateId); if (!template) throw new Error('Label template not found');
     assertEntityInActiveCompany(template, 'Label template');
     const products = productRows(productIds); if (!products.length) throw new Error('Select at least one product');
     if (!outputFolder || typeof outputFolder !== 'string') throw new Error('Pick an output folder');
     await fs.promises.mkdir(outputFolder, { recursive: true });
-    const brands = brandsDb.list(companyId);
+    const cid = companyId || template.companyId;
+    const brands = brandsDb.list(cid);
+    const brandTemplates = brandAutoMatch ? templates.list(cid) : [];
     const opId = `label-${Date.now()}`;
     events.broadcast('progress:event', { id: opId, kind: 'labels', done: 0, total: products.length, phase: 'rendering', label: template.name });
     const made = [];
     let run;
     try {
       if (format === 'pdf') {
-        const html = await labelsDocument({ template, products, brands, layout });
+        const html = await labelsDocument({ template, products, brands, brandTemplates, brandAutoMatch, layout });
         // Khmer template names survive; readable date; never over an earlier file.
         // The name is claimed atomically at write time (unique), so two runs in
         // the same minute get `-2` instead of overwriting each other.
@@ -221,7 +239,7 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
         await renderer.toImages(products.length, async (i) => {
           const product = products[i];
           return {
-            html: await labelsDocument({ template, products: [product], brands, layout: { mode: 'single' } }),
+            html: await labelsDocument({ template, products: [product], brands, brandTemplates, brandAutoMatch, layout: { mode: 'single' } }),
             outputPath: path.join(outputFolder, `${slugifyUnicode(product.sku || product.name, 'label')}-${slugifyUnicode(template.name, 'label')}.${ext}`),
           };
         }, { format, width: Math.ceil(template.widthMm * scale), height: Math.ceil(template.heightMm * scale), quality: 92, dpi, zoomFactor: dpi / 96, unique: true }, (i, target) => {
@@ -230,14 +248,14 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
           events.broadcast('progress:event', { id: opId, kind: 'labels', done: i + 1, total: products.length, phase: 'rendering', label: product.sku || product.name });
         });
       }
-      run = runs.create({ companyId, templateId, templateName: template.name, format,
+      run = runs.create({ companyId: cid, templateId, templateName: template.name, format,
         layoutMode: layout.mode || 'single', productCount: products.length,
         outputPath: format === 'pdf' ? made[0] : outputFolder,
         // v0.1.22: which Mac wrote these files. The history lives here with the
         // data, but the files land on whichever Mac ran the job — so a reader on
         // the other Mac needs to be told where they are.
         // productIds: what Label History's "Run again" re-selects.
-        settings: { ...layout, productIds: products.map((p) => p.id), originHost: os.hostname() } });
+        settings: { ...layout, brandAutoMatch: !!brandAutoMatch, productIds: products.map((p) => p.id), originHost: os.hostname() } });
       runs.addItems(run.id, products.map((product, i) => ({ productId: product.id, sku: product.sku,
         filePath: format === 'pdf' ? made[0] : made[i], productSnapshot: product, templateSnapshot: template })));
       emitCatalogChange('labels', 'run', templateId);
@@ -247,15 +265,91 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
     }
   });
 
-  exposeLocal('labels:print', async ({ companyId, templateId, productIds, layout = {}, printOptions = {} } = {}) => {
+  exposeLocal('labels:print', async ({ companyId, templateId, productIds, layout = {}, printOptions = {}, brandAutoMatch = false } = {}) => {
     const template = templates.get(templateId); if (!template) throw new Error('Label template not found');
     assertEntityInActiveCompany(template, 'Label template');
     const products = productRows(productIds); if (!products.length) throw new Error('Select at least one product');
-    const html = await labelsDocument({ template, products, brands: brandsDb.list(companyId), layout });
+    const cid = companyId || template.companyId;
+    const brands = brandsDb.list(cid);
+    const brandTemplates = brandAutoMatch ? templates.list(cid) : [];
+    const html = await labelsDocument({ template, products, brands, brandTemplates, brandAutoMatch, layout });
     const result = await renderer.printHtml(html, printOptions);
-    runs.create({ companyId, templateId, templateName: template.name, format: 'print', layoutMode: layout.mode || 'single', productCount: products.length, settings: { layout, printOptions, productIds: products.map((p) => p.id), originHost: os.hostname() } });
+    const run = runs.create({ companyId: cid, templateId, templateName: template.name, format: 'print', layoutMode: layout.mode || 'single', productCount: products.length, settings: { layout, printOptions, brandAutoMatch: !!brandAutoMatch, productIds: products.map((p) => p.id), originHost: os.hostname() } });
+    runs.addItems(run.id, products.map((product) => ({ productId: product.id, sku: product.sku, filePath: null, productSnapshot: product, templateSnapshot: template })));
     emitCatalogChange('labels', 'run', templateId);
     return result;
+  });
+
+  exposeLocal('labels:savePdf', async ({ companyId, templateId, productIds, layout = {}, defaultFileName } = {}) => {
+    const template = templates.get(templateId); if (!template) throw new Error('Label template not found');
+    assertEntityInActiveCompany(template, 'Label template');
+    const products = productRows(productIds); if (!products.length) throw new Error('Select at least one product');
+    const { BrowserWindow, dialog } = require('electron');
+    const win = BrowserWindow.getFocusedWindow();
+    const suggested = defaultFileName || `${slugifyUnicode(products[0]?.sku || products[0]?.name || 'label', 'label')}-${slugifyUnicode(template.name, 'label')}.pdf`;
+    const dialogOpts = {
+      title: 'Save label as PDF',
+      defaultPath: suggested,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+    };
+    const picked = win ? await dialog.showSaveDialog(win, dialogOpts) : await dialog.showSaveDialog(dialogOpts);
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    const cid = companyId || template.companyId;
+    const html = await labelsDocument({ template, products, brands: brandsDb.list(cid), layout });
+    const target = await renderer.toPdf(html, picked.filePath, { orientation: layout.orientation, unique: false });
+    const run = runs.create({
+      companyId: cid,
+      templateId,
+      templateName: template.name,
+      format: 'pdf',
+      layoutMode: layout.mode || 'single',
+      productCount: products.length,
+      outputPath: target,
+      settings: { ...layout, productIds: products.map((item) => item.id), originHost: os.hostname() },
+    });
+    runs.addItems(run.id, products.map((product) => ({
+      productId: product.id, sku: product.sku, filePath: target, productSnapshot: product, templateSnapshot: template,
+    })));
+    emitCatalogChange('labels', 'run', templateId);
+    return { canceled: false, run, outputPath: target };
+  });
+
+  expose('labels:sendToTelegram', async ({ companyId, templateId, productIds, layout = {}, caption = '' } = {}) => {
+    const template = templates.get(templateId); if (!template) throw new Error('Label template not found');
+    assertEntityInActiveCompany(template, 'Label template');
+    const products = productRows(productIds); if (!products.length) throw new Error('Select at least one product');
+    const cid = companyId || template.companyId;
+    const ecom = require('../db/ecommerce');
+    const html = await labelsDocument({ template, products, brands: brandsDb.list(cid), layout });
+    const bytes = await renderer.toPdfBuffer(html, { orientation: layout.orientation });
+    const base = products.length === 1
+      ? `${slugifyUnicode(products[0].sku || products[0].name, 'label')}-${slugifyUnicode(template.name, 'label')}`
+      : outputBaseName(template.name, 'labels');
+    const fileName = `${base}.pdf`;
+    const defaultCaption = products.length === 1
+      ? `${products[0].sku || products[0].name || 'Product'} · ${template.name}`
+      : `${template.name} (${products.length} products)`;
+    const res = await ecom.sendTelegramDocument(cid, {
+      buffer: bytes,
+      fileName,
+      mime: 'application/pdf',
+      caption: caption || defaultCaption,
+    });
+    const run = runs.create({
+      companyId: cid,
+      templateId,
+      templateName: template.name,
+      format: 'telegram',
+      layoutMode: layout.mode || 'single',
+      productCount: products.length,
+      outputPath: null,
+      settings: { ...layout, fileName, productIds: products.map((item) => item.id), originHost: os.hostname() },
+    });
+    runs.addItems(run.id, products.map((product) => ({
+      productId: product.id, sku: product.sku, filePath: null, productSnapshot: product, templateSnapshot: template,
+    })));
+    emitCatalogChange('labels', 'run', templateId);
+    return { ...res, fileName, run };
   });
 }
 

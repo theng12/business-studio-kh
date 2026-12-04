@@ -25,10 +25,16 @@ export function createAiSlice(set, get) {
     // runner (promote does add + setMain).
     aiOptions: { size: 'auto', numImages: 1, autoAddToProduct: false, autoPromoteAsMain: false },
 
-    async refreshAiModels() {
+    async refreshAiModels({ forceRefresh = false } = {}) {
       if (!window.api) return;
-      try { set({ aiModels: await window.api.ai.listModels() }); }
-      catch (err) { get().addToast(err.message, 'error'); }
+      try {
+        const list = forceRefresh && window.api.ai.refreshModels
+          ? await window.api.ai.refreshModels()
+          : await window.api.ai.listModels();
+        set({ aiModels: list });
+      } catch (err) {
+        get().addToast(err.message, 'error');
+      }
     },
 
     async refreshAiPrompts() {

@@ -40,5 +40,12 @@ export function createProductOptionsSlice(set, get) {
       await get().refreshProductOptions();
       return created;
     },
+
+    async removeProductOption(id) {
+      if (!id) return null;
+      const removed = await window.api.productOptions.remove(id);
+      await get().refreshProductOptions();
+      return removed;
+    },
   };
 }

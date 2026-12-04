@@ -19,6 +19,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fetchWithTimeout, TIMEOUT_GENERATE, TIMEOUT_HEALTH } = require('../_fetchTimeouts');
 
+const id = 'openai';
+const label = 'OpenAI';
+const description = 'Official GPT Image models — accepts reference images for edits or text-to-image.';
+const configKey = 'openaiApiKey';
+const docsUrl = 'https://platform.openai.com/api-keys';
+const FALLBACK_MODELS = ['gpt-image-2'];
+
 const API_BASE = 'https://api.openai.com/v1';
 
 /**
@@ -224,6 +231,13 @@ async function generate(apiKey, { model, prompt, sourceImageAbs, options = {} } 
 }
 
 module.exports = {
+  id,
+  label,
+  description,
+  configKey,
+  docsUrl,
+  FALLBACK_MODELS,
+  fallbackModels: FALLBACK_MODELS,
   listModels,
   testConnection,
   generate,

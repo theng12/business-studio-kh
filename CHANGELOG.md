@@ -1,5 +1,15 @@
 # What's new
 
+## 0.1.131 — 2026-12-05
+
+- NEW — Full ERP suites for Selling (quotes, sales orders, invoices, returns, POS/kiosk checkout), Purchasing (suppliers, RFQs, purchase orders, goods receipts, supplier bills), Inventory (warehouses, stock movements, stocktakes, reorder points, landed cost), Customers & Loyalty (groups, ledger, loyalty tiers), and Double-Entry Accounting (chart of accounts, journal entries, fiscal periods, reconciliation, tax/P&L/balance-sheet reports), plus executive Overviews and consolidated sidebar navigation.
+- NEW — E-commerce & Channels: Bakong KHQR QR payload generation & verification, Telegram channel integration (Settings configuration plus direct Send to Telegram from Social Grid and Catalog), and an interactive Invoice & Document Designer.
+- NEW — Overlay Studio upgrades: live SVG/PNG element previews while editing and dragging (Canva-style smooth pointer dragging with alignment snaps), classic EAN-13/UPC-A/EAN-8/Code 128/QR/DataMatrix/ITF-14 barcode formats with visual styling presets and exact aspect/digit parity between browser canvas and server export.
+- NEW — Label Studio & Product Library tracking: 5 built-in packaging templates (70×50, 40×30, 80×20, 100×70, 100×100 mm), brand-aware template defaults and dynamic accent strips, product-to-label tracking tab with direct Generate & Print, on-the-spot printing, PDF export, and Telegram send, plus fixed left-aligned selection badge in Generate & Print.
+- NEW — Multi-provider AI Studio support (OpenAI, Gemini, Fal, Together, custom providers), hierarchical Category trees, Cost Calculator saved sheets, Product Bundles, Bulk Excel import, and Khmer/English workspace i18n and Business Mode presets.
+- FIX — Client mode IPC channel proxying for ERP modules, standardized in-app confirm modals across ERP screens, Social Grid swatch alignment polish, and barcode uniqueness validation.
+- Internal — Consolidated navigation tests, ERP unit suites, and brand-aware label/overlay parity tests.
+
 ## 0.1.130 — 2026-12-02
 
 - NEW — Images on a label have a fit mode (fill the box, fit inside it, or stretch), rotate in 90° steps, and say so when the photo is too small to print crisply at the size you gave it.

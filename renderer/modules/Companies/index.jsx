@@ -33,7 +33,7 @@ export function companyDeleteCopy(company) {
   };
 }
 
-export function Companies() {
+export function Companies({ embedded = false } = {}) {
   const companies = useAppStore((s) => s.companies);
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const createCompany = useAppStore((s) => s.createCompany);
@@ -98,7 +98,7 @@ export function Companies() {
   }
 
   return (
-    <div className="page">
+    <div className={embedded ? 'settings-page' : 'page'}>
       <PageHeader
         title="Company"
         subtitle="A company is a retailer or vendor. Each company has its own brands, products, and images — fully isolated."

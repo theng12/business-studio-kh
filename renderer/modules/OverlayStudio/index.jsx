@@ -25,6 +25,7 @@ import { NewTemplateModal } from './NewTemplateModal.jsx';
 export function OverlayStudio() {
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const addToast = useAppStore((s) => s.addToast);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
 
   // v0.1.19: "Watermark external photos" used to be hidden in client mode,
   // because the composing ran on the server while the file paths pointed at
@@ -109,7 +110,7 @@ export function OverlayStudio() {
     }
   }
 
-  const subtitleList = 'Reusable text + barcode + logo overlays you can apply to many products at once. Templates are shared across companies — design once, use everywhere.';
+  const subtitleList = 'Branded photo templates (logo, SKU, price, barcode, frame) you can apply to product photos in bulk or one by one.';
 
   if (editingId) {
     // The editor renders its own PageHeader: its save status and actions
@@ -133,9 +134,17 @@ export function OverlayStudio() {
         actions={
           <>
             {templates.length > 0 && (
-              <Button onClick={() => setExternalOpen(true)}>
-                Watermark external photos…
-              </Button>
+              <>
+                <Button
+                  onClick={() => setActiveModule('library')}
+                  title="Pick products in Product Library and apply an overlay template from Studio or Bulk Image operations"
+                >
+                  Apply to Products →
+                </Button>
+                <Button onClick={() => setExternalOpen(true)}>
+                  Watermark external photos…
+                </Button>
+              </>
             )}
             <Button variant="primary" onClick={() => setCreateOpen(true)}>
               + New template

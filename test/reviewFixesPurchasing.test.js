@@ -89,8 +89,8 @@ test('Cost Calculator offers "Save as retail price" only with products.edit', ()
 
   const src = read('renderer/modules/CostCalculator/index.jsx');
   assert.match(src, /const \{ canEditProducts \} = useCostingCaps\(\);/);
-  assert.match(src, /\{selectedProduct && canEditProducts \? \(\s*<div className="setting-control-row costcalc__save">/);
-  assert.match(src, /savingRetail \|\| !canEditProducts\) return;/, 'the handler refuses too');
+  assert.match(src, /\{selectedProduct && canEditProducts \? \(\s*<div style=/);
+  assert.match(src, /if \(!p \|\| !canEditProducts \|\| applyingPrice\) return;/, 'the handler refuses too');
 });
 
 /* ─── 17 ─────────────────────────────────────────────────────────── */

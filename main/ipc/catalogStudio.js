@@ -12,6 +12,7 @@ const { toPdf, toPdfBuffer } = require('../renderWindow');
 const { slugifyUnicode } = require('../util/slug');
 const { normalizeCatalogConfig, applyCatalogDesign, catalogPdfOptions } = require('../util/catalogModel');
 const events = require('../events');
+const ecom = require('../db/ecommerce');
 
 function context(project) {
   if (!project) throw new Error('Catalog project not found');
@@ -175,6 +176,24 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
     projects.markExported(id);
     emitCatalogChange('catalogStudio', 'update', id);
     return { ok: true };
+  });
+
+  /** Render the catalog PDF and send it directly to the company's Telegram channel. */
+  expose('catalogStudio:sendToTelegram', async ({ id, caption = '' } = {}) => {
+    const project = projects.get(id); if (!project) throw new Error('Catalog project not found');
+    assertEntityInActiveCompany(project, 'Catalog project');
+    const html = buildCatalogHtml(context(project));
+    const bytes = await toPdfBuffer(html, catalogPdfOptions(project.config));
+    const fileName = `${outputBaseName(project.name, 'catalog')}.pdf`;
+    const res = await ecom.sendTelegramDocument(project.companyId, {
+      buffer: bytes,
+      fileName,
+      mime: 'application/pdf',
+      caption: caption || project.name || 'Product Catalog',
+    });
+    projects.markExported(id);
+    emitCatalogChange('catalogStudio', 'update', id);
+    return { ...res, fileName };
   });
 }
 

@@ -20,7 +20,7 @@ const products = require('../db/products');
 const { getDataDir } = require('../db');
 const { slugify } = require('../util/slug');
 const { byKey: modelByKey } = require('./models');
-const openai = require('./providers/openai');
+const providerRegistry = require('./providers/registry');
 const aiCosts = require('./costs');
 const updateHold = require('../updateHold');
 
@@ -63,9 +63,8 @@ function concurrencyLimit() {
   return Math.max(1, Math.min(10, Number(cfg.openaiConcurrency) || 3));
 }
 
-function apiKeyFor() {
-  const cfg = getCfg();
-  return cfg.openaiApiKey;
+function providerAuthFor(providerId) {
+  return providerRegistry.providerConfigFrom(getCfg(), providerId);
 }
 
 /* ── Tick loop ─────────────────────────────────────────────── */
@@ -129,14 +128,17 @@ function startOne(task) {
   const model = resolveModel(task);
   if (!model) {
     inflight.delete(task.id);
-    handleFailure(task, `Unknown or unsupported model "${task.model}". This task predates the OpenAI rework — click Queue fresh to re-run it on an OpenAI model.`);
+    handleFailure(task, `Unknown or unsupported model "${task.model}". Click Queue fresh after choosing a current model.`);
     return;
   }
 
-  const apiKey = apiKeyFor();
-  if (!apiKey) {
+  const providerId = model.provider || task.provider || 'openai';
+  const provider = providerRegistry.getProvider(providerId);
+  const auth = providerAuthFor(providerId);
+  if (!provider || !auth.configured) {
     inflight.delete(task.id);
-    handleFailure(task, 'OpenAI API key not configured — add it in Settings → AI.');
+    const label = provider?.label || model.provider || 'AI';
+    handleFailure(task, `${label} credentials are not configured — add them in Settings → Studio & Export.`);
     return;
   }
 
@@ -157,12 +159,12 @@ function startOne(task) {
   }
   emitTaskUpdate(aiTasks.get(task.id));
 
-  const promise = generateFor(task, model, apiKey);
+  const promise = generateFor(task, model, provider, auth);
   inflightPromises.add(promise);
   void promise.finally(() => inflightPromises.delete(promise));
 }
 
-async function generateFor(task, model, apiKey) {
+async function generateFor(task, model, provider, auth) {
   try {
     let sourceImageAbs = null;
     if (model.supportsSource && task.sourceImagePath) {
@@ -170,15 +172,15 @@ async function generateFor(task, model, apiKey) {
       if (!sourceImageAbs) throw new Error(`Source image missing on disk: ${task.sourceImagePath}`);
     }
 
-    const { outputUrls, usage } = await openai.generate(apiKey, {
+    const { outputUrls, usage } = await provider.generate(auth.apiKey, {
       model: model.modelId,
       prompt: task.prompt,
       sourceImageAbs,
       options: task.options ?? {},
-    });
-    // Exact cost from the provider's usage block (null on older responses,
+    }, { baseUrl: auth.baseUrl, manualModelId: auth.manualModelId });
+    // Exact cost from the provider's usage block (null on providers that omit it,
     // in which case the pre-flight estimate remains the only number).
-    const actual = usage ? aiCosts.actualForModel(model.modelId, usage) : null;
+    const actual = (usage && (model.provider || task.provider || 'openai') === 'openai') ? aiCosts.actualForModel(model.modelId, usage) : null;
     await onDone(task, outputUrls, { usage, actualUsd: actual?.usd ?? null });
   } catch (err) {
     if (err.rateLimited) deferForRateLimit(task, err);

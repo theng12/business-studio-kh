@@ -51,17 +51,17 @@ function LayerRename({ element, onDone }) {
 export function DesignerLayers({ elements, selectedIds, onSelect, onAction, renamingId = null, onRename }) {
   const ordered = [...inPaintOrder(elements)].reverse();
   return (
-    <div className="ld-layers">
+    <div className="ld-layers ld-layers-rail">
       <div className="section-head ld-layers__head">
         <h3 className="section-title">Layers</h3>
-        <span className="section-hint">{elements.length} element{elements.length === 1 ? '' : 's'}</span>
+        <span className="ws-badge">{elements.length}</span>
       </div>
       {ordered.length === 0 ? (
         <p className="ld-layers__empty">
-          Nothing on the label yet. Use <strong>+ Text</strong>, or drag a type from the toolbar onto the label.
+          Nothing on the label yet. Pick a tile on the left or drag one onto the canvas.
         </p>
       ) : (
-        <ul>
+        <ul className="ld-layers__list">
           {ordered.map((el) => (
             <li
               key={el.id}
@@ -80,7 +80,7 @@ export function DesignerLayers({ elements, selectedIds, onSelect, onAction, rena
                   title="Click to select, double-click to rename"
                 >
                   <span className={`ld-layers__type ld-layers__type--${el.type}`} aria-hidden />
-                  {elementLabel(el)}
+                  <span className="ld-layers__label">{elementLabel(el)}</span>
                 </button>
               )}
               <button
@@ -103,11 +103,21 @@ export function DesignerLayers({ elements, selectedIds, onSelect, onAction, rena
               </button>
               <button type="button" className="ld-layers__toggle" aria-label="Move up" title="Move up" onClick={() => onAction({ kind: 'reorder', id: el.id, dir: 1 })}><ArrowIcon up /></button>
               <button type="button" className="ld-layers__toggle" aria-label="Move down" title="Move down" onClick={() => onAction({ kind: 'reorder', id: el.id, dir: -1 })}><ArrowIcon /></button>
+              <button type="button" className="ld-layers__toggle ld-layers__toggle--danger" aria-label="Delete" title="Delete" onClick={() => onAction({ kind: 'remove', id: el.id })}><TrashIcon /></button>
             </li>
           ))}
         </ul>
       )}
+      <div className="ld-layers__foot">Double-click to rename · Top is in front</div>
     </div>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <path d="M2.5 4h9M5.5 4V2.5h3V4M4 4l.6 7.5h4.8L10 4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

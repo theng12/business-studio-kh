@@ -28,14 +28,15 @@ function load(rel) {
 const reg = load('renderer/lib/modules.js');
 const PAGE_IDS = ['tradefacilities', 'tradedrawdowns', 'tradeinterest', 'tradereminders', 'tradereports'];
 
-test('Trade Finance is one opt-in module with five built pages', () => {
-  const mod = reg.APP_MODULES.find((m) => m.id === 'trade');
-  assert.ok(mod, 'the trade module exists');
-  assert.equal(mod.name, 'Trade Finance');
+test('Trade Finance is one opt-in section with five built pages', () => {
+  const mod = reg.APP_MODULES.find((m) => m.id === 'finance');
+  assert.ok(mod, 'the consolidated finance module exists');
   assert.equal(mod.icon, 'bank');
   assert.equal(typeof mod.badge?.load, 'function', 'the tile badge counts due reminders');
-  assert.deepEqual(reg.allPages().filter((p) => p.moduleId === 'trade').map((p) => p.id), PAGE_IDS);
-  for (const page of reg.allPages().filter((p) => p.moduleId === 'trade')) {
+  const section = mod.sections?.find((s) => s.label === 'Trade Finance');
+  assert.ok(section, 'the Trade Finance section exists');
+  assert.deepEqual(section.pages.map((p) => p.id), PAGE_IDS);
+  for (const page of section.pages) {
     assert.deepEqual(page.caps, ['trade.view', 'trade.manage'], `${page.id} is gated on the trade caps`);
   }
 });

@@ -58,8 +58,15 @@ function defaultConfig() {
     themeMigrated: true,
     customPresets: [],         // [{ id, name, width, height, format, colorProfile }]
 
-    // AI Studio — OpenAI image generation (edits + generations)
+    // AI Studio — Multi-provider image generation (Gemini, OpenAI, Together AI, fal.ai, Custom)
+    geminiApiKey: null,
     openaiApiKey: null,
+    togetherApiKey: null,
+    falApiKey: null,
+    customAiBaseUrl: null,
+    customAiApiKey: null,
+    customAiModelId: null,
+    aiDisabledModels: [],
     openaiConcurrency: 3,      // 1–10
     // v0.1.46: the catalog is dynamic (fetched from GET /v1/models), so
     // there is no fixed default key. `null` means "use the first model the

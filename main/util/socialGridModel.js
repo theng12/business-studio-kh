@@ -24,6 +24,7 @@ const DEFAULTS = {
   subcategory: null,
   productIds: [],
   excludeInactive: true,
+  requirePhoto: false,
   // Stock scope. 'any' ignores stock entirely, so a user who never fills in
   // stock numbers still gets a working grid.
   stockScope: 'any',      // any | counted | uncounted | in | low | out | range
@@ -171,7 +172,7 @@ const UI_DESIGN_KEYS = [
 ];
 const SELECTION_KEYS = [
   'source', 'brandId', 'categoryId', 'subcategory', 'productIds',
-  'excludeInactive', 'stockScope', 'lowStockAt', 'stockMin', 'stockMax', 'limit',
+  'excludeInactive', 'requirePhoto', 'stockScope', 'lowStockAt', 'stockMin', 'stockMax', 'limit',
 ];
 
 /** Numbers arrive from HTML inputs as strings, and NULL means "not counted"
@@ -209,6 +210,7 @@ function normalizeConfig(raw) {
   out.photoFit = c.photoFit === 'cover' ? 'cover' : 'contain';
   out.format = c.format === 'jpeg' ? 'jpeg' : 'png';
   out.excludeInactive = c.excludeInactive !== false;
+  out.requirePhoto = c.requirePhoto === true;
 
   // Canvas: 200px floor, 8000px ceiling — past that Chromium refuses the
   // window and the user just sees a failure with no explanation.
@@ -416,6 +418,7 @@ function selectProducts(products, rawConfig, brandNames) {
   const config = normalizeConfig(rawConfig);
   let list = Array.isArray(products) ? products.slice() : [];
   if (config.excludeInactive) list = list.filter((p) => p.status !== 'inactive');
+  if (config.requirePhoto) list = list.filter((p) => Boolean(p.mainImagePath));
   list = list.filter((p) => matchesSource(p, config));
   list = list.filter((p) => matchesStock(p, config));
   if (config.sortBy === 'asSelected' && config.source === 'picked') {

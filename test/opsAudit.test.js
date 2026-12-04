@@ -100,11 +100,12 @@ test('Cost Calculator margins compare riel prices only through a typed rate', ()
 
 test('Cost Calculator: one searchable picker over every product, and a conflict-safe Save as retail', () => {
   const src = read('renderer/modules/CostCalculator/index.jsx');
-  assert.match(src, /<SearchableSelect/);
+  assert.match(src, /<ProductPicker/);
+  assert.match(read('renderer/components/EntityPickers.jsx'), /<SearchableSelect/);
   assert.doesNotMatch(src, /slice\(0, 50\)/, 'no 50-product cap');
   assert.match(src, /expectedUpdatedAt: p\.updatedAt/);
   assert.match(src, /resolveSaveConflict\(/);
-  assert.match(src, /priceRetailCurrency: target\.currency/);
+  assert.match(src, /priceRetailCurrency\s*[:=]\s*target\.currency/);
 });
 
 /* ─── automatic weekly backups ─────────────────────────────────── */
@@ -268,7 +269,7 @@ test('global polish: themed links, readable muted text, dark SaveStatus, sidebar
   assert.match(css, /\.muted \{ color: var\(--c-text-muted\); \}/);
   assert.match(css, /\[data-theme="dark"\] \.save-status \{ color: var\(--c-emerald\); \}/);
   assert.match(css, /\.sidebar__nav\.sidebar__nav--more/);
-  assert.match(css, /grid-template-columns: minmax\(220px, 30%\) 1fr;/);
+  assert.match(css, /grid-template-columns: minmax\(220px, 34%\) 1fr;/);
   const sidebar = read('renderer/components/Sidebar.jsx');
   assert.match(sidebar, /scrollIntoView\?\.\(\{ block: 'nearest' \}\)/);
 });

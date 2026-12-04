@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import { Button, EmptyState, Field, Input, Modal, Pagination, Select, Textarea, paginate } from '../../components/ui.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
+import { CustomerPicker, ProductPicker } from '../../components/EntityPickers.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
 import { NoCompanyState } from '../Companies/NoCompanyState.jsx';
 import { CURRENCIES, WHOLE_NUMBER, formatPrice, normalizeCurrency } from '../../lib/currencies.js';
@@ -54,6 +55,7 @@ export function Orders() {
   const [pageSize, setPageSize] = useState(50);
   const [tick, setTick] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
+  const [pullSalesOpen, setPullSalesOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [ruleOpen, setRuleOpen] = useState(false);
   const [detailId, setDetailId] = useState(null);
@@ -84,25 +86,32 @@ export function Orders() {
   const { currentPage, maxPage, pageStart, pageEnd } = paginate(rows.length, page, pageSize);
   const visible = useMemo(() => rows.slice(pageStart, pageEnd), [rows, pageStart, pageEnd]);
 
-  if (!activeCompanyId) return <NoCompanyState />;
+  if (!activeCompanyId) return <div className="page"><PageHeader title="Packing" /><NoCompanyState /></div>;
 
   return (
-    <>
+    <div className="page">
       <PageHeader
-        title="Orders"
-        subtitle="Import the day's orders or quick-add a chat order. Packing happens on the /pack page."
+        title="Packing"
+        subtitle="Pull Sales Orders & Invoices into the packing queue, import marketplace orders, or quick-add chat orders. Packing happens on /pack."
         actions={(
           <>
             <Button onClick={() => setRuleOpen(true)}>Photo rule</Button>
             <Button onClick={() => setImportOpen(true)}>Import</Button>
-            <Button variant="primary" onClick={() => setQuickOpen(true)}>+ Quick add</Button>
+            <Button onClick={() => setQuickOpen(true)}>+ Quick add</Button>
+            <Button variant="primary" onClick={() => setPullSalesOpen(true)}>+ Pull from Sales</Button>
           </>
         )}
       />
 
-      <div className="toolbar">
-        <Input placeholder="Search reference, customer or phone" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search orders" />
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status">
+      <div className="toolbar" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Input
+          placeholder="Search reference, customer or phone…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          aria-label="Search orders"
+          style={{ flex: 1, minWidth: 240, maxWidth: 380 }}
+        />
+        <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status" style={{ width: 150 }}>
           {STATUS_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
         </Select>
         <div className="toolbar__spacer" />
@@ -111,10 +120,10 @@ export function Orders() {
 
       {!loading && rows.length === 0 ? (
         <EmptyState
-          title="No orders yet"
-          body="Import a file from your marketplace or spreadsheet, or quick-add a chat order."
-          action={<Button variant="primary" onClick={() => setQuickOpen(true)}>+ Quick add</Button>}
-          secondaryAction={<Button onClick={() => setImportOpen(true)}>Import</Button>}
+          title="No packing orders yet"
+          body="Pull Sales Orders or Invoices directly from Selling, import a marketplace/spreadsheet file, or quick-add a chat order."
+          action={<Button variant="primary" onClick={() => setPullSalesOpen(true)}>+ Pull from Sales</Button>}
+          secondaryAction={<Button onClick={() => setQuickOpen(true)}>+ Quick add</Button>}
         />
       ) : (
         <div className="data-table-wrap">
@@ -163,6 +172,13 @@ export function Orders() {
         onClose={() => setImportOpen(false)}
         onImported={() => setTick((t) => t + 1)}
       />
+      <PullFromSalesModal
+        open={pullSalesOpen}
+        companyId={activeCompanyId}
+        existingRefs={new Set(rows.map((r) => r.externalRef).filter(Boolean))}
+        onClose={() => setPullSalesOpen(false)}
+        onQueued={() => setTick((t) => t + 1)}
+      />
       <QuickAddModal
         open={quickOpen}
         companyId={activeCompanyId}
@@ -175,7 +191,118 @@ export function Orders() {
         onClose={() => setDetailId(null)}
         onChanged={() => setTick((t) => t + 1)}
       />
-    </>
+    </div>
+  );
+}
+
+/* ─── pull from sales (ERP Sales Orders & Invoices) ───────────── */
+
+function PullFromSalesModal({ open, companyId, existingRefs, onClose, onQueued }) {
+  const addToast = useAppStore((s) => s.addToast);
+  const [docs, setDocs] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+
+  useEffect(() => {
+    if (!open || !companyId) return undefined;
+    let alive = true;
+    setLoading(true);
+    Promise.all([
+      window.api.sales?.listDocs?.(companyId, { docType: 'order' }).catch(() => []),
+      window.api.sales?.listDocs?.(companyId, { docType: 'invoice' }).catch(() => []),
+    ]).then(([orders, invoices]) => {
+      if (!alive) return;
+      const merged = [...(Array.isArray(orders) ? orders : []), ...(Array.isArray(invoices) ? invoices : [])]
+        .filter((d) => !['void', 'cancelled', 'fulfilled'].includes(d.status))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setDocs(merged);
+    }).finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [open, companyId]);
+
+  async function queueDoc(doc) {
+    setBusyId(doc.id);
+    try {
+      const full = await window.api.sales.getDoc(doc.id);
+      const validLines = (full?.lines || []).filter((l) => l.productId && Number(l.qty) > 0);
+      if (!validLines.length) {
+        addToast(`${doc.docNumber} has no linked product lines to pack`, 'error');
+        return;
+      }
+      await window.api.orders.quickAdd({
+        companyId,
+        source: 'manual',
+        externalRef: full.docNumber,
+        customerName: full.customerName || 'Walk-in Customer',
+        customerPhone: full.customerPhone || '',
+        customerAddress: full.customerAddress || '',
+        value: String(full.grandTotal || ''),
+        currency: 'USD',
+        notes: full.notes || '',
+        lines: validLines.map((l) => ({ productId: l.productId, quantity: Math.max(1, Math.round(Number(l.qty) || 1)) })),
+      });
+      if (full.docType === 'order' && full.status === 'open') {
+        await window.api.sales.updateDoc(full.id, { status: 'packing' }).catch(() => {});
+      }
+      addToast(`Queued ${full.docNumber} for Packing`, 'success');
+      onQueued?.();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="Pull from Sales Orders & Invoices" size="xl" confirmOnDirty={false}>
+      {loading ? (
+        <p className="muted">Loading sales documents…</p>
+      ) : docs.length === 0 ? (
+        <p className="muted">No open Sales Orders or Invoices found. Create a Sales Order or Invoice in Selling first.</p>
+      ) : (
+        <div className="dash-panel" style={{ padding: 0, overflow: 'hidden' }}>
+          <table className="lib-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left', padding: '10px 12px' }}>Document</th>
+                <th style={{ textAlign: 'left', padding: '10px 12px' }}>Customer</th>
+                <th style={{ textAlign: 'right', padding: '10px 12px' }}>Items</th>
+                <th style={{ textAlign: 'right', padding: '10px 12px' }}>Total</th>
+                <th style={{ textAlign: 'right', padding: '10px 12px' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {docs.map((d) => {
+                const already = existingRefs.has(d.docNumber);
+                return (
+                  <tr key={d.id} style={{ borderTop: '1px solid var(--c-border)' }}>
+                    <td style={{ padding: '10px 12px' }}>
+                      <strong>{d.docNumber}</strong>
+                      <div className="muted" style={{ fontSize: 11, textTransform: 'capitalize' }}>{d.docType} · {d.status}</div>
+                    </td>
+                    <td style={{ padding: '10px 12px' }}>
+                      <div>{d.customerName || 'Walk-in'}</div>
+                      {d.customerPhone ? <div className="muted" style={{ fontSize: 11 }}>{d.customerPhone}</div> : null}
+                    </td>
+                    <td style={{ padding: '10px 12px', textAlign: 'right' }}>{d.lineCount}</td>
+                    <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600 }}>$ {(Number(d.grandTotal) || 0).toFixed(2)}</td>
+                    <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                      {already ? (
+                        <span className="muted" style={{ fontSize: 12 }}>Already in queue</span>
+                      ) : (
+                        <Button size="sm" variant="primary" disabled={busyId === d.id} onClick={() => queueDoc(d)}>
+                          {busyId === d.id ? 'Queuing…' : 'Queue for Packing'}
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -185,6 +312,7 @@ function QuickAddModal({ open, companyId, onClose, onSaved }) {
   const addToast = useAppStore((s) => s.addToast);
   const [source, setSource] = useState('chat');
   const [ref, setRef] = useState('');
+  const [customerId, setCustomerId] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
@@ -192,28 +320,21 @@ function QuickAddModal({ open, companyId, onClose, onSaved }) {
   const [currency, setCurrency] = useState('USD');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState([]);
-  const [search, setSearch] = useState('');
-  const [results, setResults] = useState([]);
+  const [products, setProducts] = useState([]);
   const [scan, setScan] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return undefined;
-    setSource('chat'); setRef(''); setName(''); setPhone(''); setAddress('');
-    setValue(''); setCurrency('USD'); setNotes(''); setLines([]); setSearch(''); setResults([]); setScan('');
+    setSource('chat'); setRef(''); setCustomerId(''); setName(''); setPhone(''); setAddress('');
+    setValue(''); setCurrency('USD'); setNotes(''); setLines([]); setScan('');
+    if (companyId) {
+      window.api.products.list(companyId, {})
+        .then((list) => setProducts(Array.isArray(list) ? list : []))
+        .catch(() => setProducts([]));
+    }
     return undefined;
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !companyId || search.trim().length < 1) { setResults([]); return undefined; }
-    let alive = true;
-    const timer = setTimeout(() => {
-      window.api.products.list(companyId, { search: search.trim() })
-        .then((list) => { if (alive) setResults((Array.isArray(list) ? list : []).slice(0, 10)); })
-        .catch(() => { if (alive) setResults([]); });
-    }, 220);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [open, companyId, search]);
+  }, [open, companyId]);
 
   function addProduct(product) {
     if (!product) return;
@@ -222,8 +343,6 @@ function QuickAddModal({ open, companyId, onClose, onSaved }) {
       if (hit) return current.map((l) => l.productId === product.id ? { ...l, quantity: l.quantity + 1 } : l);
       return [...current, { productId: product.id, sku: product.sku, name: product.name || product.sku, quantity: 1 }];
     });
-    setSearch('');
-    setResults([]);
   }
 
   async function handleScan(e) {
@@ -283,8 +402,24 @@ function QuickAddModal({ open, companyId, onClose, onSaved }) {
         <Field label="Order reference" hint="Leave blank for a paper order.">
           {({ id }) => <Input id={id} value={ref} onChange={(e) => setRef(e.target.value)} />}
         </Field>
+        <Field label="Customer (from directory)" span="full">
+          {() => (
+            <CustomerPicker
+              companyId={companyId}
+              value={customerId}
+              onSelect={(c) => {
+                setCustomerId(c?.id || '');
+                if (c) {
+                  setName(c.name || '');
+                  setPhone(c.phone || '');
+                  if (c.address) setAddress(c.address);
+                }
+              }}
+            />
+          )}
+        </Field>
         <Field label="Customer name" required>
-          {({ id }) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} autoFocus />}
+          {({ id }) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}
         </Field>
         <Field label="Phone">
           {({ id }) => <Input id={id} value={phone} onChange={(e) => setPhone(e.target.value)} />}
@@ -308,23 +443,23 @@ function QuickAddModal({ open, companyId, onClose, onSaved }) {
       </div>
 
       <h3 className="section-title">Items</h3>
-      <div className="toolbar">
-        <Input placeholder="Search product by name or SKU" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search products" />
-        <form onSubmit={handleScan} style={{ display: 'flex', gap: 8 }}>
-          <Input placeholder="Scan barcode" value={scan} onChange={(e) => setScan(e.target.value)} aria-label="Scan barcode" />
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <ProductPicker
+            products={products}
+            value=""
+            onChange={(pid) => {
+              const found = products.find((p) => p.id === pid);
+              if (found) addProduct(found);
+            }}
+            placeholder="Search & select product to add…"
+          />
+        </div>
+        <form onSubmit={handleScan} style={{ display: 'flex', gap: 6 }}>
+          <Input placeholder="Scan barcode" value={scan} onChange={(e) => setScan(e.target.value)} aria-label="Scan barcode" style={{ width: 150 }} />
           <Button type="submit">Add</Button>
         </form>
       </div>
-      {results.length ? (
-        <div className="list" style={{ marginBottom: 12 }}>
-          {results.map((p) => (
-            <button key={p.id} type="button" className="card" onClick={() => addProduct(p)}>
-              <span className="card__title">{p.name || p.sku}</span>
-              <span className="card__meta">{p.sku}{p.barcode ? ` · ${p.barcode}` : ''}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
       {lines.length ? (
         <div className="data-table-wrap">
           <table className="data-table">

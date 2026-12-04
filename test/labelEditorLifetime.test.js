@@ -121,12 +121,13 @@ async function loadLabelTemplates(api, harness) {
       loader: 'jsx',
     },
     bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react-dom/client', 'zustand'], logLevel: 'silent',
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'zustand'], logLevel: 'silent',
   });
   const mod = { exports: {} };
   new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
     if (id === 'react') return harness.React;
     if (id === 'react/jsx-runtime') return harness.jsxRuntime;
+    if (id === 'react-dom') return { createPortal: (node) => node };
     if (id === 'react-dom/client') return { createRoot: () => ({ render() {}, unmount() {} }) };
     if (id === 'zustand') return zustand;
     return req(id);

@@ -28,7 +28,7 @@ import {
   validateHolidayForm, validateScheduleForm,
 } from './hrModel.js';
 
-export function PeopleSettingsPanel() {
+export function PeopleSettingsPanel({ view = 'all' } = {}) {
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const addToast = useAppStore((s) => s.addToast);
   const tick = useHrTick(['settings', 'schedule', 'holiday', 'leaveType', 'staff']);
@@ -119,184 +119,178 @@ export function PeopleSettingsPanel() {
     return <div className="settings-page"><h2 className="section-title">People</h2><p className="muted">Choose a company first — each company has its own staff rules.</p></div>;
   }
 
-  return (
-    <div className="settings-page hr-settings">
-      <div className="section-head">
-        <h2 className="section-title">People</h2>
-        <span className="section-hint">How attendance, overtime and leave are worked out for the active company.</span>
-        <div className="section-head__actions">
-          <SaveStatus state={autosave.status.state} savedAt={autosave.status.savedAt} error={autosave.status.error} onSave={autosave.flush} />
-        </div>
-      </div>
-      {error ? <p className="field__error">Couldn't load the People settings: {error}</p> : null}
+  const showRules = view === 'all' || view === 'rules';
+  const showTables = view === 'all' || view === 'tables';
 
-      {!settings ? <p className="muted">Loading…</p> : (
-        <>
-          <div className="fuel-subsection">
-            <h3 className="section-title fuel-subhead">Attendance</h3>
-            <div className="setting-row">
-              <div className="setting-row__label">
-                <div className="setting-row__title">Attendance starts on</div>
-                <div className="setting-row__hint">No day before this is ever counted as absent (the paper era).</div>
-              </div>
-              <div className="setting-row__control">
+  return (
+    <div className="hr-settings setup-cards-stack">
+      {showRules ? (
+        <div className="setup-card">
+          <div className="setup-card__head">
+            <div>
+              <h3 className="setup-card__title">Attendance &amp; Leave Core</h3>
+              <p className="setup-card__sub">Start dates, default schedule, and lateness policy for the active company.</p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <SaveStatus state={autosave.status.state} savedAt={autosave.status.savedAt} error={autosave.status.error} onSave={autosave.flush} />
+              <Button variant="ghost" size="sm" onClick={runJobs} disabled={running}>{running ? 'Running…' : 'Add earned leave now'}</Button>
+              <Button variant="ghost" size="sm" onClick={resetDefaults}>Reset defaults</Button>
+            </div>
+          </div>
+          {error ? <p className="field__error">Couldn&apos;t load the People settings: {error}</p> : null}
+          {!settings ? <p className="muted">Loading…</p> : (
+            <div className="setup-grid-2">
+              <div className="setup-field">
+                <div className="setup-field__label">Attendance starts on</div>
                 <Input type="date" aria-label="Attendance starts on" value={settings.attendanceStartDate || ''} onChange={(e) => e.target.value && setPlain('attendanceStartDate', e.target.value)} />
+                <div className="setup-field__hint">No day before this is counted as absent.</div>
               </div>
-            </div>
-            <div className="setting-row">
-              <div className="setting-row__label">
-                <div className="setting-row__title">Leave is earned from</div>
-                <div className="setting-row__hint">The first month annual leave is added for. Earlier service: Adjust balance on the person.</div>
-              </div>
-              <div className="setting-row__control">
+              <div className="setup-field">
+                <div className="setup-field__label">Leave is earned from</div>
                 <Input type="month" aria-label="Leave is earned from" value={settings.accrualFromMonth || ''} onChange={(e) => e.target.value && setPlain('accrualFromMonth', e.target.value)} />
+                <div className="setup-field__hint">First month annual leave accrues automatically.</div>
               </div>
-            </div>
-            <div className="setting-row">
-              <div className="setting-row__label">
-                <div className="setting-row__title">Default schedule</div>
-                <div className="setting-row__hint">For anyone without a schedule of their own.</div>
-              </div>
-              <div className="setting-row__control">
+              <div className="setup-field">
+                <div className="setup-field__label">Default schedule</div>
                 <Select aria-label="Default schedule" value={settings.defaultScheduleId || ''} onChange={(e) => setPlain('defaultScheduleId', e.target.value || null)}>
                   {!settings.defaultScheduleId ? <option value="">None</option> : null}
                   {schedules.filter((s) => !s.archived).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </Select>
+                <div className="setup-field__hint">Applied to staff without a custom schedule.</div>
               </div>
-            </div>
-            <div className="setting-row">
-              <div className="setting-row__label">
-                <div className="setting-row__title">Count lateness from</div>
-                <div className="setting-row__hint">After the grace period: 5 min grace, in at 07:08 → 3 min late. From the start: 8 min late.</div>
-              </div>
-              <div className="setting-row__control">
+              <div className="setup-field">
+                <div className="setup-field__label">Count lateness from</div>
                 <Select aria-label="Count lateness from" value={settings.lateCountsFrom || 'grace'} onChange={(e) => setPlain('lateCountsFrom', e.target.value)}>
                   <option value="grace">The end of the grace period</option>
                   <option value="start">The scheduled start</option>
                 </Select>
+                <div className="setup-field__hint">Grace period vs scheduled start time.</div>
+              </div>
+              <div className="setup-field">
+                <div className="setup-field__label">Count arriving early as overtime</div>
+                <label className="fuel-check" style={{ marginTop: 4 }}><input type="checkbox" checked={!!settings.countEarlyArrival} onChange={(e) => setPlain('countEarlyArrival', e.target.checked)} /><span>{settings.countEarlyArrival ? 'On' : 'Off'}</span></label>
+                <div className="setup-field__hint">Off: only time after scheduled end counts.</div>
               </div>
             </div>
-            <div className="setting-row">
-              <div className="setting-row__label">
-                <div className="setting-row__title">Count arriving early as overtime</div>
-                <div className="setting-row__hint">Off: only time after the scheduled end counts.</div>
-              </div>
-              <div className="setting-row__control">
-                <label className="fuel-check"><input type="checkbox" checked={!!settings.countEarlyArrival} onChange={(e) => setPlain('countEarlyArrival', e.target.checked)} /><span>{settings.countEarlyArrival ? 'On' : 'Off'}</span></label>
-              </div>
+          )}
+        </div>
+      ) : null}
+
+      {showRules && settings ? HR_SETTING_GROUPS.map((g) => (
+        <div key={g.title} className="setup-card">
+          <div className="setup-card__head">
+            <div>
+              <h3 className="setup-card__title">{g.title}</h3>
+              {g.hint ? <p className="setup-card__sub">{g.hint}</p> : null}
             </div>
           </div>
-
-          {HR_SETTING_GROUPS.map((g) => (
-            <div key={g.title} className="fuel-subsection">
-              <div className="section-head">
-                <h3 className="section-title fuel-subhead">{g.title}</h3>
-                {g.hint ? <span className="section-hint">{g.hint}</span> : null}
-              </div>
-              {g.fields.map((f) => {
-                const key = settingKey(f);
-                const stored = hrSettingValue(settings, f);
-                const value = drafts[key] ?? (stored ?? '');
-                return (
-                  <div key={key} className="setting-row">
-                    <div className="setting-row__label">
-                      <div className="setting-row__title">{f.label}</div>
-                      <div className="setting-row__hint">
-                        {fieldErrors[key] ? <span className="field__error">{fieldErrors[key]}</span> : `Default ${f.def} ${f.unit}${stored === f.def ? ' (in use)' : ''}`}
-                      </div>
-                    </div>
-                    <div className="setting-row__control">
-                      <div className="fuel-inline fuel-setting-control">
-                        <Input aria-label={f.label} className="fuel-setting-input" inputMode="numeric" value={String(value)} invalid={!!fieldErrors[key]}
-                          onChange={(e) => change(f, e.target.value)} onBlur={() => { if (!fieldErrors[key]) autosave.flush(); }} />
-                        <span className="muted">{f.unit}</span>
-                      </div>
-                    </div>
+          <div className="setup-grid-2">
+            {g.fields.map((f) => {
+              const key = settingKey(f);
+              const stored = hrSettingValue(settings, f);
+              const value = drafts[key] ?? (stored ?? '');
+              return (
+                <div key={key} className="setup-field">
+                  <div className="setup-field__label">{f.label}</div>
+                  <div className="setup-field__input-row">
+                    <Input aria-label={f.label} className="fuel-setting-input" inputMode="numeric" value={String(value)} invalid={!!fieldErrors[key]}
+                      onChange={(e) => change(f, e.target.value)} onBlur={() => { if (!fieldErrors[key]) autosave.flush(); }} />
+                    <span className="muted">{f.unit}</span>
                   </div>
-                );
-              })}
+                  <div className="setup-field__hint">
+                    {fieldErrors[key] ? <span className="field__error">{fieldErrors[key]}</span> : `Default ${f.def} ${f.unit}${stored === f.def ? ' (in use)' : ''}`}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )) : null}
+
+      {showTables ? (
+        <>
+          <div className="setup-card">
+            <div className="setup-card__head">
+              <div>
+                <h3 className="setup-card__title">Work Schedules</h3>
+                <p className="setup-card__sub">Named shift hours, breaks, work days, and grace periods.</p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button size="sm" onClick={() => setAssigning(true)}>Assign to staff…</Button>
+                <Button size="sm" variant="primary" onClick={() => setEditingSchedule('new')}>+ New schedule</Button>
+              </div>
             </div>
-          ))}
-          <div className="hr-actions-row">
-            <Button variant="ghost" onClick={resetDefaults}>Reset the rules to the defaults…</Button>
-            <Button variant="ghost" onClick={runJobs} disabled={running}>{running ? 'Running…' : 'Add earned leave now'}</Button>
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead><tr><th>Schedule</th><th>Hours</th><th className="is-num">Grace</th><th>Night window</th><th /><th className="is-actions" /></tr></thead>
+                <tbody>
+                  {schedules.map((s) => (
+                    <tr key={s.id} className={s.archived ? 'is-muted' : ''}>
+                      <td><strong>{s.name}</strong></td>
+                      <td>{scheduleLine(s)}</td>
+                      <td className="is-num">{s.graceMin} min</td>
+                      <td>{s.nightStart}–{s.nightEnd}</td>
+                      <td>
+                        {settings?.defaultScheduleId === s.id ? <Badge tone="emerald">Default</Badge> : null}
+                        {s.archived ? <Badge tone="slate">Hidden</Badge> : null}
+                      </td>
+                      <td className="is-actions">
+                        <Button size="sm" variant="ghost" onClick={() => setEditingSchedule(s)}>Edit…</Button>
+                        {settings?.defaultScheduleId !== s.id ? (
+                          <Button size="sm" variant="ghost" onClick={async () => {
+                            try { await window.api.hr.updateSchedule(s.id, { archived: !s.archived }); addToast(s.archived ? `${s.name} is offered again.` : `${s.name} is hidden.`, 'success'); }
+                            catch (err) { addToast(errText(err), 'error'); }
+                          }}>{s.archived ? 'Show again' : 'Hide'}</Button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="field__hint" style={{ marginTop: 8 }}>Editing a schedule&apos;s hours updates past days on it too. To change from a specific date, create a new schedule and assign it from that date.</p>
+          </div>
+
+          <div className="setup-card">
+            <HolidaysSection />
+          </div>
+
+          <div className="setup-card">
+            <div className="setup-card__head">
+              <div>
+                <h3 className="setup-card__title">Leave Types</h3>
+                <p className="setup-card__sub">Labour Law defaults — confirm with your accountant.</p>
+              </div>
+              <Button size="sm" variant="primary" onClick={() => setEditingType('new')}>+ New leave type</Button>
+            </div>
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead><tr><th>Leave</th><th>Paid</th><th>Earned</th><th className="is-num">Carry over</th><th>Rules</th><th className="is-actions" /></tr></thead>
+                <tbody>
+                  {leaveTypes.map((t) => (
+                    <tr key={t.id} className={t.archived ? 'is-muted' : ''}>
+                      <td><strong>{leaveTypeName(t)}</strong>{t.nameEn && t.nameKm ? <span className="muted" lang="km"> · {t.nameKm}</span> : null} <code className="muted">{t.code}</code></td>
+                      <td>{t.paid ? 'Paid' : 'Unpaid'}</td>
+                      <td>{t.accrual === 'none' ? (t.tracksBalance ? 'Not earned' : 'Not counted') : `${t.accrualDays} d ${t.accrual === 'monthly' ? 'a month' : 'a year'}`}</td>
+                      <td className="is-num">{t.tracksBalance ? (t.carryOverMax ?? '—') : '—'}</td>
+                      <td className="muted">
+                        {[t.maxDaysPerRequest ? `at most ${t.maxDaysPerRequest} d per request` : null, t.countCalendarDays ? 'calendar days' : null, t.needsDocument ? 'document needed' : null].filter(Boolean).join(' · ') || '—'}
+                      </td>
+                      <td className="is-actions">
+                        <Button size="sm" variant="ghost" onClick={() => setEditingType(t)}>Edit…</Button>
+                        <Button size="sm" variant="ghost" onClick={async () => {
+                          try { await window.api.leave.updateType(t.id, { archived: !t.archived }); addToast(t.archived ? `${leaveTypeName(t)} is offered again.` : `${leaveTypeName(t)} is hidden.`, 'success'); }
+                          catch (err) { addToast(errText(err), 'error'); }
+                        }}>{t.archived ? 'Show again' : 'Hide'}</Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
-      )}
-
-      <div className="fuel-subsection">
-        <div className="section-head">
-          <h3 className="section-title fuel-subhead">Work schedules</h3>
-          <div className="section-head__actions">
-            <Button size="sm" onClick={() => setAssigning(true)}>Assign to staff…</Button>
-            <Button size="sm" variant="primary" onClick={() => setEditingSchedule('new')}>+ New schedule</Button>
-          </div>
-        </div>
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead><tr><th>Schedule</th><th>Hours</th><th className="is-num">Grace</th><th>Night window</th><th /><th className="is-actions" /></tr></thead>
-            <tbody>
-              {schedules.map((s) => (
-                <tr key={s.id} className={s.archived ? 'is-muted' : ''}>
-                  <td><strong>{s.name}</strong></td>
-                  <td>{scheduleLine(s)}</td>
-                  <td className="is-num">{s.graceMin} min</td>
-                  <td>{s.nightStart}–{s.nightEnd}</td>
-                  <td>
-                    {settings?.defaultScheduleId === s.id ? <Badge tone="emerald">Default</Badge> : null}
-                    {s.archived ? <Badge tone="slate">Hidden</Badge> : null}
-                  </td>
-                  <td className="is-actions">
-                    <Button size="sm" variant="ghost" onClick={() => setEditingSchedule(s)}>Edit…</Button>
-                    {settings?.defaultScheduleId !== s.id ? (
-                      <Button size="sm" variant="ghost" onClick={async () => {
-                        try { await window.api.hr.updateSchedule(s.id, { archived: !s.archived }); addToast(s.archived ? `${s.name} is offered again.` : `${s.name} is hidden.`, 'success'); }
-                        catch (err) { addToast(errText(err), 'error'); }
-                      }}>{s.archived ? 'Show again' : 'Hide'}</Button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="field__hint">Editing a schedule's hours changes how every day on it is worked out, past days included. For a change from a date, make a new schedule and assign it from that date.</p>
-      </div>
-
-      <HolidaysSection />
-
-      <div className="fuel-subsection">
-        <div className="section-head">
-          <h3 className="section-title fuel-subhead">Kinds of leave</h3>
-          <span className="section-hint">Labour Law defaults — confirm with your accountant.</span>
-          <div className="section-head__actions"><Button size="sm" variant="primary" onClick={() => setEditingType('new')}>+ New kind of leave</Button></div>
-        </div>
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead><tr><th>Leave</th><th>Paid</th><th>Earned</th><th className="is-num">Carry over</th><th>Rules</th><th className="is-actions" /></tr></thead>
-            <tbody>
-              {leaveTypes.map((t) => (
-                <tr key={t.id} className={t.archived ? 'is-muted' : ''}>
-                  <td><strong>{leaveTypeName(t)}</strong>{t.nameEn && t.nameKm ? <span className="muted" lang="km"> · {t.nameKm}</span> : null} <code className="muted">{t.code}</code></td>
-                  <td>{t.paid ? 'Paid' : 'Unpaid'}</td>
-                  <td>{t.accrual === 'none' ? (t.tracksBalance ? 'Not earned' : 'Not counted') : `${t.accrualDays} d ${t.accrual === 'monthly' ? 'a month' : 'a year'}`}</td>
-                  <td className="is-num">{t.tracksBalance ? (t.carryOverMax ?? '—') : '—'}</td>
-                  <td className="muted">
-                    {[t.maxDaysPerRequest ? `at most ${t.maxDaysPerRequest} d per request` : null, t.countCalendarDays ? 'calendar days' : null, t.needsDocument ? 'document needed' : null].filter(Boolean).join(' · ') || '—'}
-                  </td>
-                  <td className="is-actions">
-                    <Button size="sm" variant="ghost" onClick={() => setEditingType(t)}>Edit…</Button>
-                    <Button size="sm" variant="ghost" onClick={async () => {
-                      try { await window.api.leave.updateType(t.id, { archived: !t.archived }); addToast(t.archived ? `${leaveTypeName(t)} is offered again.` : `${leaveTypeName(t)} is hidden.`, 'success'); }
-                      catch (err) { addToast(errText(err), 'error'); }
-                    }}>{t.archived ? 'Show again' : 'Hide'}</Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      ) : null}
 
       <ScheduleModal open={editingSchedule !== null} schedule={editingSchedule === 'new' ? null : editingSchedule} onClose={() => setEditingSchedule(null)} />
       <AssignScheduleModal open={assigning} employees={staff} schedules={schedules} onClose={() => setAssigning(false)} />

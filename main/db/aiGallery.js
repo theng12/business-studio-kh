@@ -12,6 +12,7 @@ function rowToEntry(row) {
     prompt: row.prompt,
     provider: row.provider,
     model: row.model,
+    sourceImagePath: row.source_image_path ?? null,
     isFavorite: !!row.is_favorite,
     promotedToProduct: !!row.promoted_to_product,
     createdAt: row.created_at,
@@ -44,10 +45,25 @@ function get(id) {
 
 function listByProduct(productId, { limit = 200 } = {}) {
   if (!productId) return [];
-  return getDb()
-    .prepare(`SELECT * FROM ai_gallery WHERE product_id = ? ORDER BY created_at DESC LIMIT ?`)
-    .all(productId, limit)
-    .map(rowToEntry);
+  const db = getDb();
+  try {
+    return db
+      .prepare(
+        `SELECT g.*, t.source_image_path
+           FROM ai_gallery g
+           LEFT JOIN ai_tasks t ON t.id = g.task_id
+          WHERE g.product_id = ?
+          ORDER BY g.created_at DESC
+          LIMIT ?`,
+      )
+      .all(productId, limit)
+      .map(rowToEntry);
+  } catch {
+    return db
+      .prepare(`SELECT * FROM ai_gallery WHERE product_id = ? ORDER BY created_at DESC LIMIT ?`)
+      .all(productId, limit)
+      .map(rowToEntry);
+  }
 }
 
 /**
@@ -57,15 +73,30 @@ function listByProduct(productId, { limit = 200 } = {}) {
  */
 function listBulkByCompany(companyId, { limit = 200, offset = 0 } = {}) {
   if (!companyId) return [];
-  return getDb()
-    .prepare(
-      `SELECT * FROM ai_gallery
-        WHERE company_id = ? AND product_id IS NULL
-        ORDER BY created_at DESC
-        LIMIT ? OFFSET ?`,
-    )
-    .all(companyId, limit, offset)
-    .map(rowToEntry);
+  const db = getDb();
+  try {
+    return db
+      .prepare(
+        `SELECT g.*, t.source_image_path
+           FROM ai_gallery g
+           LEFT JOIN ai_tasks t ON t.id = g.task_id
+          WHERE g.company_id = ? AND g.product_id IS NULL
+          ORDER BY g.created_at DESC
+          LIMIT ? OFFSET ?`,
+      )
+      .all(companyId, limit, offset)
+      .map(rowToEntry);
+  } catch {
+    return db
+      .prepare(
+        `SELECT * FROM ai_gallery
+          WHERE company_id = ? AND product_id IS NULL
+          ORDER BY created_at DESC
+          LIMIT ? OFFSET ?`,
+      )
+      .all(companyId, limit, offset)
+      .map(rowToEntry);
+  }
 }
 
 function countBulkByCompany(companyId) {

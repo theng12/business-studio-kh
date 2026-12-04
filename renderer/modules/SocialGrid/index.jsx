@@ -26,11 +26,12 @@ import { CANVAS_PRESETS, GridControls } from './GridControls.jsx';
 import { createLatestSaveQueue } from '../../lib/latestSaveQueue.js';
 import { registerCompanySwitchFlusher } from '../../lib/companySwitch.js';
 import { parseConflictError, resolveSaveConflict } from '../../components/ConflictModal.jsx';
+import { selectSettingsTab } from '../Settings/settingsTabs.js';
 
 /** Config keys that change WHICH products are selected rather than merely how
  *  they are drawn. Editing one of these invalidates the page the user is on. */
 const PAGE_AFFECTING_KEYS = ['source', 'brandId', 'categoryId', 'subcategory',
-  'stockScope', 'stockMin', 'stockMax', 'lowStockAt', 'productIds', 'limit', 'excludeInactive'];
+  'stockScope', 'stockMin', 'stockMax', 'lowStockAt', 'productIds', 'limit', 'excludeInactive', 'requirePhoto'];
 
 function editablePreset(preset, expectedUpdatedAt) {
   return {
@@ -146,24 +147,95 @@ function TemplateCard({ template, onUse, onEdit, onDuplicate, onDelete }) {
   );
 }
 
-/* UI pass, 2026-10: the pane no longer carries its own "Export images" — that
- * was the second copy of the header's primary action on one screen. */
-function PreviewPane({ preview, loading, error, config, onPage }) {
+function PreviewPane({
+  preview,
+  loading,
+  error,
+  config,
+  exporting,
+  onPage,
+  onCopyImage,
+  onExportPage,
+  onSendTelegram,
+}) {
   const summary = preview?.summary;
   const pageCount = preview?.pageCount ?? 0;
   const pageIndex = preview?.pageIndex ?? 0;
+  const [pageDraft, setPageDraft] = useState(String(pageIndex + 1));
+
+  useEffect(() => {
+    setPageDraft(String(pageIndex + 1));
+  }, [pageIndex]);
+
+  function commitPageJump(raw) {
+    if (!pageCount) return;
+    const n = Number.parseInt(String(raw), 10);
+    if (!Number.isFinite(n)) {
+      setPageDraft(String(pageIndex + 1));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(pageCount, n));
+    setPageDraft(String(clamped));
+    if (clamped - 1 !== pageIndex) onPage(clamped - 1);
+  }
 
   return (
     <main className="social-preview">
       <div className="social-preview__bar">
-        <span>Preview{pageCount > 1 ? ` — image ${pageIndex + 1} of ${pageCount}` : ''}</span>
         <div className="social-preview__nav">
+          <span>Preview</span>
           {pageCount > 1 ? (
             <>
               <Button size="sm" disabled={pageIndex <= 0} onClick={() => onPage(pageIndex - 1)} aria-label="Previous image" title="Previous image"><PagerIcon dir="left" /></Button>
+              <label className="social-preview__jump">
+                <input
+                  type="number"
+                  min={1}
+                  max={pageCount}
+                  className="input social-preview__jump-input"
+                  value={pageDraft}
+                  aria-label="Jump to image number"
+                  onChange={(e) => setPageDraft(e.target.value)}
+                  onBlur={() => commitPageJump(pageDraft)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitPageJump(pageDraft);
+                    }
+                  }}
+                />
+                <span>/ {pageCount}</span>
+              </label>
               <Button size="sm" disabled={pageIndex >= pageCount - 1} onClick={() => onPage(pageIndex + 1)} aria-label="Next image" title="Next image"><PagerIcon dir="right" /></Button>
             </>
           ) : null}
+        </div>
+        <div className="social-preview__actions">
+          <Button
+            size="sm"
+            onClick={onCopyImage}
+            disabled={!preview?.dataUrl || loading}
+            title="Copy current preview image to clipboard"
+          >
+            Copy image
+          </Button>
+          <Button
+            size="sm"
+            onClick={onExportPage}
+            disabled={!summary?.total || exporting}
+            title="Save only this image at full resolution"
+          >
+            Export this page
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={onSendTelegram}
+            disabled={!summary?.total || exporting}
+            title="Render this page at full resolution and send to Telegram"
+          >
+            Send to Telegram
+          </Button>
         </div>
       </div>
 
@@ -252,6 +324,7 @@ export function PresetEditor({ presetId, onBack }) {
   const priceGroups = (companies.find((c) => c.id === companyId)?.priceGroups) ?? [];
   const refreshBrands = useAppStore((s) => s.refreshBrands);
   const refreshCategories = useAppStore((s) => s.refreshCategories);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
 
   const [preset, setPreset] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -292,6 +365,10 @@ export function PresetEditor({ presetId, onBack }) {
   // this post replaces — the way to EDIT a template's design.
   const [templateTarget, setTemplateTarget] = useState('');
   const [templateChoices, setTemplateChoices] = useState([]);
+  const [tgModalOpen, setTgModalOpen] = useState(false);
+  const [tgCaption, setTgCaption] = useState('');
+  const [tgSending, setTgSending] = useState(false);
+  const [tgError, setTgError] = useState('');
   const saveTimer = useRef(null);
   const previewTimer = useRef(null);
   const latest = useRef(null);
@@ -527,6 +604,73 @@ export function PresetEditor({ presetId, onBack }) {
     }
   }
 
+  async function exportCurrentPage() {
+    let folder = exportFolder;
+    if (!folder) {
+      try { folder = await window.api.files.pickFolder(); } catch (e) { addToast(e.message, 'error'); return; }
+      if (!folder) return;
+      setExportFolder(folder);
+      saveExportFolder(companyId, folder);
+    }
+    try {
+      if (dirty.current) await flushPending();
+      const committed = latest.current || preset;
+      const res = await window.api.socialGrid.exportPage(committed.config, pageIndex, folder, committed.id);
+      addToast(`Saved ${res.fileName || 'image'} to ${folder}`, 'success');
+    } catch (e) {
+      addToast(e.message, 'error');
+    }
+  }
+
+  async function copyPreviewImage() {
+    if (!preview?.dataUrl) return;
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode preview image'));
+        el.src = preview.dataUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      const ctx2d = canvas.getContext('2d');
+      ctx2d.drawImage(img, 0, 0);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Could not encode PNG for clipboard');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      addToast('Preview image copied to clipboard', 'success');
+    } catch (e) {
+      addToast(e.message || 'Could not copy image to clipboard', 'error');
+    }
+  }
+
+  function openTelegramDialog() {
+    const total = preview?.pageCount ?? 1;
+    const defaultCaption = total > 1
+      ? `${preset?.name || 'Social Grid'} — Image ${(preview?.pageIndex ?? 0) + 1} of ${total}`
+      : (preset?.name || 'Social Grid');
+    setTgCaption(defaultCaption);
+    setTgError('');
+    setTgModalOpen(true);
+  }
+
+  async function sendCurrentPageToTelegram() {
+    setTgSending(true);
+    setTgError('');
+    try {
+      if (dirty.current) await flushPending();
+      const committed = latest.current || preset;
+      await window.api.socialGrid.sendToTelegram(committed.config, pageIndex, tgCaption);
+      setTgModalOpen(false);
+      addToast('Sent Social Grid image to Telegram', 'success');
+    } catch (e) {
+      setTgError(e.message || 'Failed to send to Telegram');
+    } finally {
+      setTgSending(false);
+    }
+  }
+
   async function pickExportFolder() {
     let folder;
     try { folder = await window.api.files.pickFolder(); } catch (e) { addToast(e.message, 'error'); return null; }
@@ -671,7 +815,11 @@ export function PresetEditor({ presetId, onBack }) {
           loading={loading}
           error={error}
           config={config}
+          exporting={exporting}
           onPage={setPageIndex}
+          onCopyImage={() => { void copyPreviewImage(); }}
+          onExportPage={() => { void exportCurrentPage(); }}
+          onSendTelegram={openTelegramDialog}
         />
       </div>
       <GenerationExperience
@@ -734,6 +882,49 @@ export function PresetEditor({ presetId, onBack }) {
             placeholder="e.g. Square 3 × 3 with prices"
           />
         </label>
+      </Modal>
+
+      <Modal
+        open={tgModalOpen}
+        onClose={() => !tgSending && setTgModalOpen(false)}
+        title="Send to Telegram"
+        footer={(
+          <>
+            <Button onClick={() => setTgModalOpen(false)} disabled={tgSending}>Cancel</Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setTgModalOpen(false);
+                selectSettingsTab('studio', 'telegram');
+                setActiveModule('settings');
+              }}
+              disabled={tgSending}
+            >
+              Telegram settings
+            </Button>
+            <Button variant="primary" onClick={() => { void sendCurrentPageToTelegram(); }} disabled={tgSending}>
+              {tgSending ? 'Sending…' : 'Send photo'}
+            </Button>
+          </>
+        )}
+      >
+        <p className="muted social-modal-intro">
+          Renders image {(preview?.pageIndex ?? 0) + 1} of {preview?.pageCount ?? 1} at full resolution ({config.width} × {config.height} px) and posts it to your configured Telegram channel or chat.
+        </p>
+        <label className="field">
+          <span className="field__label">Caption (optional)</span>
+          <Input
+            value={tgCaption}
+            onChange={(e) => setTgCaption(e.target.value)}
+            placeholder="Optional message caption…"
+            maxLength={1024}
+          />
+        </label>
+        {tgError ? (
+          <div className="field__error" role="alert" style={{ marginTop: 10 }}>
+            {tgError}
+          </div>
+        ) : null}
       </Modal>
     </section>
   );

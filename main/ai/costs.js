@@ -37,6 +37,7 @@ module.exports = {
   estimateDetailed,
   actualForModel,
   ratesFor: pricing.ratesFor,
+  approxPerImageUsd: pricing.approxPerImageUsd,
   outputTokensFor: pricing.outputTokensFor,
   imageInputTokens: pricing.imageInputTokens,
   textInputTokens: pricing.textInputTokens,

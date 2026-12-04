@@ -158,8 +158,32 @@ function register({ expose, emitCatalogChange, assertEntityInActiveCompany, SAFE
   });
   expose('categories:update', ({ id, patch } = {}) => {
     assertEntityInActiveCompany(categories.get(id), 'Category');
+    if (patch && 'parentId' in patch && patch.parentId != null && patch.parentId !== '') {
+      assertEntityInActiveCompany(categories.get(patch.parentId), 'Parent category');
+    }
     const r = categories.update(id, patch);
     emitCatalogChange('category', 'update', id);
+    return r;
+  });
+  expose('categories:setParent', ({ id, parentId } = {}) => {
+    assertEntityInActiveCompany(categories.get(id), 'Category');
+    if (parentId != null && parentId !== '') {
+      assertEntityInActiveCompany(categories.get(parentId), 'Parent category');
+    }
+    const r = categories.setParent(id, parentId ?? null);
+    emitCatalogChange('category', 'update', id);
+    return r;
+  });
+  expose('categories:bulkSetParent', ({ ids, parentId } = {}) => {
+    if (!Array.isArray(ids)) throw new Error('ids must be an array');
+    for (const id of ids) {
+      assertEntityInActiveCompany(categories.get(id), 'Category');
+    }
+    if (parentId != null && parentId !== '') {
+      assertEntityInActiveCompany(categories.get(parentId), 'Parent category');
+    }
+    const r = categories.bulkSetParent(ids, parentId ?? null);
+    emitCatalogChange('category', 'update', null);
     return r;
   });
   expose('categories:remove', (id) => {

@@ -355,3 +355,14 @@ test('asSelected is accepted as a sort key by normalizeConfig', () => {
   assert.equal(normalizeConfig({ sortBy: 'asSelected' }).sortBy, 'asSelected');
   assert.equal(normalizeConfig({ sortBy: 'nonsense' }).sortBy, DEFAULTS.sortBy);
 });
+
+test('requirePhoto excludes products without mainImagePath when enabled', () => {
+  const rows = [
+    product({ id: '1', sku: 'WITH-1', mainImagePath: 'products/a.jpg' }),
+    product({ id: '2', sku: 'NO-IMG', mainImagePath: '' }),
+    product({ id: '3', sku: 'NULL-IMG', mainImagePath: null }),
+  ];
+  assert.equal(normalizeConfig({}).requirePhoto, false);
+  assert.equal(selectProducts(rows, { requirePhoto: false }).length, 3);
+  assert.deepEqual(selectProducts(rows, { requirePhoto: true }).map((p) => p.sku), ['WITH-1']);
+});

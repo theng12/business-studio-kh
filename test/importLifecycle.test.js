@@ -395,6 +395,20 @@ test('AI queue stop waits for the active generation to finish', async () => {
       if (request === './models') {
         return { byKey: () => ({ modelId: 'gpt-image-1', supportsSource: false }) };
       }
+      if (request === './providers/registry') {
+        return {
+          providerConfigFrom: () => ({ configured: true, apiKey: 'dummy' }),
+          getProvider: () => ({
+            id: 'openai',
+            label: 'OpenAI',
+            generate: async () => {
+              markGenerationStarted();
+              await generationReleased;
+              return { outputUrls: [] };
+            },
+          }),
+        };
+      }
       if (request === './providers/openai') {
         return {
           generate: async () => {

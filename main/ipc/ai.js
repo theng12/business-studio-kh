@@ -29,37 +29,134 @@ const aiPrompts = require('../db/aiPrompts');
 const aiGallery = require('../db/aiGallery');
 const aiModels = require('../ai/models');
 const aiCosts = require('../ai/costs');
-const aiOpenai = require('../ai/providers/openai');
+const providerRegistry = require('../ai/providers/registry');
 const queueRunner = require('../ai/queueRunner');
 const imageManager = require('../imageManager');
 const { getDataDir } = require('../db');
 
 /**
- * Live model catalog cache. `GET /v1/models` is cheap but not free, and
- * AI Studio mounts call `ai:listModels` on every visit — cache the result
- * per API key for a few minutes. A key change invalidates it immediately.
+ * Live multi-provider model catalog cache. Caches per credentials signature
+ * for 5 minutes; force-refreshing clears it immediately.
  */
 const MODEL_CACHE_MS = 5 * 60 * 1000;
-let modelCache = { key: null, models: null, at: 0 };
+let modelCache = { sig: null, models: null, at: 0 };
 
-async function loadModelCatalog() {
+function configSignature(cfg) {
+  return JSON.stringify(
+    providerRegistry.listProviders().map((p) => {
+      const state = providerRegistry.providerConfigFrom(cfg, p.id);
+      return [p.id, state.apiKey, state.baseUrl, state.manualModelId];
+    }),
+  );
+}
+
+async function loadRawProviderCatalog(cfg, { forceRefresh = false } = {}) {
+  const configuredProviders = providerRegistry
+    .listProviders()
+    .map((provider) => ({ provider, auth: providerRegistry.providerConfigFrom(cfg, provider.id) }))
+    .filter(({ auth }) => auth.configured);
+
+  if (configuredProviders.length === 0) {
+    return {
+      configuredIds: new Set(),
+      liveProviderIds: new Set(),
+      entries: aiModels.fallbackCatalog().map((m) => ({ ...m, live: false })),
+    };
+  }
+
+  const sig = configSignature(cfg);
+  if (!forceRefresh && modelCache.sig === sig && modelCache.raw && Date.now() - modelCache.at < MODEL_CACHE_MS) {
+    return modelCache.raw;
+  }
+
+  const settled = await Promise.all(
+    configuredProviders.map(async ({ provider, auth }) => {
+      try {
+        const ids = await provider.listModels(auth.apiKey, {
+          baseUrl: auth.baseUrl,
+          manualModelId: auth.manualModelId,
+        });
+        return { providerId: provider.id, modelIds: ids, live: true };
+      } catch (err) {
+        process.stderr.write(`[ai] ${provider.label} live model list failed: ${err.message}\n`);
+        return { providerId: provider.id, modelIds: provider.fallbackModels ?? [], live: false };
+      }
+    }),
+  );
+
+  const liveProviderIds = new Set(settled.filter((s) => s.live).map((s) => s.providerId));
+  const configuredIds = new Set(configuredProviders.map(({ provider }) => provider.id));
+  const models = aiModels.catalogForProviders(settled);
+  const entries = (models.length > 0 ? models : aiModels.fallbackCatalog()).map((m) => ({
+    ...m,
+    live: liveProviderIds.has(m.provider),
+  }));
+
+  const raw = { configuredIds, liveProviderIds, entries };
+  modelCache = { sig, raw, at: Date.now() };
+  return raw;
+}
+
+async function loadModelCatalog({ forceRefresh = false, includeDisabled = false } = {}) {
   const cfg = config.loadConfig();
-  const apiKey = cfg.openaiApiKey;
-  if (!apiKey) return aiModels.MODELS;
-  if (modelCache.key === apiKey && modelCache.models && Date.now() - modelCache.at < MODEL_CACHE_MS) {
-    return modelCache.models;
+  const { configuredIds, liveProviderIds, entries } = await loadRawProviderCatalog(cfg, { forceRefresh });
+  const disabledSet = new Set(Array.isArray(cfg.aiDisabledModels) ? cfg.aiDisabledModels : []);
+
+  const mapped = entries.map((m) => {
+    const deprecated = Boolean(m.deprecated);
+    const enabled = !disabledSet.has(m.key) && !deprecated;
+    return {
+      ...m,
+      deprecated,
+      enabled,
+    };
+  });
+
+  if (!includeDisabled) {
+    return mapped.filter((m) => m.enabled);
   }
-  try {
-    const ids = await aiOpenai.listModels(apiKey);
-    const models = aiModels.catalogFor(ids);
-    modelCache = { key: apiKey, models, at: Date.now() };
-    return models;
-  } catch (err) {
-    // Key present but the live fetch failed — fall back to the built-in
-    // catalog so the picker still works, and leave a breadcrumb in the log.
-    process.stderr.write(`[ai] live model list failed: ${err.message}\n`);
-    return aiModels.MODELS;
+
+  // Include stale / removed model keys remembered on a configured provider so Settings can prune them.
+  const knownKeys = new Set(mapped.map((m) => m.key));
+  const rememberedKeys = [
+    ...(Array.isArray(cfg.aiDisabledModels) ? cfg.aiDisabledModels : []),
+    ...(cfg.aiDefaultModel ? [cfg.aiDefaultModel] : []),
+  ];
+  for (const key of rememberedKeys) {
+    const rawKey = String(key ?? '').trim();
+    if (!rawKey || knownKeys.has(rawKey)) continue;
+    const colon = rawKey.indexOf(':');
+    if (colon <= 0) continue;
+    const providerId = rawKey.slice(0, colon).toLowerCase();
+    const modelId = rawKey.slice(colon + 1).trim();
+    if (!modelId || !configuredIds.has(providerId) || !liveProviderIds.has(providerId)) continue;
+    const provider = providerRegistry.getProvider(providerId);
+    if (!provider) continue;
+    knownKeys.add(rawKey);
+    const entry = aiModels.entryFor(modelId, provider.id);
+    mapped.push({
+      ...(entry ?? {
+        key: rawKey,
+        provider: provider.id,
+        providerLabel: provider.label,
+        modelId,
+        displayName: modelId,
+        family: 'Deprecated',
+        description: 'No longer returned by provider live model list.',
+        supportsSource: false,
+        sizes: ['auto'],
+        qualities: ['auto'],
+        nMax: 1,
+        customSizes: false,
+        estimatedPerImageUsd: null,
+      }),
+      live: false,
+      deprecated: true,
+      enabled: false,
+    });
   }
+
+  return mapped;
 }
 
 /**
@@ -83,6 +180,24 @@ function register({ expose, emitCatalogChange, assertEntityInActiveCompany, asse
   // v0.14.4: AI read channels portable to clients. Mutations +
   // queueing stay local until v0.15.0.
   expose('ai:listModels', () => loadModelCatalog());
+  expose('ai:refreshModels', () => loadModelCatalog({ forceRefresh: true }));
+  expose('ai:listAllModels', ({ forceRefresh = false } = {}) => loadModelCatalog({ forceRefresh: Boolean(forceRefresh), includeDisabled: true }));
+  expose('ai:listProviders', () => {
+    const cfg = config.loadConfig();
+    return providerRegistry.listProviders().map((p) => {
+      const auth = providerRegistry.providerConfigFrom(cfg, p.id);
+      return {
+        id: p.id,
+        label: p.label,
+        description: p.description,
+        configKey: p.configKey,
+        baseUrlConfigKey: p.baseUrlConfigKey ?? null,
+        modelConfigKey: p.modelConfigKey ?? null,
+        docsUrl: p.docsUrl ?? null,
+        configured: auth.configured,
+      };
+    });
+  });
   expose('ai:estimateCost', ({ model, count, ...rest } = {}) => aiCosts.estimateDetailed(model, count, costOptions(rest)));
 
   expose('ai:listPrompts', (companyId) => {
@@ -622,7 +737,18 @@ function register({ expose, emitCatalogChange, assertEntityInActiveCompany, asse
     return filePath;
   });
 
-  exposeLocal('ai:testOpenai', (key) => aiOpenai.testConnection(key));
+  exposeLocal('ai:testOpenai', (key) => providerRegistry.getProvider('openai').testConnection(key));
+  exposeLocal('ai:testProvider', async ({ provider: providerId, apiKey, baseUrl, manualModelId } = {}) => {
+    const provider = providerRegistry.getProvider(providerId);
+    if (!provider) throw new Error(`Unknown AI provider "${providerId}"`);
+    const result = await provider.testConnection(apiKey, { baseUrl, manualModelId });
+    let models = [];
+    try {
+      const ids = await provider.listModels(apiKey, { baseUrl, manualModelId });
+      models = aiModels.catalogFor(ids, provider.id);
+    } catch (_) { /* testConnection already validated reachability */ }
+    return { ...result, models };
+  });
 }
 
 module.exports = { register };

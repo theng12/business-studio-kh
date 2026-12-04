@@ -104,7 +104,7 @@ async function loadComponent(harness) {
     format: 'cjs',
     platform: 'node',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'zustand'],
+    external: ['react', 'react/jsx-runtime', 'zustand', 'react-dom/client'],
     logLevel: 'silent',
   });
   const mod = { exports: {} };
@@ -113,6 +113,7 @@ async function loadComponent(harness) {
     if (id === 'react') return harness.react;
     if (id === 'react/jsx-runtime') return harness.jsxRuntime;
     if (id === 'zustand') return harness.zustand;
+    if (id === 'react-dom/client') return { createRoot: () => ({ render() {}, unmount() {} }) };
     return req(id);
   };
   fn(wrappedRequire, mod, mod.exports);

@@ -1,49 +1,80 @@
 /**
- * Settings' tab list and its one shared state (0.1.128).
+ * Settings' tab list and its one shared state (0.1.128, refactored for ERP).
  *
- * It lives beside the Settings page, which still owns the rendering: both the
- * page's own tab strip and the Modules rail's Settings column read this list
- * through `settingsTabsFor` and the same `useSettingsTab` key, so the two
- * controls can never disagree. Kept out of index.jsx so the Sidebar can import
- * it without pulling the whole Settings page (and every panel it lazy-loads)
- * into the boot bundle and into tests that stub the shared UI module.
+ * Consolidated from 18 flat tabs into 10 grouped tabs across 3 sections:
+ *   WORKSPACE:      General, Company & Branches, Products & Pricing, Studio & Export
+ *   OPERATIONS:     People & Payroll, Operations & Assets
+ *   SYSTEM & DATA:  Data & Backups, Network & Sync, Roles & permissions, About & Support
+ *
+ * Legacy tab keys (from saved localStorage or old deep links) normalize cleanly
+ * to their new home so nothing breaks.
  */
 import { useEffect, useState } from 'react';
 import { hasCap } from '../../lib/capabilities.js';
 import { SIDEBAR_PREFS_EVENT, loadSidebarCollapsed, loadSidebarPrefs } from '../../lib/modules.js';
 
-// v0.22.13: Settings is a tabbed page. This list is the source of truth for
-// both the page's tab strip and the rail's Settings column.
 export const SETTINGS_TABS = [
-  { key: 'general',     label: 'General' },
-  { key: 'this-mac',    label: 'This Mac' },
-  { key: 'library',     label: 'Product Library' },
-  { key: 'categories',  label: 'Categories' },
-  { key: 'ai',          label: 'AI Generation' },
-  { key: 'backups',     label: 'Backups' },
-  { key: 'deleted',     label: 'Recently deleted' },
-  { key: 'multi-mac',   label: 'Multi-Mac' },
-  { key: 'fuel',        label: 'Fuel' },
-  { key: 'people',      label: 'People' },
-  { key: 'payroll',     label: 'Payroll' },
-  { key: 'assets',      label: 'Assets' },
-  { key: 'branches',    label: 'Branches' },
-  { key: 'roles',       label: 'Roles & permissions' },
-  // 0.1.128: Support used to be a footer button; it is a Settings page now.
-  { key: 'support',     label: 'Support' },
-  { key: 'about',       label: 'About' },
+  { key: 'general',    label: 'General',             group: 'Workspace' },
+  { key: 'company',    label: 'Company & Branches',  group: 'Workspace' },
+  { key: 'studio',     label: 'Studio & Export',     group: 'Workspace' },
+
+  { key: 'data',       label: 'Data & Backups',      group: 'System & Data' },
+  { key: 'network',    label: 'Network & Sync',      group: 'System & Data' },
+  { key: 'roles',      label: 'Roles & permissions', group: 'System & Data' },
+  { key: 'about',      label: 'About & Support',     group: 'System & Data' },
 ];
+
+const LEGACY_TAB_MAP = {
+  companies:  'company',
+  branches:   'company',
+  ai:         'studio',
+  backups:    'data',
+  deleted:    'data',
+  history:    'data',
+  'multi-mac': 'network',
+  'this-mac':  'network',
+  support:    'about',
+};
+
+const LEGACY_SUBTAB_MAP = {
+  companies: 'companies',
+  branches:  'branches',
+  backups:   'backups',
+  deleted:   'deleted',
+  history:   'history',
+  support:   'support',
+};
+
 const SETTINGS_TAB_STORAGE_KEY = 'Settings.activeTab';
+
+export function normalizeSettingsTab(key) {
+  if (!key) return 'general';
+  if (SETTINGS_TABS.some((t) => t.key === key)) return key;
+  return LEGACY_TAB_MAP[key] || 'general';
+}
 
 export function loadActiveTab() {
   try {
     const saved = localStorage.getItem(SETTINGS_TAB_STORAGE_KEY);
-    if (saved && SETTINGS_TABS.some((t) => t.key === saved)) return saved;
+    if (saved) return normalizeSettingsTab(saved);
   } catch { /* blocked storage reads as the default */ }
   return 'general';
 }
+
 function saveActiveTab(key) {
   try { localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, key); } catch {}
+}
+
+let pendingSubtab = null;
+const subtabListeners = new Set();
+export function consumePendingSubtab() {
+  const v = pendingSubtab;
+  pendingSubtab = null;
+  return v;
+}
+export function subscribeSettingsSubtab(fn) {
+  subtabListeners.add(fn);
+  return () => { subtabListeners.delete(fn); };
 }
 
 /* One tab state for the page and the sidebar column: whichever changes it — the
@@ -54,11 +85,19 @@ export function subscribeSettingsTab(fn) {
   tabListeners.add(fn);
   return () => { tabListeners.delete(fn); };
 }
-export function selectSettingsTab(key) {
-  if (!SETTINGS_TABS.some((t) => t.key === key)) return;
-  saveActiveTab(key);
-  for (const fn of tabListeners) fn(key);
+
+export function selectSettingsTab(key, explicitSubtab = null) {
+  const normalized = normalizeSettingsTab(key);
+  if (!SETTINGS_TABS.some((t) => t.key === normalized)) return;
+  const sub = explicitSubtab || LEGACY_SUBTAB_MAP[key] || null;
+  if (sub) {
+    pendingSubtab = sub;
+    for (const fn of subtabListeners) fn(normalized, sub);
+  }
+  saveActiveTab(normalized);
+  for (const fn of tabListeners) fn(normalized);
 }
+
 export function useSettingsTab() {
   const [tab, setTab] = useState(loadActiveTab);
   useEffect(() => subscribeSettingsTab(setTab), []);
@@ -82,20 +121,28 @@ export function useColumnOwnsTabs() {
 }
 
 /**
- * The tabs this Mac and this account may see — the same filter the page's tab
- * rail uses, exposed so the sidebar's Settings column cannot disagree.
+ * The tabs this computer and this account may see — the same filter the page's
+ * tab rail uses, exposed so the sidebar's Settings column cannot disagree.
  */
-export function settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem }) {
+export function settingsTabsFor({ isClient, caps, canManageUsers, canManageSystem }) {
   return SETTINGS_TABS.filter((t) => {
-    if (t.key === 'payroll') return canManagePayroll;
-    if (!isClient) return true;                       // the host Mac owns everything
+    if (!isClient) return true;
     if (t.key === 'roles') return canManageUsers;
-    if (t.key === 'fuel') return hasCap(caps, 'fuel.manage');
-    if (t.key === 'assets') return hasCap(caps, 'assets.manage') || canManageSystem;
-    if (t.key === 'branches') return canManageSystem || hasCap(caps, 'assets.manage') || hasCap(caps, 'assets.view');
-    if (t.key === 'people') return hasCap(caps, 'hr.manage');
-    // v0.1.86: the recycle bin is a data-folder operation like backups.
-    if (t.key === 'backups' || t.key === 'deleted') return canManageSystem;
+    if (t.key === 'data') return canManageSystem || hasCap(caps, 'history.view');
     return true;
   });
+}
+
+export function groupSettingsTabs(tabs) {
+  const groups = [];
+  for (const item of tabs) {
+    const name = item.group || 'General';
+    let grp = groups.find((g) => g.label === name);
+    if (!grp) {
+      grp = { label: name, tabs: [] };
+      groups.push(grp);
+    }
+    grp.tabs.push(item);
+  }
+  return groups;
 }

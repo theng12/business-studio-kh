@@ -63,6 +63,13 @@ const loansDomain       = require('./ipc/loans');
 const financeDomain     = require('./ipc/finance');
 const tradeDomain       = require('./ipc/trade');        // Trade Finance (Phase A)
 const packDomain        = require('./ipc/pack');         // Pick & Pack Phase 0
+const salesDomain       = require('./ipc/sales');        // Selling / Sales ERP
+const purchasingOpsDomain = require('./ipc/purchasingOps'); // Purchasing ERP ops
+const inventoryDomain     = require('./ipc/inventory');     // Inventory + Overviews
+const customersDomain     = require('./ipc/customers');     // Customers CRM + Executive Reports
+const accountingErpDomain = require('./ipc/accountingErp'); // Accounting Statements, VAT, People Overview
+const ecommerceDomain     = require('./ipc/ecommerce');     // E-Commerce, Bakong KHQR, Telegram, Doc Designer
+const costCalcDomain      = require('./ipc/costCalculations'); // Multi-Industry Cost Calculator
 
 function registerIpc(_ctx) {
   const helpers = {
@@ -114,6 +121,13 @@ function registerIpc(_ctx) {
   financeDomain.register(helpers);
   tradeDomain.register(helpers);            // Trade Finance (Phase A)
   packDomain.register(helpers);             // Pick & Pack Phase 0
+  salesDomain.register(helpers);            // Selling / Sales ERP
+  purchasingOpsDomain.register(helpers);    // Purchasing ERP ops
+  inventoryDomain.register(helpers);        // Inventory + Overviews
+  customersDomain.register(helpers);        // Customers CRM + Executive Reports
+  accountingErpDomain.register(helpers);    // Accounting Statements, VAT, People Overview
+  ecommerceDomain.register(helpers);        // E-Commerce, Bakong KHQR, Telegram, Doc Designer
+  costCalcDomain.register(helpers);         // Multi-Industry Cost Calculator
 }
 
 module.exports = { registerIpc };

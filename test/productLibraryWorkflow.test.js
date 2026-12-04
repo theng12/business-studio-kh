@@ -24,7 +24,17 @@ const named = (out, name) => findAll(out, (n) => n.type?.name === name);
 const field = (out, label) => named(out, 'Field').find((n) => n.props.label === label).props.children({ id: label }).props;
 function load(file, stubs) {
   const source = esbuild.transformSync(fs.readFileSync(path.join(root, file), 'utf8'), { loader: file.endsWith('.jsx') ? 'jsx' : 'js', format: 'cjs', jsx: 'automatic' }).code;
-  const mod = { exports: {} }; new Function('require', 'module', 'exports', source)((id) => { if (id in stubs) return stubs[id]; if (id.endsWith('listTools.js')) return load('renderer/lib/listTools.js', {}); if (id.endsWith('latestSaveQueue.js')) return load('renderer/lib/latestSaveQueue.js', {}); if (id.endsWith('currencies.js')) return { CURRENCIES: [] }; if (id.endsWith('imageUrl.js')) return { appImageSrc: (p) => p }; return new Proxy({}, { get: (_, key) => ({ [key]: function () {} })[key] }); }, mod, mod.exports); return mod.exports;
+  const mod = { exports: {} }; new Function('require', 'module', 'exports', source)((id) => {
+    if (id in stubs) return stubs[id];
+    if (id.endsWith('.css')) return {};
+    if (id.endsWith('listTools.js')) return load('renderer/lib/listTools.js', {});
+    if (id.endsWith('categoryTree.js')) return load('renderer/lib/categoryTree.js', {});
+    if (id.endsWith('latestSaveQueue.js')) return load('renderer/lib/latestSaveQueue.js', {});
+    if (id.endsWith('units.js')) return { useUnits: () => ({ units: [], defaultUnit: 'pcs', formatUnit: (u) => u }) };
+    if (id.endsWith('currencies.js')) return { CURRENCIES: [] };
+    if (id.endsWith('imageUrl.js')) return { appImageSrc: (p) => p };
+    return new Proxy({}, { get: (_, key) => ({ [key]: function () {} })[key] });
+  }, mod, mod.exports); return mod.exports;
 }
 const A = { id: 'A', sku: 'A', updatedAt: 7 };
 const B = { id: 'B', sku: 'B', updatedAt: 12 };

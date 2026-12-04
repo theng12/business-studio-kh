@@ -162,7 +162,7 @@ async function loadWorkspace(api, hook) {
     format: 'cjs',
     platform: 'node',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react-dom/client', 'zustand', '@imgly/background-removal'],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'zustand', '@imgly/background-removal'],
     logLevel: 'silent',
   });
   const mod = { exports: {} };
@@ -170,6 +170,7 @@ async function loadWorkspace(api, hook) {
   fn((id) => {
     if (id === 'react') return hook.React;
     if (id === 'react/jsx-runtime') return hook.jsxRuntime;
+    if (id === 'react-dom') return { createPortal: (node) => node };
     if (id === 'react-dom/client') return { createRoot: () => ({ render() {}, unmount() {} }) };
     if (id === 'zustand') return zustand;
     return req(id);

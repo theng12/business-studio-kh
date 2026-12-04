@@ -54,6 +54,50 @@ function ratesFor(modelId) {
   return row ? { textIn: row.textIn, imageIn: row.imageIn, imageOut: row.imageOut } : { ...DEFAULT_RATES };
 }
 
+/**
+ * Approximate published per-image USD pricing for non-OpenAI providers.
+ * Used as pre-flight per-image cost hints across Gemini, Together AI, and fal.ai.
+ */
+const APPROX_PER_IMAGE_TABLE = [
+  // Google Gemini & Imagen
+  { provider: 'gemini', match: /imagen-4.*ultra/i, usd: 0.06 },
+  { provider: 'gemini', match: /imagen-4.*fast/i, usd: 0.02 },
+  { provider: 'gemini', match: /^imagen-/i, usd: 0.04 },
+  { provider: 'gemini', match: /^gemini-3.*image/i, usd: 0.06 },
+  { provider: 'gemini', match: /^gemini-.*pro.*image/i, usd: 0.06 },
+  { provider: 'gemini', match: /^gemini-2.*image/i, usd: 0.039 },
+  { provider: 'gemini', match: /.*/, usd: 0.04 },
+
+  // Together AI (FLUX / Kontext / Open models)
+  { provider: 'together', match: /kontext-max/i, usd: 0.08 },
+  { provider: 'together', match: /kontext-pro/i, usd: 0.04 },
+  { provider: 'together', match: /schnell-free/i, usd: 0 },
+  { provider: 'together', match: /schnell/i, usd: 0.003 },
+  { provider: 'together', match: /flux.*pro/i, usd: 0.05 },
+  { provider: 'together', match: /flux.*dev/i, usd: 0.025 },
+  { provider: 'together', match: /.*/, usd: 0.03 },
+
+  // fal.ai (FLUX / Kontext / Recraft)
+  { provider: 'fal', match: /kontext.*max/i, usd: 0.08 },
+  { provider: 'fal', match: /kontext.*pro/i, usd: 0.04 },
+  { provider: 'fal', match: /schnell/i, usd: 0.003 },
+  { provider: 'fal', match: /flux-pro|flux\/pro/i, usd: 0.05 },
+  { provider: 'fal', match: /recraft/i, usd: 0.04 },
+  { provider: 'fal', match: /.*/, usd: 0.03 },
+];
+
+/** Approximate per-image USD price for non-OpenAI providers, or null when unknown. */
+function approxPerImageUsd(modelId) {
+  const raw = String(modelId ?? '').trim();
+  const idx = raw.indexOf(':');
+  if (idx <= 0) return null;
+  const provider = raw.slice(0, idx).toLowerCase();
+  const id = raw.slice(idx + 1).trim();
+  if (!id) return null;
+  const row = APPROX_PER_IMAGE_TABLE.find((r) => r.provider === provider && r.match.test(id));
+  return row ? row.usd : null;
+}
+
 /* ── Output tokens per generated image ─────────────────────── */
 
 /**
@@ -157,9 +201,19 @@ function textInputTokens(prompt) {
  * Returns `{ usd, tokens: { textIn, imageIn, output }, rates }`.
  */
 function estimateCost({ modelId, count = 1, quality = 'auto', size = '1:1', prompt = '', sourceImage = null } = {}) {
-  const rates = ratesFor(modelId);
-  if (!rates) return { usd: null, tokens: null, rates: null };
   const n = Math.max(1, Math.round(Number(count) || 1));
+  const rates = ratesFor(modelId);
+  if (!rates) {
+    const perImage = approxPerImageUsd(modelId);
+    if (perImage == null) return { usd: null, perImageUsd: null, tokens: null, rates: null, billingMode: null };
+    return {
+      usd: +(perImage * n).toFixed(6),
+      perImageUsd: perImage,
+      tokens: null,
+      rates: null,
+      billingMode: 'approx',
+    };
+  }
   const textIn = textInputTokens(prompt);
   const imageIn = sourceImage ? imageInputTokens(sourceImage.width, sourceImage.height) : 0;
   const output = outputTokensFor({ modelId, size, quality });
@@ -172,8 +226,10 @@ function estimateCost({ modelId, count = 1, quality = 'auto', size = '1:1', prom
 
   return {
     usd: +usd.toFixed(6),
+    perImageUsd: +(usd / n).toFixed(6),
     tokens: { textIn, imageIn, output, outputTotal: output * n, count: n },
     rates,
+    billingMode: 'tokens',
   };
 }
 
@@ -201,10 +257,12 @@ function actualCostFromUsage(usage, modelId) {
 
 module.exports = {
   RATE_TABLE,
+  APPROX_PER_IMAGE_TABLE,
   DEFAULT_RATES,
   LOW_OUTPUT_TOKENS,
   QUALITY_MULTIPLIER,
   ratesFor,
+  approxPerImageUsd,
   outputTokensFor,
   imageInputTokens,
   textInputTokens,

@@ -7,6 +7,7 @@ import { Lightbox } from '../../components/Lightbox.jsx';
 import { ImageStrip } from './ImageStrip.jsx';
 import { CanvasView } from './CanvasView.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
+import { processingRecipe } from './processingRecipe.js';
 import { parseAspectRatio, reshapeCropRect } from './cropGeometry.js';
 import { defaultSettings, mergeSettings } from '../../lib/workspaceSettings.js';
 import { removeBackground } from '../../lib/bgRemoval.js';
@@ -16,6 +17,7 @@ import { confirm } from '../../components/ConfirmModal.jsx';
 import { parseConflictError, resolveSaveConflict } from '../../components/ConflictModal.jsx';
 import { shortcutBlocked } from '../../components/ShortcutsModal.jsx';
 import { ProductCombobox } from '../AIStudio/ProductCombobox.jsx';
+import { entryIdsFrom, undoImageDeletes } from '../ProductLibrary/undoDelete.js';
 
 export function ImageWorkspace() {
   const activeProductId = useAppStore((s) => s.activeProductId);
@@ -59,6 +61,10 @@ export function ImageWorkspace() {
   const workspaceNavIds = useAppStore((s) => s.workspaceNavIds);
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const openProductInWorkspace = useAppStore((s) => s.openProductInWorkspace);
+  const openLibraryProduct = useAppStore((s) => s.openLibraryProduct);
+  const setAiSourceProduct = useAppStore((s) => s.setAiSourceProduct);
+  const sendProductsToExport = useAppStore((s) => s.sendProductsToExport);
+  const openOverlayForProduct = useAppStore((s) => s.openOverlayForProduct);
   const frozenNavRef = useRef(null);
   const navProducts = useMemo(
     () => workspaceNavList({ navIds: workspaceNavIds, allProducts, activeProductId, companyId: activeCompanyId, frozen: frozenNavRef }),
@@ -66,6 +72,12 @@ export function ImageWorkspace() {
   );
 
   const [settings, setSettings] = useState(defaultSettings());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const undoStackRef = useRef([]);
+  const lastUndoPushAtRef = useRef(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [dirtySinceProcess, setDirtySinceProcess] = useState(false);
   const [processingLabel, setProcessingLabel] = useState(null);
   const [cropMode, setCropMode] = useState(false);
   const [cropPreviewState, setCropPreviewState] = useState(null);
@@ -429,6 +441,12 @@ export function ImageWorkspace() {
     const context = ensureEditorContext(image, activeProductIdRef.current);
     const enteringIdentity = displayedIdentityRef.current !== identity;
     displayedIdentityRef.current = identity;
+    if (enteringIdentity) {
+      setDirtySinceProcess((v) => (v ? false : v));
+      undoStackRef.current = [];
+      lastUndoPushAtRef.current = 0;
+      setCanUndo((v) => (v ? false : v));
+    }
     // A remote refresh repaints an idle editor only when it is not older than
     // our last ACK. Dirty editors keep both the draft and its original base.
     if (context.dirty) {
@@ -509,6 +527,240 @@ export function ImageWorkspace() {
     ? `app-image://local/${encodeURIComponent(settings.watermark.relativePath)}`
     : null;
 
+  async function handleAddImage() {
+    if (!activeProductId || processing || processingRunRef.current || cropApplying) return;
+    const productId = activeProductId;
+    try {
+      const filePath = await window.api.files.pickImageFile();
+      if (!filePath) return;
+      const res = await window.api.images.importForProduct(productId, filePath);
+      if (activeProductIdRef.current !== productId) return;
+      if (res?.skipped) {
+        addToast('This photo is already on the product', 'info');
+      } else {
+        addToast('Photo added to product', 'success');
+      }
+      await refreshWorkspaceImages(productId);
+      if (activeProductIdRef.current !== productId) return;
+      if (res?.added?.id) {
+        const currentList = useAppStore.getState().workspaceImages;
+        const nextIdx = currentList.findIndex((im) => im.id === res.added.id);
+        if (nextIdx >= 0) setWorkspaceImageIndex(nextIdx);
+      }
+      bumpProcessedTick();
+      await useAppStore.getState().refreshProducts();
+    } catch (err) {
+      addToast(`Add photo failed: ${err.message}`, 'error');
+    }
+  }
+
+  async function handleSetMainImage(img) {
+    if (!activeProductId || !img?.filepath || processing || processingRunRef.current || cropApplying) return;
+    const productId = activeProductId;
+    try {
+      await flushPendingSave();
+      await window.api.images.setMainImage(productId, img.filepath);
+      if (activeProductIdRef.current !== productId) return;
+      await refreshWorkspaceImages(productId);
+      if (activeProductIdRef.current !== productId) return;
+      setWorkspaceImageIndex(0);
+      bumpProcessedTick();
+      await useAppStore.getState().refreshProducts();
+      addToast('Set as main photo', 'success');
+    } catch (err) {
+      addToast(`Couldn't set main photo: ${err.message}`, 'error');
+    }
+  }
+
+  function pushUndoSnapshot(prevSnapshot) {
+    const now = Date.now();
+    const stack = undoStackRef.current;
+    if (stack.length > 0 && now - lastUndoPushAtRef.current < 400) {
+      lastUndoPushAtRef.current = now;
+      return;
+    }
+    lastUndoPushAtRef.current = now;
+    stack.push(prevSnapshot);
+    if (stack.length > 30) stack.shift();
+    setCanUndo(true);
+  }
+
+  function handleSettingsChange(nextSettings) {
+    const prev = settingsRef.current;
+    setSettings(nextSettings);
+    pushUndoSnapshot(prev);
+    if (activeImageRef.current?.isProcessed) setDirtySinceProcess(true);
+  }
+
+  function handleUndoSettings() {
+    if (!undoStackRef.current.length || cropApplying) return;
+    const prev = undoStackRef.current.pop();
+    setCanUndo(undoStackRef.current.length > 0);
+    setSettings(prev);
+    if (activeImageRef.current?.isProcessed) setDirtySinceProcess(true);
+  }
+
+  async function handleRevertProcessed() {
+    if (!activeImage || !activeImage.isProcessed || processing || processingRunRef.current || cropApplying) return false;
+    const image = activeImage;
+    const productId = activeProductId;
+    const context = ensureEditorContext(image, productId);
+    const generation = activeEditorGenerationRef.current;
+    processingRunRef.current = true;
+    setWorkspaceProcessing(true);
+    setProcessingLabel('Reverting…');
+    if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
+    saveDebounceRef.current = null;
+    try {
+      await flushContext(context);
+      if (!isCurrentContext(context, generation)) return false;
+      const rows = await window.api.workspace.revertImage(
+        productId,
+        image.id,
+        image.contentHash ?? null,
+        context.acknowledgedRevision,
+      );
+      const row = findWorkspaceImage(rows, image.id);
+      if (row) acknowledgeContext(context, row);
+      if (activeProductIdRef.current === productId) {
+        if (mountedRef.current) {
+          setDirtySinceProcess(false);
+          setWorkspaceViewMode('single');
+        }
+        await refreshWorkspaceImages(productId);
+        if (activeProductIdRef.current === productId) bumpProcessedTick();
+        useAppStore.getState().refreshProducts();
+      }
+      addToast('Reverted to original photo', 'success');
+      return true;
+    } catch (err) {
+      addToast(parseConflictError(err)
+        ? 'This image changed elsewhere. Save or refresh before reverting.'
+        : `Revert failed: ${err.message}`, 'error');
+      return false;
+    } finally {
+      if (mountedRef.current) {
+        setProcessingLabel(null);
+        setWorkspaceProcessing(false);
+      }
+      processingRunRef.current = false;
+    }
+  }
+
+  async function handleAutoReframe() {
+    if (!activeImage || !activeProductId || processing || processingRunRef.current || cropApplying) return false;
+    const image = activeImage;
+    const productId = activeProductId;
+    const context = ensureEditorContext(image, productId);
+    const generation = activeEditorGenerationRef.current;
+    processingRunRef.current = true;
+    setWorkspaceProcessing(true);
+    setProcessingLabel('Reframing…');
+    if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
+    saveDebounceRef.current = null;
+    try {
+      try {
+        await flushContext(context);
+      } catch (_) {
+        return false;
+      }
+      if (!isCurrentContext(context, generation)) return false;
+      await window.api.images.reframeImage({
+        productId,
+        filepath: image.filepath,
+        scale: Math.max(0.3, Math.min(1, Number(settingsRef.current.productFillPct ?? 85) / 100)),
+        autoCrop: true,
+        fillMode: 'color',
+        fillColor: String(settingsRef.current.backgroundColor || '').toLowerCase() === 'transparent'
+          ? '#FFFFFF'
+          : (settingsRef.current.backgroundColor || '#FFFFFF'),
+      });
+      editorContextsRef.current.delete(context.identity);
+      if (!isCurrentContext(context, generation)) return false;
+      await refreshWorkspaceImages(productId);
+      if (activeProductIdRef.current !== productId) return false;
+      bumpProcessedTick();
+      useAppStore.getState().refreshProducts();
+      addToast('Auto-centered & reframed photo', 'success');
+      return true;
+    } catch (err) {
+      addToast(`Reframe failed: ${err.message}`, 'error');
+      return false;
+    } finally {
+      if (mountedRef.current) {
+        setProcessingLabel(null);
+        setWorkspaceProcessing(false);
+      }
+      processingRunRef.current = false;
+    }
+  }
+
+  async function handleReorderImages(newOrder) {
+    if (!activeProductId || !Array.isArray(newOrder) || processing || processingRunRef.current || cropApplying) return;
+    const productId = activeProductId;
+    const activeId = activeImageRef.current?.id;
+    try {
+      await flushPendingSave();
+      await window.api.images.reorderImages(productId, newOrder);
+      if (activeProductIdRef.current !== productId) return;
+      await refreshWorkspaceImages(productId);
+      if (activeProductIdRef.current !== productId) return;
+      if (activeId) {
+        const idx = useAppStore.getState().workspaceImages.findIndex((im) => im.id === activeId);
+        if (idx >= 0) setWorkspaceImageIndex(idx);
+      }
+      bumpProcessedTick();
+      useAppStore.getState().refreshProducts();
+      addToast('Reordered photos', 'success');
+    } catch (err) {
+      addToast(`Reorder failed: ${err.message}`, 'error');
+    }
+  }
+
+  async function handleRemoveImage(img) {
+    if (!activeProductId || !img?.id || processing || processingRunRef.current || cropApplying) return;
+    const productId = activeProductId;
+    const ok = await confirm({
+      title: 'Remove this photo?',
+      message: `"${img.filename}" will be moved to Recently deleted. You can restore it from Undo or Settings.`,
+      confirmLabel: 'Remove image',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      if (img.id === activeImageRef.current?.id) {
+        if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
+      }
+      const res = await window.api.images.removeFromProduct(productId, img.id, img.contentHash ?? null, { withEntry: true });
+      editorContextsRef.current.delete(imageIdentity(img));
+      if (activeProductIdRef.current !== productId) return;
+      await refreshWorkspaceImages(productId);
+      if (activeProductIdRef.current !== productId) return;
+      bumpProcessedTick();
+      useAppStore.getState().refreshProducts();
+      const entryIds = entryIdsFrom(res);
+      addToast(`Removed ${img.filename}`, 'success', entryIds.length === 0 ? undefined : {
+        action: {
+          label: 'Undo',
+          onClick: () => undoImageDeletes({
+            entryIds,
+            addToast,
+            onRestored: async () => {
+              useAppStore.getState().refreshProducts?.();
+              if (activeProductIdRef.current === productId) {
+                await refreshWorkspaceImages(productId);
+                bumpProcessedTick();
+              }
+            },
+          }),
+        },
+      });
+    } catch (err) {
+      addToast(`Remove failed: ${err.message}`, 'error');
+    }
+  }
+
   async function handleUploadWatermark() {
     try {
       const filePath = await window.api.files.pickImageFile();
@@ -585,6 +837,9 @@ export function ImageWorkspace() {
     }
     const row = findWorkspaceImage(res, image.id);
     if (row) acknowledgeContext(context, row);
+    if (mountedRef.current && image.id === activeImageRef.current?.id) {
+      setDirtySinceProcess(false);
+    }
     // Only repaint if we are still looking at the product this run was for.
     if (activeProductIdRef.current === runProductId) {
       try {
@@ -867,15 +1122,29 @@ export function ImageWorkspace() {
 
   useEffect(() => {
     function onKeyDown(e) {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || shortcutBlocked(e.target, document)
+      if (e.defaultPrevented || shortcutBlocked(e.target, document)
         || e.target?.closest?.('input, select, [role="slider"], [role="radio"], [role="radiogroup"]')
         || loading || processing || processingRunRef.current || cropApplying || !activeProductId || !images.length) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (cropMode || !undoStackRef.current.length) return;
+        e.preventDefault();
+        handleUndoSettings();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         if (cropMode) return;
         const index = activeIdx + (e.key === 'ArrowLeft' ? -1 : 1);
         if (index < 0 || index >= images.length) return;
         e.preventDefault();
         if (!e.repeat) void handleSelectImage(index);
+      } else if (e.key === '[' || e.key === ']') {
+        if (cropMode || !navProducts.length) return;
+        const pIdx = navProducts.findIndex((p) => p.id === activeProductId);
+        const nextIdx = pIdx + (e.key === '[' ? -1 : 1);
+        if (nextIdx < 0 || nextIdx >= navProducts.length) return;
+        e.preventDefault();
+        if (!e.repeat) openProductInWorkspace(navProducts[nextIdx].id, { navIds: workspaceNavIds });
       } else if (e.key === '+' || e.key === '=' || e.key === '-') {
         e.preventDefault();
         setWorkspaceZoom(zoom + (e.key === '-' ? -0.25 : 0.25));
@@ -888,21 +1157,12 @@ export function ImageWorkspace() {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  /* UI pass, 2026-10: the header carries only the §6 save status + Save (the
-   * house order, docs/UI_GUIDE.md). Product navigation, the view switch and
-   * flip used to share the header's action slot with it and crowded the title
-   * and SKU chip off the row; they are the page's toolbar now. */
+  /* Unified studio layout with Overlay Studio:
+   * - Header carries SaveStatus, ProductNav stepper/combobox, and Edit Product.
+   * - Slim toolbar below holds the Single / Before-After view toggle and
+   *   cross-studio links (AI Studio, Overlay Studio, Export). */
   const toolbar = (
     <div className="toolbar ws-toolbar">
-      <ProductNav
-        products={navProducts}
-        pickerProducts={allProducts}
-        activeProductId={activeProductId}
-        // Stepping keeps the frozen list the Library handed over.
-        onPick={(id) => { if (id) openProductInWorkspace(id, { navIds: workspaceNavIds }); }}
-        busy={processing}
-      />
-      <span className="toolbar__spacer" />
       <div className="segments" role="group" aria-label="View">
         <button
           type="button"
@@ -917,26 +1177,32 @@ export function ImageWorkspace() {
           onClick={() => setWorkspaceViewMode('beforeAfter')}
         >Before / After</button>
       </div>
-      {/* v0.26.14: flip the source file on disk. Destructive — same
-          IPC the Library Lightbox calls. Disabled if no active image. */}
-      <div className="segments" role="group" aria-label="Flip source image">
-        <button
-          type="button"
-          className="segment ws-segment-icon"
-          onClick={() => handleFlipActive('h')}
-          disabled={!activeImage || processing || cropApplying}
-          title="Flip horizontally (mirror left ↔ right). Rewrites the source file on disk."
-          aria-label="Flip horizontally"
-        ><FlipIcon axis="h" />Flip H</button>
-        <button
-          type="button"
-          className="segment ws-segment-icon"
-          onClick={() => handleFlipActive('v')}
-          disabled={!activeImage || processing || cropApplying}
-          title="Flip vertically (mirror top ↕ bottom). Rewrites the source file on disk."
-          aria-label="Flip vertically"
-        ><FlipIcon axis="v" />Flip V</button>
-      </div>
+      <span className="toolbar__spacer" />
+      {activeProductId ? (
+        <div className="ws-toolbar__links">
+          <Button
+            size="sm"
+            onClick={() => {
+              setAiSourceProduct(activeProductId);
+              setActiveModule('aistudio');
+            }}
+            disabled={processing || cropApplying}
+            title="Send this product to AI Studio for background or lifestyle scene generation"
+          >AI Studio →</Button>
+          <Button
+            size="sm"
+            onClick={() => (openOverlayForProduct ? openOverlayForProduct(activeProductId) : setActiveModule('overlay'))}
+            disabled={processing || cropApplying}
+            title="Open Overlay Studio with this product as preview backdrop"
+          >Overlay Studio →</Button>
+          <Button
+            size="sm"
+            onClick={() => sendProductsToExport?.([activeProductId])}
+            disabled={processing || cropApplying}
+            title="Send this product to Export Center"
+          >Export →</Button>
+        </div>
+      ) : null}
     </div>
   );
   const productLabel = sku ? (productName ? `${sku} · ${productName}` : sku) : null;
@@ -946,13 +1212,23 @@ export function ImageWorkspace() {
       <div className="page page--workspace">
         <PageHeader
           title="Image Workspace"
-          subtitle="Process images per product — background, canvas, enhance."
+          subtitle="Clean, crop, resize, remove background, and watermark product photos."
           backTo={{ module: 'library', label: 'Product Library' }}
         />
         <EmptyState
           title="No product selected"
-          body="Open a product from the Product Library to start processing."
-          action={<Button variant="primary" onClick={() => setActiveModule('library')}>Go to Product Library</Button>}
+          body="Pick a product below or open one from Product Library to edit and export its photos."
+          action={
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', width: 320, maxWidth: '100%' }}>
+              <ProductCombobox
+                products={allProducts}
+                value={null}
+                onChange={(id) => { if (id) openProductInWorkspace(id); }}
+                ariaLabel="Choose a product to edit in Image Workspace"
+              />
+              <Button variant="primary" onClick={() => setActiveModule('library')}>Go to Product Library</Button>
+            </div>
+          }
         />
       </div>
     );
@@ -962,9 +1238,28 @@ export function ImageWorkspace() {
     <div className="page page--workspace">
       <PageHeader
         title="Image Workspace"
+        subtitle={productLabel}
         backTo={{ module: 'library', label: 'Product Library' }}
-        contextChip={productLabel ? <span className="ws-chip" title={productLabel}>{productLabel}</span> : null}
-        actions={images.length ? <SaveStatus status={saveStatus} onSave={handleSaveNow} /> : null}
+        actions={
+          <div className="ws-header-actions">
+            {images.length ? <SaveStatus status={saveStatus} onSave={handleSaveNow} /> : null}
+            <ProductNav
+              products={navProducts}
+              pickerProducts={allProducts}
+              activeProductId={activeProductId}
+              onPick={(id) => { if (id) openProductInWorkspace(id, { navIds: workspaceNavIds }); }}
+              busy={processing}
+            />
+            {activeProductId ? (
+              <Button
+                size="sm"
+                onClick={() => openLibraryProduct(activeProductId)}
+                disabled={processing || cropApplying}
+                title="Open this product record in Product Library"
+              >Edit Product</Button>
+            ) : null}
+          </div>
+        }
       />
       {toolbar}
 
@@ -973,66 +1268,106 @@ export function ImageWorkspace() {
       ) : images.length === 0 ? (
         <EmptyState
           title="No images on this product"
-          body="Add some images from the Product Library, then come back here."
-          action={<Button onClick={() => setActiveModule('library')}>Open Library</Button>}
+          body="Import a photo right here or manage images from the Product Library."
+          action={
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <Button variant="primary" onClick={handleAddImage}>Add photo…</Button>
+              <Button onClick={() => setActiveModule('library')}>Open Library</Button>
+            </div>
+          }
         />
       ) : (
-        <div className="ws-layout">
-          <ImageStrip
-            images={images}
-            activeIndex={activeIdx}
-            onSelect={handleSelectImage}
-            onPreview={(idx) => setLightbox({ open: true, idx })}
-          />
-          <CanvasView
-            image={activeImage}
-            settings={settings}
-            fillPreview={fillPreview}
-            viewMode={viewMode}
-            divider={divider}
-            onDividerChange={setWorkspaceDivider}
-            processing={processing}
-            processingLabel={progress
-              ? `${processingLabel ?? 'Processing'} (${progress.current + 1}/${progress.total})`
-              : processingLabel}
-            cacheBust={processedTick}
-            zoom={zoom}
-            onZoomChange={setWorkspaceZoom}
-            guides={guides}
-            onToggleGuides={toggleWorkspaceGuides}
-            cropMode={cropMode}
-            onToggleCropMode={toggleCropMode}
-            onCropChange={handleCropChange}
-            onCropAspectChange={handleCropAspectChange}
-            onApplyCrop={handleApplyCrop}
-            onCancelCrop={handleCancelCrop}
-            cropApplying={cropApplying && cropRunEditorKeyRef.current === activeEditorKey}
-            cropCommitBusy={cropApplying}
-            cropPreview={cropPreview}
-            onCropReady={setCropFrameReadyUrl}
-            // v0.49.17: rotate buttons relocated from SettingsPanel.
-            onRotationChange={(deg) => { if (!processingRunRef.current) setSettings((s) => ({ ...s, rotation: ((Math.round(Number(deg) / 90) * 90) % 360 + 360) % 360 })); }}
-          />
-          <SettingsPanel
-            settings={settings}
-            onChange={setSettings}
-            onApplyThis={handleApplyThis}
-            onApplyAll={handleApplyAll}
-            totalImages={images.length}
-            processing={processing || cropApplying}
-            cropLocked={cropApplying && cropRunEditorKeyRef.current === activeEditorKey}
-            hasImage={!!activeImage}
-            watermarkSrc={watermarkSrc}
-            onUploadWatermark={handleUploadWatermark}
-            fillPreview={fillPreview}
-            onToggleFillPreview={setWorkspaceFillPreview}
-            // v0.49.20: bridge from Workspace watermark → Overlay templates.
-            // The Save-as-Template button in the watermark section calls back
-            // here so we can surface the success toast next to the bulk-apply
-            // hint, instead of jamming an alert() into the panel.
-            onWatermarkSavedAsTemplate={(name) => addToast(`Saved "${name}" as Overlay template — bulk-apply from Library`, 'success')}
-          />
-        </div>
+        <>
+          <div className="ws-layout">
+            <SettingsPanel
+              settings={settings}
+              onChange={handleSettingsChange}
+              onApplyThis={handleApplyThis}
+              onApplyAll={handleApplyAll}
+              totalImages={images.length}
+              processing={processing || cropApplying}
+              cropLocked={cropApplying && cropRunEditorKeyRef.current === activeEditorKey}
+              hasImage={!!activeImage}
+              watermarkSrc={watermarkSrc}
+              onUploadWatermark={handleUploadWatermark}
+              fillPreview={fillPreview}
+              onToggleFillPreview={setWorkspaceFillPreview}
+              companyId={activeCompanyId}
+              isProcessed={!!activeImage?.isProcessed}
+              onRevert={handleRevertProcessed}
+              canUndo={canUndo}
+              onUndo={handleUndoSettings}
+              // v0.49.20: bridge from Workspace watermark → Overlay templates.
+              // The Save-as-Template button in the watermark section calls back
+              // here so we can surface the success toast next to the bulk-apply
+              // hint, instead of jamming an alert() into the panel.
+              onWatermarkSavedAsTemplate={(name) => addToast(`Saved "${name}" as Overlay template — bulk-apply from Library`, 'success')}
+            />
+            <CanvasView
+              image={activeImage}
+              settings={settings}
+              fillPreview={fillPreview}
+              viewMode={viewMode}
+              divider={divider}
+              onDividerChange={setWorkspaceDivider}
+              processing={processing}
+              processingLabel={progress
+                ? `${processingLabel ?? 'Processing'} (${progress.current + 1}/${progress.total})`
+                : processingLabel}
+              cacheBust={processedTick}
+              zoom={zoom}
+              onZoomChange={setWorkspaceZoom}
+              guides={guides}
+              onToggleGuides={toggleWorkspaceGuides}
+              cropMode={cropMode}
+              onToggleCropMode={toggleCropMode}
+              onCropChange={handleCropChange}
+              onCropAspectChange={handleCropAspectChange}
+              onApplyCrop={handleApplyCrop}
+              onCancelCrop={handleCancelCrop}
+              cropApplying={cropApplying && cropRunEditorKeyRef.current === activeEditorKey}
+              cropCommitBusy={cropApplying}
+              cropPreview={cropPreview}
+              onCropReady={setCropFrameReadyUrl}
+              onFlip={handleFlipActive}
+              onReframe={handleAutoReframe}
+              flipBusy={processing || cropApplying}
+              watermarkSrc={watermarkSrc}
+              dirtySinceProcess={dirtySinceProcess}
+              // v0.49.17: rotate buttons relocated from SettingsPanel.
+              onRotationChange={(deg) => {
+                if (!processingRunRef.current) {
+                  const prev = settingsRef.current;
+                  setSettings((s) => ({ ...s, rotation: ((Math.round(Number(deg) / 90) * 90) % 360 + 360) % 360 }));
+                  pushUndoSnapshot(prev);
+                  if (activeImageRef.current?.isProcessed) setDirtySinceProcess(true);
+                }
+              }}
+            />
+            <ImageStrip
+              images={images}
+              activeIndex={activeIdx}
+              onSelect={handleSelectImage}
+              onPreview={(idx) => setLightbox({ open: true, idx })}
+              cacheBust={processedTick}
+              onAddImage={handleAddImage}
+              onSetMain={handleSetMainImage}
+              onReorder={handleReorderImages}
+              onRemove={handleRemoveImage}
+              busy={processing || cropApplying}
+            />
+          </div>
+          <footer className="ws-statusbar" aria-label="Workspace output summary">
+            <span className="ws-statusbar__recipe" aria-label="Processing recipe">
+              {processingRecipe(settings)}
+            </span>
+            <span className="ws-statusbar__meta muted">
+              {settings.sourceCropRect
+                ? 'Crop draft active — click Apply crop below the canvas first'
+                : 'Settings autosave · Click Apply to render'}
+            </span>
+          </footer>
+        </>
       )}
 
       <Lightbox
@@ -1153,17 +1488,6 @@ function Chevron({ dir }) {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
       <path d={dir === 'left' ? 'M7.5 2.5L4 6l3.5 3.5' : 'M4.5 2.5L8 6l-3.5 3.5'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Mirror glyph: a dashed axis with a solid and an outlined half. */
-function FlipIcon({ axis }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={axis === 'v' ? { transform: 'rotate(90deg)' } : undefined}>
-      <path d="M7 1.5v11" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.6 1.6" strokeLinecap="round" />
-      <path d="M5 3.5L1.5 10.5H5z" fill="currentColor" />
-      <path d="M9 3.5l3.5 7H9z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   );
 }

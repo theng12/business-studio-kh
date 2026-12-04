@@ -1,0 +1,191 @@
+/* Multi-Layer Category Tree Manager styles (scoped to Categories module). */
+
+.categories-page {
+  max-width: none !important;
+  width: 100%;
+}
+
+.categories-page__add {
+  flex-wrap: wrap;
+}
+
+.categories-page__add .input {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.categories-page__add-parent {
+  flex: 0 1 250px;
+  min-width: 180px;
+}
+
+.categories-toolbar__tree-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.categories-bulk-bar {
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.categories-bulk-bar__move {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.categories-bulk-bar__label {
+  font-size: var(--fs-sm);
+  color: var(--c-text-muted);
+  white-space: nowrap;
+}
+
+.categories-bulk-bar__select {
+  min-width: 200px;
+  max-width: 280px;
+}
+
+/* Tree cell layout & subtle branch connectors */
+.categories-tree__cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.categories-tree__branch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 22px;
+}
+
+.categories-tree__branch--nested::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: -8px;
+  bottom: 10px;
+  width: 10px;
+  border-left: 1px solid var(--c-border-strong);
+  border-bottom: 1px solid var(--c-border-strong);
+  border-bottom-left-radius: 3px;
+  pointer-events: none;
+}
+
+.categories-tree__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.categories-tree__toggle:hover {
+  background: var(--c-hover-bg);
+  color: var(--c-text);
+}
+
+.categories-tree__toggle-spacer {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.categories-tree__name-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.categories-tree__name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.categories-tree__sub-badge {
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+  background: var(--c-hover-bg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-pill);
+  padding: 1px 6px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.categories-tree__path {
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.categories-tree__count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.categories-tree__count-total {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+}
+
+.categories-tree__move-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.categories-tree__move-select {
+  min-width: 180px;
+  max-width: 260px;
+}
+
+.categories-tree__inline-sub-row td {
+  background: var(--c-hover-bg);
+}
+
+.categories-tree__inline-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.categories-tree__inline-sub .input {
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+
+.categories-table .is-actions {
+  white-space: nowrap;
+}
+
+.categories-table .is-actions > .btn + .btn {
+  margin-left: 6px;
+}
+
+.categories-table th.is-actions,
+.categories-table td.is-actions {
+  text-align: right;
+}

@@ -40,6 +40,13 @@ export function Brands() {
   // v0.1.67: search / sort / multi-select state.
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState('name');
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('Brands.viewMode') || 'grid'; } catch { return 'grid'; }
+  });
+  function changeViewMode(m) {
+    setViewMode(m);
+    try { localStorage.setItem('Brands.viewMode', m); } catch { /* ignore */ }
+  }
   // Selection and the shift-anchor live in ONE state object and are updated
   // functionally, so two clicks landing in the same React batch compose
   // instead of the second one overwriting the first.
@@ -288,6 +295,10 @@ export function Brands() {
             <span>Select all visible</span>
           </label>
           <div className="toolbar__spacer" />
+          <div style={{ display: 'inline-flex', gap: 4 }}>
+            <Button size="sm" variant={viewMode === 'grid' ? 'primary' : 'ghost'} onClick={() => changeViewMode('grid')}>Grid</Button>
+            <Button size="sm" variant={viewMode === 'list' ? 'primary' : 'ghost'} onClick={() => changeViewMode('list')}>List</Button>
+          </div>
           {/* v0.1.67: a summary chip, not a selectable row. Choosing it opens
               the Product Library with its own unassigned filter applied, where
               the products can be fixed in bulk. It is deliberately NOT part of
@@ -313,6 +324,56 @@ export function Brands() {
           </div>
         ) : null}
 
+        {viewMode === 'list' ? (
+          <div className="dash-panel" style={{ padding: 0, overflow: 'hidden' }}>
+            <table className="lib-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={{ width: 36, padding: '10px 12px' }} />
+                  <th style={{ textAlign: 'left', padding: '10px 14px' }}>Brand</th>
+                  <th style={{ textAlign: 'right', padding: '10px 14px' }}>Products</th>
+                  <th style={{ textAlign: 'right', padding: '10px 14px' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleBrands.map((b, index) => {
+                  const iconSrc = appImageSrc(b.icon, b.updatedAt);
+                  const initials = b.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+                  const isSelected = selected.includes(b.id);
+                  return (
+                    <tr key={b.id} style={{ borderTop: '1px solid var(--c-border)' }}>
+                      <td style={{ padding: '10px 12px' }}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={(e) => onRowSelect(index, e)}
+                          aria-label={`Select ${b.name}`}
+                        />
+                      </td>
+                      <td style={{ padding: '10px 14px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div
+                            className={`brand-icon-preview brand-icon-preview--row${iconSrc ? ' has-icon' : ''}`}
+                            style={iconSrc ? undefined : { background: b.color || '#1c1c1f' }}
+                          >
+                            {iconSrc ? <img src={iconSrc} alt="" /> : <span>{initials}</span>}
+                          </div>
+                          <strong>{b.name}</strong>
+                        </div>
+                      </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                        {b.productCount} product{b.productCount === 1 ? '' : 's'}
+                      </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                        <Button size="sm" onClick={() => setEditing(b)}>Edit</Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
         <div className="card-grid">
           {visibleBrands.map((b, index) => {
             // Stamped: a replaced icon keeps its path, so the URL must change.
@@ -351,6 +412,7 @@ export function Brands() {
             );
           })}
         </div>
+        )}
 
         {sorted.length === 0 ? (
           <EmptyState title="No matches" body={`Nothing matches "${search}". Try a shorter search.`} />

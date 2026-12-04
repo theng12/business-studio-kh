@@ -16,7 +16,68 @@ export const BASE_FIELDS = [
   ['description', 'Description'], ['colorFinish', 'Color / Finish'], ['variant', 'Variant'],
   ['unit', 'Unit'], ['priceRetail', 'Retail price'], ['priceWholesale', 'Wholesale price'],
   ['expiryDate', 'Expiry date'], ['countryOfOrigin', 'Country of origin'],
+  ['brand.name', 'Brand name'], ['brand.tagline', 'Brand tagline'], ['brand.website', 'Brand website'],
+  ['brand.distributor', 'Brand distributor / header'], ['brand.address', 'Brand address'],
+  ['brand.email', 'Brand email'], ['brand.phone', 'Brand phone'],
+  ['brand.footerNote', 'Brand footer note'], ['brand.contactLine', 'Brand website & email'],
 ];
+
+/** Read a brand.* field from a brand object + its labelMeta packaging profile. */
+export function brandFieldValue(brand, field) {
+  if (!brand || typeof brand !== 'object') return '';
+  if (field === 'brand.name') return String(brand.name ?? '');
+  const meta = brand.labelMeta && typeof brand.labelMeta === 'object' ? brand.labelMeta : {};
+  if (field === 'brand.contactLine') {
+    const joined = [meta.website, meta.email, meta.phone].filter((x) => typeof x === 'string' && x.trim()).join('   ');
+    return joined || String(meta.footerNote ?? '');
+  }
+  if (typeof field === 'string' && field.startsWith('brand.')) {
+    const key = field.slice(6);
+    return String(meta[key] ?? '');
+  }
+  return '';
+}
+
+/** Resolve dynamic brand accent strip visibility and color. */
+export function resolveBrandAccent(el, brand) {
+  if (!el?.brandAccent) return { visible: true, color: null };
+  const meta = brand?.labelMeta && typeof brand.labelMeta === 'object' ? brand.labelMeta : {};
+  const pos = meta.accentPosition || 'none';
+  if (pos === 'none') return { visible: false, color: null };
+  const targetPos = el.brandAccentPosition || 'any';
+  if ((targetPos === 'top' || targetPos === 'bottom') && pos !== targetPos) {
+    return { visible: false, color: null };
+  }
+  return { visible: true, color: brand?.color || el.fill || '#111827' };
+}
+
+/** Return templates usable for a product, ranked: pinned default -> brand override -> shared brand-aware. */
+export function templatesForProduct(templates, product) {
+  const list = Array.isArray(templates) ? templates : [];
+  const productBrandId = product?.brandId || null;
+  const defaultId = product?.defaultLabelTemplateId || null;
+  const compatible = list.filter((t) => !t?.brandId || (productBrandId && t.brandId === productBrandId));
+  return [...compatible].sort((a, b) => {
+    const score = (t) => {
+      if (defaultId && t.id === defaultId) return 3;
+      if (productBrandId && t.brandId === productBrandId) return 2;
+      return 1;
+    };
+    return score(b) - score(a);
+  });
+}
+
+export function preferredTemplateForProduct(templates, product, targetDims = null) {
+  const ranked = templatesForProduct(templates, product);
+  if (targetDims && Number(targetDims.widthMm) > 0 && Number(targetDims.heightMm) > 0) {
+    const exactSize = ranked.find((t) =>
+      Math.abs(Number(t.widthMm) - Number(targetDims.widthMm)) < 0.05
+      && Math.abs(Number(t.heightMm) - Number(targetDims.heightMm)) < 0.05
+    );
+    if (exactSize) return exactSize;
+  }
+  return ranked[0] || null;
+}
 
 /**
  * `[[value, label], …]` for the dropdown: the base fields, then one entry per
@@ -99,10 +160,13 @@ export function formatDateValue(value, mode) {
   return `${y}-${mo}-${d}`;
 }
 
-/** Does the product have a value for this field (a price counts when it has
- *  an amount)? Used by the "show only when" condition. */
-export function hasFieldValue(product, field) {
+/** Does the product (or its brand) have a value for this field?
+ *  Used by the "show only when" condition and "Hide when empty". */
+export function hasFieldValue(product, field, brand = null) {
   if (!field) return false;
+  if (typeof field === 'string' && field.startsWith('brand.')) {
+    return brandFieldValue(brand, field).trim() !== '';
+  }
   const source = labelPriceSource(field);
   if (source) { const entry = priceEntry(product, source); return !!entry && entry.amount != null; }
   const value = product?.[field];
@@ -110,17 +174,17 @@ export function hasFieldValue(product, field) {
 }
 
 /** The per-element show condition (empty = always shown). */
-export function elementShown(element, product) {
+export function elementShown(element, product, brand = null) {
   if (!element?.showIfField) return true;
-  const has = hasFieldValue(product, element.showIfField);
+  const has = hasFieldValue(product, element.showIfField, brand);
   return element.showIfWhen === 'empty' ? !has : has;
 }
 
 /** Hide an element whose own value is empty, when it asks to. */
-export function elementHasContent(element, product) {
+export function elementHasContent(element, product, brand = null) {
   if (!element?.hideWhenEmpty) return true;
   if (element.manualValue != null && element.manualValue !== '') return true;
-  return hasFieldValue(product, element.field || 'name');
+  return hasFieldValue(product, element.field || 'name', brand);
 }
 
 /** The print resolution an image element actually gets, from its pixel width

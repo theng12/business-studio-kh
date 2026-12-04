@@ -382,4 +382,43 @@ test('workspace handlers retain the selected image row across concurrent image c
     assert.equal(processed.workspaceSettings.canvasWidth, 64);
     assert.equal(processed.processedFilepath, result.processedRelativePath);
   });
+
+  await t.test('workspace:revertImage validator requires identity and revert clears processed state', async () => {
+    const validate = getValidator('workspace:revertImage');
+    assert.equal(validate({ productId: 'p1', imageId: 'i1', expectedContentHash: 'h1', expectedWorkspaceRevision: 0 }), true);
+    assert.notEqual(validate({ productId: 'p1', imageId: 'i1' }), true);
+    assert.notEqual(validate({ productId: 'p1', imageId: 'i1', expectedContentHash: 'h1', expectedWorkspaceRevision: -1 }), true);
+
+    const { dataDir, handlers, addProduct, addImage } = fixture();
+    const product = addProduct('REVERT-TEST');
+    const source = await solidPng(90, 140, 200);
+    const image = addImage(product, 0, sha1(source), source);
+
+    const processed = await handlers.get('workspace:processImage')(identityPayload(product, image, {
+      canvasWidth: 64,
+      canvasHeight: 64,
+      removeBackground: true,
+      backgroundColor: 'transparent',
+      outputFormat: 'webp',
+      outputQuality: 85,
+      tone: { exposure: 0, warmth: 15, saturation: 20 },
+    }));
+    const outAbs = path.join(dataDir, processed.processedRelativePath);
+    assert.ok(processed.processedRelativePath.endsWith('.webp'));
+    assert.equal(fs.existsSync(outAbs), true);
+    const meta = await sharp(outAbs).metadata();
+    assert.equal(meta.format, 'webp');
+    assert.equal(meta.hasAlpha, true);
+
+    await handlers.get('workspace:revertImage')({
+      productId: product.id,
+      imageId: image.id,
+      expectedContentHash: image.contentHash,
+      expectedWorkspaceRevision: productImages.getById(product.id, image.id).workspaceRevision,
+    });
+    const reverted = productImages.getById(product.id, image.id);
+    assert.equal(reverted.isProcessed, false);
+    assert.equal(reverted.processedFilepath, null);
+    assert.equal(fs.existsSync(outAbs), false);
+  });
 });

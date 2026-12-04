@@ -7,8 +7,15 @@ export function processingRecipe(settings) {
   const height = clamp(Math.round(settings.canvasHeight || 2000), 64, 8192);
   const fill = clamp(Number(settings.productFillPct ?? 85), 30, 100);
   const background = settings.backgroundColor || '#FFFFFF';
-  const color = FILL_SWATCHES.find((swatch) => swatch.value.toLowerCase() === background.toLowerCase())?.label || background;
-  const parts = [`${width} × ${height} px`, 'PNG', `${fill}% fill`, settings.removeBackground ? 'Remove background' : 'Keep background', `${color} canvas`];
+  const transparentBg = String(background).toLowerCase() === 'transparent' && !!settings.removeBackground;
+  const reqFmt = String(settings.outputFormat || 'png').toLowerCase();
+  const fmtLabel = (reqFmt === 'jpg' || reqFmt === 'jpeg') && !transparentBg
+    ? 'JPEG'
+    : (reqFmt === 'webp' ? 'WebP' : 'PNG');
+  const color = transparentBg
+    ? 'Transparent'
+    : (FILL_SWATCHES.find((swatch) => swatch.value.toLowerCase() === String(background).toLowerCase())?.label || background);
+  const parts = [`${width} × ${height} px`, fmtLabel, `${fill}% fill`, settings.removeBackground ? 'Remove background' : 'Keep background', `${color} canvas`];
   const rotation = ((Math.round(Number(settings.rotation ?? 0) / 90) * 90) % 360 + 360) % 360;
   if (rotation) parts.push(`Rotate ${rotation}°`);
   if (settings.autoAdjust) parts.push('Auto-adjust');
@@ -21,6 +28,10 @@ export function processingRecipe(settings) {
   if (crop && (crop.x > 0 || crop.y > 0 || crop.width < 1 || crop.height < 1)) parts.push('Canvas crop');
   const exposure = Number(settings.tone?.exposure) || 0;
   if (exposure) parts.push(`Exposure ${exposure > 0 ? '+' : ''}${exposure / 100} stop`);
+  const warmth = clamp(Number(settings.tone?.warmth) || 0, -100, 100);
+  if (warmth) parts.push(`Warmth ${warmth > 0 ? '+' : ''}${warmth}`);
+  const sat = clamp(Number(settings.tone?.saturation) || 0, -100, 100);
+  if (sat) parts.push(`Saturation ${sat > 0 ? '+' : ''}${sat}`);
   for (const [key, label] of [['sharpen', 'Sharpen'], ['denoise', 'Noise reduction']]) {
     const value = clamp(Number(settings.detail?.[key]) || 0, 0, 100);
     if (value) parts.push(`${label} ${value}`);

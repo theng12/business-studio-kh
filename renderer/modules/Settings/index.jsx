@@ -1,42 +1,42 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import { hasCap } from '../../lib/capabilities.js';
-import { Button, Input, Modal, Select } from '../../components/ui.jsx';
+import { Badge, Button, Input, Modal, Select } from '../../components/ui.jsx';
+import { AiProviderIcon } from '../../components/AiProviderIcon.jsx';
+import { formatPerImageCost } from '../../components/AiModelPicker.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { MARKETPLACE_PRESETS } from '../../lib/presets.js';
 import { prefetchLocalModel } from '../../lib/bgRemoval.js';
-import { loadHoverPreview, saveHoverPreview } from '../ProductLibrary/index.jsx';
-import { CategoriesBody } from '../Categories/index.jsx';
 import { BgModelCachePanel } from './BgModelCachePanel.jsx';
 import { ModeSegment, ServerModePanel, ClientModePanel, RestartBanner, MigrationPanel } from './MultiMacPanel.jsx';
-// CrashLogPanel is used INSIDE AboutCard — no need to re-import it here.
 import { AboutCard } from './AboutPanel.jsx';
 import { BackupsPanel } from './BackupsPanel.jsx';
 import { DeletedItemsPanel } from './DeletedItemsPanel.jsx';
-import { PriceGroupsPanel } from './PriceGroupsPanel.jsx';
 import { RolesPanel } from './RolesPanel.jsx';
 import { ExchangeRateControl } from './ExchangeRateControl.jsx';
+import { BusinessModePanel } from './BusinessModePanel.jsx';
 import { SidebarSettings } from './SidebarSettings.jsx';
 import { SupportBody } from '../Support/index.jsx';
 import { KioskModePanel } from '../Kiosk/KioskModeSettings.jsx';
 import { BackupReminder } from '../../components/BackupReminder.jsx';
 import { ConnectionStatus } from '../../components/ConnectionStatus.jsx';
-// Fuel F1: Settings → Fuel. Lazy so the fuel screens stay out of the boot bundle.
-const FuelSettingsPanel = lazy(() => import('../Fuel/FuelSettingsPanel.jsx').then((m) => ({ default: m.FuelSettingsPanel })));
-// Fixed Assets: Settings → Assets (register, categories, rates, closed months) and
-// Settings → Branches. Lazy for the same reason.
-const AssetSettingsPanel = lazy(() => import('../Assets/AssetSettingsPanel.jsx').then((m) => ({ default: m.AssetSettingsPanel })));
-const BranchesPanel = lazy(() => import('../Assets/BranchesPanel.jsx').then((m) => ({ default: m.BranchesPanel })));
-// HR1: Settings → People (schedules, holidays, leave types, attendance rules). Lazy, like Fuel.
-const PeopleSettingsPanel = lazy(() => import('../People/PeopleSettingsPanel.jsx').then((m) => ({ default: m.PeopleSettingsPanel })));
-const PayrollSettingsPanel = lazy(() => import('../People/PayrollSettings.jsx').then((m) => ({ default: m.PayrollSettings })));
+import { LOCALES, useLocale } from '../../lib/i18n.js';
 
-// v0.22.13: Settings is now tabbed. SETTINGS_TABS, the shared tab state and
-// the capability filter live in ./settingsTabs.js so the sidebar can import
-// them without pulling this whole page into the boot bundle; they are
-// re-exported here because this page is their home and its tests read them.
+const BranchesPanel = lazy(() => import('../Assets/BranchesPanel.jsx').then((m) => ({ default: m.BranchesPanel })));
+const HistoryPanel = lazy(() => import('../History/index.jsx').then((m) => ({ default: m.History })));
+const CompaniesPanel = lazy(() => import('../Companies/index.jsx').then((m) => ({ default: m.Companies })));
+const BakongKhqrSetup = lazy(() => import('../Ecommerce/index.jsx').then((m) => ({ default: m.BakongKhqrSetup })));
+const TelegramChannel = lazy(() => import('../Ecommerce/index.jsx').then((m) => ({ default: m.TelegramChannel })));
+
 export { SETTINGS_TABS, loadActiveTab, selectSettingsTab, settingsTabsFor, useSettingsTab } from './settingsTabs.js';
-import { settingsTabsFor, useSettingsTab, useColumnOwnsTabs } from './settingsTabs.js';
+import {
+  consumePendingSubtab,
+  groupSettingsTabs,
+  settingsTabsFor,
+  subscribeSettingsSubtab,
+  useColumnOwnsTabs,
+  useSettingsTab,
+} from './settingsTabs.js';
 
 export function Settings() {
   const exportProfiles = useAppStore((s) => s.exportProfiles);
@@ -49,27 +49,36 @@ export function Settings() {
   const [configRetry, setConfigRetry] = useState(0);
   const configRequest = useRef(0);
   const [config, setConfig] = useState(null);
-  // v0.26.25: snapshot the restart-sensitive values at the moment
-  // Settings first loaded. The client runtime + the server runtime
-  // read these once at app boot — changing them in this session
-  // means the still-running runtime is using the OLD values. Compare
-  // current vs snapshot to decide when to surface the restart banner.
-  // Captured on first config load (see useEffect below) and never
-  // touched again until the next app launch.
   const [bootSnapshot, setBootSnapshot] = useState(null);
-  // v0.49.33: removed `showApiKey` + `testing` — they only existed
-  // for the remove.bg API key field, which is gone with the engine.
   const [versionInfo, setVersionInfo] = useState(null);
   const [pendingDataFolder, setPendingDataFolder] = useState(null);
   const [modelDownload, setModelDownload] = useState({ state: 'idle', label: '' });
-  // v0.22.13: which tab is showing. Persists in localStorage so a
-  // round-trip to Library + back doesn't drop you back on General.
-  // 0.1.128: shared with the sidebar's Settings column (useSettingsTab).
+
   const [tab, selectTab] = useSettingsTab();
   const columnOwnsTabs = useColumnOwnsTabs();
-  // v0.49.33: refreshAppConfig is no longer subscribed here — the only
-  // call site was the bgRemovalEngine / removeBgApiKey patch handler,
-  // both of which are gone with the paid bg-removal engine.
+
+  // Internal sub-tabs for consolidated sections
+  const [companySub, setCompanySub] = useState('companies');
+  const [studioSub, setStudioSub] = useState('ai');
+  const [dataSub, setDataSub] = useState('backups');
+  const [aboutSub, setAboutSub] = useState('about');
+
+  // Honour deep-link sub-tab requests both on mount and while Settings is already open
+  useEffect(() => {
+    function applySub(targetTab, sub) {
+      if (!sub) return;
+      if (targetTab === 'company' && (sub === 'companies' || sub === 'branches')) setCompanySub(sub);
+      if (targetTab === 'studio' && (sub === 'ai' || sub === 'bg' || sub === 'export' || sub === 'khqr' || sub === 'telegram')) setStudioSub(sub);
+      if (targetTab === 'data' && (sub === 'backups' || sub === 'deleted' || sub === 'history')) setDataSub(sub);
+      if (targetTab === 'about' && (sub === 'about' || sub === 'support')) setAboutSub(sub);
+    }
+    const pending = consumePendingSubtab();
+    if (pending) applySub(tab, pending);
+    return subscribeSettingsSubtab((targetTab, sub) => {
+      consumePendingSubtab();
+      applySub(targetTab, sub);
+    });
+  }, [tab]);
 
   useEffect(() => {
     const request = ++configRequest.current;
@@ -77,10 +86,6 @@ export function Settings() {
     window.api.settings.getAll().then((cfg) => {
       if (request !== configRequest.current) return;
       setConfig(cfg); setConfigState('ready');
-      // v0.26.25: take the boot snapshot once, on first config load.
-      // Subsequent patches mutate `config` but not `bootSnapshot`, so
-      // the comparison in RestartBanner stays anchored to the values
-      // the running runtimes ACTUALLY have in memory.
       setBootSnapshot((prev) => prev ?? {
         mode: cfg?.mode ?? 'standalone',
         clientServerUrl: cfg?.clientServerUrl ?? '',
@@ -103,22 +108,14 @@ export function Settings() {
     if (activeCompanyId) refreshExportProfiles();
   }, [activeCompanyId, refreshExportProfiles]);
 
-  // v0.1.21: which Mac is this? Several settings belong to the Mac that holds
-  // the data, not the one showing the screen — see the AI tab and the data-folder
-  // row. `config.mode` is the app mode from the local config, the same value the
-  // tab filter below already uses.
   const isClient = config?.mode === 'client';
-  // The current user's capabilities — the same source the sidebar reads, so the
-  // nav and these tabs cannot disagree about who may do what.
   const clientConnection = useAppStore((s) => s.clientConnection);
   const caps = isClient ? (clientConnection?.user?.caps || ['*']) : ['*'];
   const canManagePayroll = !isClient || hasCap(clientConnection?.user?.caps, 'payroll.manage');
   const canManageUsers = hasCap(caps, 'users.manage');
-  // The same capability the SERVER requires for `backups:*` (see the map in
-  // main/util/capabilities.js). Without this the Backups tab was offered to an
-  // editor and then refused by the server — a dead control, which is the exact
-  // thing this round set out to remove.
   const canManageSystem = hasCap(caps, 'system.manage');
+  const canViewHistory = !isClient || hasCap(caps, 'history.view');
+  const canManageBranches = !isClient || canManageSystem || hasCap(caps, 'assets.manage') || hasCap(caps, 'assets.view');
 
   if (configState !== 'ready') {
     return (
@@ -130,10 +127,6 @@ export function Settings() {
   }
 
   async function patch(key, value) {
-    /* v0.1.28: a rejected settings write used to be invisible.
-     * Every control on this page calls patch() directly from an onChange, and
-     * nothing awaited or caught it, so a failure meant the toggle silently
-     * sprang back. One catch here covers all of them. */
     let next;
     try {
       next = await window.api.settings.setOne(key, value);
@@ -142,10 +135,6 @@ export function Settings() {
       return;
     }
     setConfig(next);
-    // v0.49.33: the only keys we used to mirror in the Zustand store
-    // (`bgRemovalEngine`, `removeBgApiKey`) were removed with the paid
-    // bg-removal engine. If we ever start mirroring another key here,
-    // re-add the `refreshAppConfig()` call inside its branch.
   }
 
   async function handlePrefetchBgModel() {
@@ -175,14 +164,12 @@ export function Settings() {
   }
 
   async function handleChangeDataFolder() {
-    // Pick the new folder first.
     const next = await window.api.files.pickFolder();
     if (!next) return;
     if (next === config.dataDir) {
-      addToast('That’s already the current data folder.', 'info');
+      addToast('That is already the current data folder.', 'info');
       return;
     }
-    // Open the dedicated modal — explicit "Move existing data" checkbox + single confirm button.
     setPendingDataFolder(next);
   }
 
@@ -204,491 +191,410 @@ export function Settings() {
     }
   }
 
-  // v0.49.33: handleTestRemoveBg was removed with the paid bg-removal
-  // engine — the API-key field, the test button, and the monthly-usage
-  // counter that drove it are all gone.
-
-  // v0.22.13: category add/remove handlers used to live here. They
-  // moved to renderer/modules/Categories/index.jsx so the Settings
-  // page doesn't grow when the user adds a category mid-session.
-
   const TOKEN_OPTIONS = ['SKU', 'NAME', 'COLOR', 'BRAND', 'INDEX', 'DATE'];
+  const visibleTabs = settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem });
+  const groupedTabs = groupSettingsTabs(visibleTabs);
 
   return (
     <div className="page page--settings">
       <PageHeader title="Settings" />
 
-      {/* v0.26.25: restart banner. Pinned just below the page header
-          so it sits above ALL tabs — connection settings live in the
-          Multi-Mac tab, but the banner needs to be visible from any
-          tab the user might have open (you might switch back to
-          General after editing the URL and forget the change is
-          pending). Compares current config against the boot snapshot
-          and shows itself only when something restart-relevant has
-          drifted in this session. */}
       <RestartBanner config={config} snapshot={bootSnapshot} addToast={addToast} />
 
       <div className={`settings-shell${columnOwnsTabs ? ' settings-shell--one' : ''}`}>
-        {/* v0.22.13: vertical tab rail on the left. Each button is
-            also accessible via keyboard (focus + Enter); the rail
-            stays put as a sibling of the scrollable pane so navigating
-            doesn't lose your place.
-            0.1.128: in the Modules rail the page column lists these same
-            tabs and is the control — the page then shows only the section.
-            Classic, or a collapsed rail, keeps this strip. */}
         {columnOwnsTabs ? null : (
-        <nav className="settings-tabs" aria-label="Settings sections">
-          {settingsTabsFor({ isClient, caps, canManagePayroll, canManageUsers, canManageSystem })
-            .map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              className={`settings-tab${tab === t.key ? ' is-active' : ''}`}
-              onClick={() => selectTab(t.key)}
-              aria-pressed={tab === t.key}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
+          <nav className="settings-tabs" aria-label="Settings sections">
+            {groupedTabs.map((grp) => (
+              <div key={grp.label} className="settings-tabs__group">
+                <div className="settings-tabs__group-label">{grp.label}</div>
+                {grp.tabs.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    className={`settings-tab${tab === t.key ? ' is-active' : ''}`}
+                    onClick={() => selectTab(t.key)}
+                    aria-pressed={tab === t.key}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
         )}
 
         <div className="settings-pane" data-settings-tab={tab}>
 
-        {tab === 'this-mac' && (
-          <div className="settings-page">
-            <h2 className="section-title">This Mac</h2>
-            <ConnectionStatus />
-            <p className="muted">Build: {versionInfo?.app ?? 'Unknown'} · {versionInfo ? `${versionInfo.platform} · ${versionInfo.arch}` : 'platform unknown'}</p>
-          </div>
-        )}
+          {/* ── 1. GENERAL ─────────────────────────────────────────────── */}
+          {tab === 'general' && (
+            <div className="settings-page">
+              <h2 className="section-title">General</h2>
 
-        {tab === 'multi-mac' && (
-        <div className="settings-page">
-        <h2 className="section-title">Multi-Mac (beta)</h2>
-
-        <SettingRow
-          label="Mode"
-          hint="Standalone: this Mac only (the default). Server: this Mac keeps the data and shares it with your other Macs and the phone viewer. Client: this Mac works on another Mac's data over the network. Changing mode restarts the app."
-        >
-          <ModeSegment config={config} addToast={addToast} />
-        </SettingRow>
-
-        {config.mode === 'server' || (config.mode === 'client' && canManageUsers) ? (
-          <ServerModePanel config={config} addToast={addToast} clientMode={config.mode === 'client'} />
-        ) : null}
-
-        {config.mode === 'client' ? (
-          <ClientModePanel config={config} patch={patch} />
-        ) : (
-          /* v0.1.51: the client connection fields MUST be reachable before
-           * switching to client mode. They used to render only when the mode
-           * was already 'client', while the Mode guard refuses to switch
-           * without them — a deadlock with no way to enter the address or
-           * token. They are always shown now; this heading appears only
-           * outside client mode so the two cases don't look duplicated. */
-          <div id="client-connection">
-            <h2 className="section-title">Client connection</h2>
-            <p className="settings-note" role="note">
-              Fill in the server address and user token here <strong>before</strong> switching
-              Mode to Client — client mode cannot start without them. These fields are
-              ignored while this Mac is in Standalone or Server mode.
-            </p>
-            <ClientModePanel config={config} patch={patch} />
-          </div>
-        )}
-
-        {/* HR1: this Mac as the shop's clock-in kiosk (renderer/modules/Kiosk). */}
-        <h2 className="section-title">Attendance kiosk</h2>
-        <KioskModePanel config={config} addToast={addToast} />
-
-        {/* v0.26.32: migration section — applies in all three modes.
-            Standalone Macs may want to move to a new machine; Server
-            Macs migrating to a dedicated Mac mini is the canonical
-            use case; Client Macs probably won't use it but it's still
-            harmless to show — the buttons only touch the local
-            machine's filesystem. Hidden behind a small visual divider
-            so the user sees Migration as its own concern, separate
-            from per-mode setup. */}
-        {config.mode !== 'client' ? (
-          <>
-            <h2 className="section-title">Migration</h2>
-            <MigrationPanel config={config} addToast={addToast} />
-          </>
-        ) : null}
-        </div>
-        )}
-
-        {tab === 'general' && (
-        <div className="settings-page">
-        <h2 className="section-title">General</h2>
-
-        <SettingRow
-          label="Theme"
-          hint="Light, Dark, or follow your operating system."
-        >
-          <ThemeSegment />
-        </SettingRow>
-
-        <SettingRow
-          label="Exchange rate"
-          hint="Riel per US dollar, saved on this Mac. Used by the Cost Calculator and price sorting on this Mac; prices still show in their own currency."
-        >
-          <ExchangeRateControl />
-        </SettingRow>
-
-        <SettingRow
-          label="Default output folder"
-          hint="Where Export Center writes the final marketplace-ready image files (JPG / PNG / WEBP). Pre-fills the destination picker so you don't keep navigating to the same folder on every export run."
-        >
-          <div className="setting-control-row">
-            <Input
-              value={config.defaultExportFolder ?? ''}
-              readOnly
-              placeholder="Not set — Export Center will ask each time"
-              onChange={() => {}}
-            />
-            <Button onClick={handlePickDefaultExportFolder}>Pick…</Button>
-            {config.defaultExportFolder ? (
-              <Button variant="ghost" onClick={() => patch('defaultExportFolder', null)}>Clear</Button>
-            ) : null}
-          </div>
-        </SettingRow>
-
-        <SettingRow
-          label="Default export profile"
-          hint={activeCompanyId
-            ? 'A profile bundles output size + format + quality + background fill + naming pattern (e.g. an Amazon 2000×2000 JPG profile). Pre-selecting one means Export Center opens to it instead of an empty selector. Build profiles in Export Center.'
-            : 'Select a company first — profiles are managed per company in Export Center.'}
-        >
-          <Select
-            value={config.defaultExportProfileId ?? ''}
-            onChange={(e) => patch('defaultExportProfileId', e.target.value || null)}
-          >
-            <option value="">— None —</option>
-            {exportProfiles.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </Select>
-        </SettingRow>
-
-        <SettingRow
-          label="Data folder"
-          hint="SQLite database and image assets live here. Changing the folder restarts the app. Point at a folder on iCloud Drive (or any cloud-synced folder) to share data across Macs — see notes below."
-        >
-          {isClient ? (
-            <div className="settings-note" role="note">
-              <strong>Your data lives on the server Mac.</strong> This Mac has no
-              local data folder to show or change — it reads everything from the
-              Mac you connected to in Settings → Multi-Mac. To move the data, do it
-              on that Mac.
-            </div>
-          ) : (
-          <div className="setting-control-row">
-            <Input value={config.dataDir} readOnly onChange={() => {}} title={config.dataDir} aria-label="Data folder path" />
-            {config.dataDirIsCloud ? (
-              <span className="data-folder-tag data-folder-tag--cloud" title="This folder is inside iCloud Drive">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M3.5 9.5a2.25 2.25 0 0 1-.3-4.48A3 3 0 0 1 9 4.6a2.45 2.45 0 0 1-.25 4.9z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-                </svg>
-                iCloud
-              </span>
-            ) : (
-              <span className="data-folder-tag data-folder-tag--local" title="This folder is on local disk only">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M1.5 3.5a1 1 0 0 1 1-1h2.3l1 1.2h3.7a1 1 0 0 1 1 1v4.3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-                </svg>
-                Local
-              </span>
-            )}
-            <Button onClick={() => window.api.app.openDataFolder().catch((e) => addToast(e.message, 'error'))}>Open</Button>
-            <Button onClick={handleChangeDataFolder}>Change…</Button>
-          </div>
-          )}
-          {config.dataDirIsCloud ? (
-            <div className="cloud-sync-note">
-              <strong>iCloud sync mode active.</strong> Business Studio KH switched SQLite into a sync-friendly journal mode automatically. To avoid corruption:
-              <ul>
-                <li><b>Quit the app completely before switching computers.</b> Cmd+Q, not just closing the window.</li>
-                <li>Wait until iCloud finishes syncing on the source Mac before opening on the destination — the folder's cloud icon in Finder should be a solid checkmark, not cycling arrows.</li>
-                <li><b>Don't open the app on two Macs at once.</b> SQLite will corrupt if both write simultaneously.</li>
-                <li>In System Settings → iCloud → iCloud Drive, make sure <em>Optimize Mac Storage</em> is OFF for this folder — otherwise macOS may evict files you need.</li>
-              </ul>
-            </div>
-          ) : null}
-        </SettingRow>
-
-        {/* UI pass, 2026-10: the background-removal rows are their own
-            section, so they no longer read as more "General" rows. */}
-        <h2 className="section-title">Background removal</h2>
-
-        {/* v0.49.33: the "Background removal engine" picker (local vs
-            remove.bg API) was removed along with the paid engine
-            itself. Only the bundled local @imgly engine remains, so
-            there's no choice to surface anymore — the section now
-            jumps straight to the model pre-download + cache management
-            rows below. */}
-
-        <SettingRow
-          label="Pre-download local model"
-          hint={
-            config.mode === 'client'
-              ? 'Bg removal runs ON THIS MAC. The @imgly WASM model downloads ~80 MB from staticimgly.com on first use. Pre-fetch it now so you\'re not stuck waiting the first time you open the Workspace. Subsequent app launches reuse the cache. The server is NOT a middleman — each Mac downloads + caches its own copy.'
-              : 'The @imgly engine downloads a ~80 MB model on first use. Pre-fetch it now so you\'re not stuck waiting the first time you open the Workspace. Subsequent app launches reuse the cache.'
-          }
-        >
-          <div className="setting-control-row">
-            <Button
-              onClick={handlePrefetchBgModel}
-              disabled={modelDownload.state === 'running'}
-            >
-              {modelDownload.state === 'running' ? 'Downloading…' :
-               modelDownload.state === 'done'    ? 'Re-download' :
-                                                   'Download model now'}
-            </Button>
-            {modelDownload.label ? (
-              <span
-                className={`muted bg-model-status bg-model-status--${modelDownload.state}`}
+              <SettingRow
+                label="Appearance"
+                hint="Switch between Light, Dark, or follow your operating system."
               >
-                {modelDownload.label}
-              </span>
-            ) : null}
-          </div>
-        </SettingRow>
+                <ThemeSegment />
+              </SettingRow>
 
-        {/* v0.26.39: cache visibility + Clear cache. Reads from
-            `app:getCacheInfo` on mount + after Clear. Showing the
-            actual MB count + last-used date converts "is it cached?"
-            from a leap-of-faith into a visible fact, which is the
-            whole point of this row. App updates do NOT touch this
-            cache — it lives in ~/Library/Application Support/...
-            which is outside the .app bundle. */}
-        <SettingRow
-          label="Local model cache"
-          hint="Where the @imgly model is stored on this Mac. App updates DO NOT touch this cache — only deleting the data folder or clicking Clear below forces a re-download. Total size dominated by the ~80MB ONNX model; a few KB of other HTTPS responses live here too."
-        >
-          <BgModelCachePanel />
-        </SettingRow>
+              <SettingRow
+                label="Language"
+                hint="Interface language (English, Khmer, Chinese). Also available directly above Settings in the left rail."
+              >
+                <LocaleSegment />
+              </SettingRow>
 
-        {/* v0.49.33: the "remove.bg API key" + "remove.bg usage this
-            month" rows were removed when the paid engine was dropped.
-            The local @imgly model is now the only background-removal
-            path; it doesn't need an API key or a monthly counter. */}
+              <SettingRow
+                label="Exchange rate"
+                hint="Riel per US dollar saved on this computer. Used by the Cost Calculator, POS, and multi-currency sorting."
+              >
+                <ExchangeRateControl />
+              </SettingRow>
 
-        {/* v0.1.55: custom price groups. This is where a "custom price" is
-            defined — it becomes an extra amount + currency on every product.
-            UI pass, 2026-10: its own section at the end of the tab; it used
-            to sit between Default export profile and Data folder, so Data
-            folder looked like part of Price groups. */}
-        <h2 className="section-title">Price groups</h2>
-        <PriceGroupsPanel />
+              <h2 className="section-title">Business Mode</h2>
+              <BusinessModePanel />
 
-        {/* 0.1.128: the sidebar layout + what it lists. Display-only. */}
-        <h2 className="section-title">Sidebar</h2>
-        <SidebarSettings caps={caps} />
+              <h2 className="section-title">Sidebar &amp; Navigation</h2>
+              <SidebarSettings caps={caps} />
+            </div>
+          )}
 
-        </div>
-        )}
+          {/* ── 2. COMPANY & BRANCHES ──────────────────────────────────── */}
+          {tab === 'company' && (
+            <div className="settings-page settings-page--wide">
+              <SubTabs
+                value={companySub}
+                onChange={setCompanySub}
+                items={[
+                  { key: 'companies', label: 'Companies' },
+                  ...(canManageBranches ? [{ key: 'branches', label: 'Branches & Warehouses' }] : []),
+                ]}
+              />
+              {companySub === 'companies' && (
+                <Suspense fallback={<p className="muted">Loading…</p>}>
+                  <CompaniesPanel embedded />
+                </Suspense>
+              )}
+              {companySub === 'branches' && canManageBranches && (
+                <Suspense fallback={<p className="muted">Loading…</p>}>
+                  <BranchesPanel />
+                </Suspense>
+              )}
+            </div>
+          )}
 
-        {tab === 'library' && (
-        <div className="settings-page">
-        <h2 className="section-title">Product Library</h2>
+          {/* ── 3. STUDIO & EXPORT ─────────────────────────────────────── */}
+          {tab === 'studio' && (
+            <div className={`settings-page${studioSub === 'khqr' || studioSub === 'telegram' ? ' settings-page--wide' : ''}`}>
+              <SubTabs
+                value={studioSub}
+                onChange={setStudioSub}
+                items={[
+                  { key: 'ai', label: 'AI Studio' },
+                  { key: 'bg', label: 'Background Removal' },
+                  { key: 'export', label: 'Export Center' },
+                  { key: 'khqr', label: 'Bakong KHQR' },
+                  { key: 'telegram', label: 'Telegram' },
+                ]}
+              />
 
-        <SettingRow
-          label="Hover preview"
-          hint="When on, hovering a grid card with multiple images cycles through all of them. When off, the card just shows the main image (the small +N badge in the corner stays either way so you can tell at a glance which products have extras)."
-        >
-          <HoverPreviewSegment />
-        </SettingRow>
+              {studioSub === 'ai' && (
+                <>
+                  <h2 className="section-title">AI Studio Providers</h2>
+                  {isClient ? (
+                    <div className="settings-note" role="note">
+                      <strong>AI keys live on the server computer.</strong> In client mode the host running your data executes generations with its configured provider keys and concurrency limit. Change them in Settings → Studio &amp; Export on the server.
+                    </div>
+                  ) : (
+                    <AiProvidersManager config={config} patch={patch} />
+                  )}
+                </>
+              )}
 
-        </div>
-        )}
+              {studioSub === 'bg' && (
+                <>
+                  <h2 className="section-title">Background Removal</h2>
+                  <SettingRow
+                    label="Pre-download local model"
+                    hint="The bundled @imgly WASM model downloads ~80 MB on first use and runs locally on this computer. Pre-fetch it now to avoid waiting on first edit."
+                  >
+                    <div className="setting-control-row">
+                      <Button onClick={handlePrefetchBgModel} disabled={modelDownload.state === 'running'}>
+                        {modelDownload.state === 'running' ? 'Downloading…'
+                          : modelDownload.state === 'done' ? 'Re-download'
+                          : 'Download model now'}
+                      </Button>
+                      {modelDownload.label ? (
+                        <span className={`muted bg-model-status bg-model-status--${modelDownload.state}`}>
+                          {modelDownload.label}
+                        </span>
+                      ) : null}
+                    </div>
+                  </SettingRow>
+                  <SettingRow
+                    label="Local model cache"
+                    hint="Stored locally outside the app bundle so updates do not erase it."
+                  >
+                    <BgModelCachePanel />
+                  </SettingRow>
+                </>
+              )}
 
-        {tab === 'categories' && (
-        <div className="settings-page">
-          <h2 className="section-title">Categories</h2>
-          {/* v0.22.14: dedicated Settings tab. CategoriesBody is the
-              same component that used to render as a stand-alone page —
-              autofocuses its add input on mount so users immediately
-              see where to type (the "+ Add" button was being mistaken
-              for permanently-disabled). */}
-          <CategoriesBody autoFocus />
-        </div>
-        )}
+              {studioSub === 'export' && (
+                <>
+                  <h2 className="section-title">Export Center</h2>
+                  <SettingRow
+                    label="Default output folder"
+                    hint="Pre-fills the destination folder when exporting marketplace-ready images (JPG / PNG / WEBP)."
+                  >
+                    <div className="setting-control-row">
+                      <Input
+                        value={config.defaultExportFolder ?? ''}
+                        readOnly
+                        placeholder="Not set — Export Center will ask each time"
+                        onChange={() => {}}
+                      />
+                      <Button onClick={handlePickDefaultExportFolder}>Pick…</Button>
+                      {config.defaultExportFolder ? (
+                        <Button variant="ghost" onClick={() => patch('defaultExportFolder', null)}>Clear</Button>
+                      ) : null}
+                    </div>
+                  </SettingRow>
 
-        {tab === 'ai' && (
-        <div className="settings-page">
-        <h2 className="section-title">AI Generation</h2>
+                  <SettingRow
+                    label="Default export profile"
+                    hint={activeCompanyId
+                      ? 'Pre-selects a saved size/format/naming profile when opening Export Center.'
+                      : 'Select a company first — profiles are managed per company in Export Center.'}
+                  >
+                    <Select
+                      value={config.defaultExportProfileId ?? ''}
+                      onChange={(e) => patch('defaultExportProfileId', e.target.value || null)}
+                    >
+                      <option value="">— None —</option>
+                      {exportProfiles.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </Select>
+                  </SettingRow>
 
-        {/* v0.1.21: API keys and concurrency belong to whichever Mac RUNS the
-            generations — in client mode that is the server Mac, so editing them
-            here would change a number nobody reads. The model defaults below are
-            different: this Mac picks the model and sends it, so they stay. */}
-        {isClient && (
-          <div className="settings-note" role="note">
-            <strong>AI keys live on the server Mac.</strong> In this setup the Mac
-            holding your data runs the generations, so it uses its own OpenAI key
-            and its own concurrency limit. Change them there
-            (Settings → AI Generation on that Mac). The defaults below are yours —
-            they decide which model this Mac asks for.
-          </div>
-        )}
+                  <SettingRow
+                    label="Default filename separator"
+                    hint="Used when creating new export profiles."
+                  >
+                    <Select
+                      value={config.defaultSeparator ?? '-'}
+                      onChange={(e) => patch('defaultSeparator', e.target.value)}
+                    >
+                      <option value="-">Dash (-)</option>
+                      <option value="_">Underscore (_)</option>
+                      <option value="">None</option>
+                    </Select>
+                  </SettingRow>
 
-        {!isClient && (
-        <>
-        <SettingRow
-          label="OpenAI API key"
-          hint="Required for AI Studio image generation. Create a key at platform.openai.com/api-keys."
-        >
-          <ApiKeyRow
-            valueKey="openaiApiKey"
-            config={config}
-            patch={patch}
-            testFn={(k) => window.api.ai.testOpenai(k)}
-          />
-        </SettingRow>
+                  <SettingRow
+                    label="Default token order"
+                    hint="Pre-fills the filename token pattern in new export profiles."
+                  >
+                    <div className="settings-tokens">
+                      {TOKEN_OPTIONS.map((tok) => {
+                        const tokens = config.defaultTokens ?? [];
+                        const active = tokens.includes(tok);
+                        return (
+                          <button
+                            key={tok}
+                            type="button"
+                            className={`token-chip${active ? ' is-active' : ''}`}
+                            onClick={() => {
+                              const next = active ? tokens.filter((t) => t !== tok) : [...tokens, tok];
+                              patch('defaultTokens', next);
+                            }}
+                          >
+                            {tok}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SettingRow>
 
-        <SettingRow
-          label="OpenAI concurrency"
-          hint="Maximum simultaneous image generations (1–10)."
-        >
-          <ConcurrencyInput
-            value={config.openaiConcurrency ?? 3}
-            onCommit={(n) => patch('openaiConcurrency', n)}
-          />
-        </SettingRow>
-        </>
-        )}
+                  <SettingRow
+                    label="Built-in marketplace presets"
+                    hint="Bundled size and format presets available in Export Center."
+                  >
+                    <ul className="settings-list settings-list--readonly">
+                      {MARKETPLACE_PRESETS.map((p) => (
+                        <li key={p.id}>
+                          <span>{p.name}</span>
+                          <span className="muted">{p.width}×{p.height} · {p.format.toUpperCase()} · {p.colorProfile}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </SettingRow>
 
-        <SettingRow
-          label="Default filename separator"
-          hint="Used when creating new export profiles."
-        >
-          <Select
-            value={config.defaultSeparator ?? '-'}
-            onChange={(e) => patch('defaultSeparator', e.target.value)}
-          >
-            <option value="-">Dash (-)</option>
-            <option value="_">Underscore (_)</option>
-            <option value="">None</option>
-          </Select>
-        </SettingRow>
+                  <SettingRow
+                    label="Custom marketplace presets"
+                    hint="Define your own size/format presets to appear alongside the built-ins."
+                  >
+                    <CustomPresetEditor config={config} onChange={(presets) => patch('customPresets', presets)} />
+                  </SettingRow>
+                </>
+              )}
 
-        <SettingRow
-          label="Default token order"
-          hint="Pre-fills the naming pattern in new export profiles."
-        >
-          <div className="settings-tokens">
-            {TOKEN_OPTIONS.map((tok) => {
-              const tokens = config.defaultTokens ?? [];
-              const active = tokens.includes(tok);
-              return (
-                <button
-                  key={tok}
-                  type="button"
-                  className={`token-chip${active ? ' is-active' : ''}`}
-                  onClick={() => {
-                    const next = active ? tokens.filter((t) => t !== tok) : [...tokens, tok];
-                    patch('defaultTokens', next);
-                  }}
-                >
-                  {tok}
-                </button>
-              );
-            })}
-          </div>
-        </SettingRow>
+              {studioSub === 'khqr' && (
+                <Suspense fallback={<p className="muted">Loading…</p>}>
+                  <BakongKhqrSetup embedded />
+                </Suspense>
+              )}
 
-        <SettingRow
-          label="Built-in marketplace presets"
-          hint="Bundled with the app. Use these as starting points when creating an Export profile, or define your own below."
-        >
-          <ul className="settings-list settings-list--readonly">
-            {MARKETPLACE_PRESETS.map((p) => (
-              <li key={p.id}>
-                <span>{p.name}</span>
-                <span className="muted">{p.width}×{p.height} · {p.format.toUpperCase()} · {p.colorProfile}</span>
-              </li>
-            ))}
-          </ul>
-        </SettingRow>
+              {studioSub === 'telegram' && (
+                <Suspense fallback={<p className="muted">Loading…</p>}>
+                  <TelegramChannel embedded />
+                </Suspense>
+              )}
+            </div>
+          )}
 
-        <SettingRow
-          label="Custom marketplace presets"
-          hint="Your own size/format profiles that appear in the Export Center alongside the built-ins."
-        >
-          <CustomPresetEditor config={config} onChange={(presets) => patch('customPresets', presets)} />
-        </SettingRow>
+          {/* ── 5. DATA & BACKUPS ──────────────────────────────────────── */}
+          {tab === 'data' && (canManageSystem || canViewHistory) && (
+            <div className="settings-page settings-page--wide">
+              <SubTabs
+                value={dataSub}
+                onChange={setDataSub}
+                items={[
+                  ...(canManageSystem ? [{ key: 'backups', label: 'Storage & Backups' }] : []),
+                  ...(canManageSystem ? [{ key: 'deleted', label: 'Recently Deleted' }] : []),
+                  ...(canViewHistory ? [{ key: 'history', label: 'Activity History' }] : []),
+                ]}
+              />
 
-        {/* v0.22.13: the old inline category list lived here. Lifted
-            to its own sidebar page (Categories) so the Settings
-            layout stops shifting as the list grows. */}
-        </div>
-        )}
+              {dataSub === 'backups' && canManageSystem && (
+                <>
+                  <h2 className="section-title">Data Folder</h2>
+                  <SettingRow
+                    label="Storage location"
+                    hint="Your SQLite database and image assets live here. Changing the folder restarts the app."
+                  >
+                    {isClient ? (
+                      <div className="settings-note" role="note">
+                        <strong>Your data lives on the server computer.</strong> This computer has no local data folder — it reads from the host configured in Settings → Network &amp; Sync.
+                      </div>
+                    ) : (
+                      <div className="setting-control-row">
+                        <Input value={config.dataDir} readOnly onChange={() => {}} title={config.dataDir} aria-label="Data folder path" />
+                        {config.dataDirIsCloud ? (
+                          <span className="data-folder-tag data-folder-tag--cloud" title="This folder is inside a cloud-synced drive">
+                            Cloud
+                          </span>
+                        ) : (
+                          <span className="data-folder-tag data-folder-tag--local" title="This folder is on local disk">
+                            Local
+                          </span>
+                        )}
+                        <Button onClick={() => window.api.app.openDataFolder().catch((e) => addToast(e.message, 'error'))}>Open</Button>
+                        <Button onClick={handleChangeDataFolder}>Change…</Button>
+                      </div>
+                    )}
+                    {config.dataDirIsCloud ? (
+                      <div className="cloud-sync-note">
+                        <strong>Cloud sync mode active.</strong> Quit the app completely before switching computers, wait for cloud sync to finish, and never open the same folder on two computers at once.
+                      </div>
+                    ) : null}
+                  </SettingRow>
 
-        {/* v0.1.25: the `config.mode !== 'client'` guard was wrong — BackupsPanel
-            is written to work on a client (it only hides the Open/Change-folder
-            buttons, which are server-disk operations). The tab is offered by the
-            capability filter above, so blocking the render left an admin on a
-            client staring at a highlighted tab and an empty pane. */}
-        {tab === 'backups' && (
-          <BackupsPanel config={config} />
-        )}
+                  <BackupsPanel config={config} />
+                </>
+              )}
 
-        {tab === 'deleted' && (
-          <DeletedItemsPanel config={config} addToast={addToast} />
-        )}
+              {dataSub === 'deleted' && canManageSystem && (
+                <DeletedItemsPanel config={config} addToast={addToast} />
+              )}
 
-        {tab === 'fuel' && (!isClient || hasCap(caps, 'fuel.manage')) && (
-          <Suspense fallback={<div className="settings-page"><p className="muted">Loading…</p></div>}>
-            <FuelSettingsPanel />
-          </Suspense>
-        )}
+              {dataSub === 'history' && canViewHistory && (
+                <Suspense fallback={<p className="muted">Loading…</p>}>
+                  <HistoryPanel embedded />
+                </Suspense>
+              )}
+            </div>
+          )}
 
-        {tab === 'assets' && (!isClient || hasCap(caps, 'assets.manage') || canManageSystem) && (
-          <Suspense fallback={<div className="settings-page"><p className="muted">Loading…</p></div>}>
-            <AssetSettingsPanel />
-          </Suspense>
-        )}
+          {/* ── 8. NETWORK & SYNC ──────────────────────────────────────── */}
+          {tab === 'network' && (
+            <div className="settings-page">
+              <h2 className="section-title">This Computer</h2>
+              <ConnectionStatus />
+              <p className="muted" style={{ marginBottom: 16 }}>
+                Build: {versionInfo?.app ?? 'Unknown'} · {versionInfo ? `${versionInfo.platform} · ${versionInfo.arch}` : 'platform unknown'}
+              </p>
 
-        {tab === 'branches' && (!isClient || canManageSystem || hasCap(caps, 'assets.manage') || hasCap(caps, 'assets.view')) && (
-          <Suspense fallback={<div className="settings-page"><p className="muted">Loading…</p></div>}>
-            <BranchesPanel />
-          </Suspense>
-        )}
+              <h2 className="section-title">Multi-Device Sync (macOS &amp; Windows)</h2>
+              <SettingRow
+                label="Operating mode"
+                hint="Standalone: this computer only (default). Server: hosts the database and shares it over LAN with other computers and phones. Client: connects to a Server computer on the network. Changing mode restarts the app."
+              >
+                <ModeSegment config={config} addToast={addToast} />
+              </SettingRow>
 
-        {tab === 'people' && (!isClient || hasCap(caps, 'hr.manage')) && (
-          <Suspense fallback={<div className="settings-page"><p className="muted">Loading…</p></div>}>
-            <PeopleSettingsPanel />
-          </Suspense>
-        )}
+              {config.mode === 'server' || (config.mode === 'client' && canManageUsers) ? (
+                <ServerModePanel config={config} addToast={addToast} clientMode={config.mode === 'client'} />
+              ) : null}
 
-        {tab === 'payroll' && canManagePayroll && (
-          <Suspense fallback={<div className="settings-page"><p className="muted">Loading…</p></div>}>
-            <PayrollSettingsPanel />
-          </Suspense>
-        )}
+              {config.mode === 'client' ? (
+                <ClientModePanel config={config} patch={patch} />
+              ) : (
+                <div id="client-connection">
+                  <h2 className="section-title">Client connection</h2>
+                  <p className="settings-note" role="note">
+                    Fill in the server address and user token here <strong>before</strong> switching Mode to Client. These fields are ignored while in Standalone or Server mode.
+                  </p>
+                  <ClientModePanel config={config} patch={patch} />
+                </div>
+              )}
 
-        {tab === 'roles' && (
-        <div className="settings-page">
-          <h2 className="section-title">Roles &amp; permissions</h2>
-          <RolesPanel addToast={addToast} />
-        </div>
-        )}
+              <h2 className="section-title">Attendance Kiosk</h2>
+              <KioskModePanel config={config} addToast={addToast} />
 
-        {tab === 'support' && (
-        <div className="settings-page">
-          <h2 className="section-title">Support</h2>
-          <SupportBody />
-        </div>
-        )}
+              {config.mode !== 'client' ? (
+                <>
+                  <h2 className="section-title">Migration</h2>
+                  <MigrationPanel config={config} addToast={addToast} />
+                </>
+              ) : null}
+            </div>
+          )}
 
-        {tab === 'about' && (
-        <div className="settings-page">
-        <h2 className="section-title">About</h2>
-        <AboutCard versionInfo={versionInfo} />
-        </div>
-        )}
+          {/* ── 9. ROLES & PERMISSIONS ─────────────────────────────────── */}
+          {tab === 'roles' && (
+            <div className="settings-page settings-page--wide">
+              <h2 className="section-title">Roles &amp; Permissions</h2>
+              <RolesPanel addToast={addToast} />
+            </div>
+          )}
+
+          {/* ── 10. ABOUT & SUPPORT ────────────────────────────────────── */}
+          {tab === 'about' && (
+            <div className="settings-page">
+              <SubTabs
+                value={aboutSub}
+                onChange={setAboutSub}
+                items={[
+                  { key: 'about', label: 'About & Diagnostics' },
+                  { key: 'support', label: 'Support' },
+                ]}
+              />
+              {aboutSub === 'about' && (
+                <>
+                  <h2 className="section-title">About</h2>
+                  <AboutCard versionInfo={versionInfo} />
+                </>
+              )}
+              {aboutSub === 'support' && (
+                <>
+                  <h2 className="section-title">Support</h2>
+                  <SupportBody />
+                </>
+              )}
+            </div>
+          )}
 
         </div>{/* /.settings-pane */}
       </div>{/* /.settings-shell */}
@@ -704,11 +610,31 @@ export function Settings() {
   );
 }
 
+function SubTabs({ items, value, onChange }) {
+  if (!items || items.length <= 1) return null;
+  const active = items.some((i) => i.key === value) ? value : items[0].key;
+  return (
+    <div className="settings-subtabs" role="tablist">
+      {items.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          role="tab"
+          aria-selected={active === item.key}
+          className={`settings-subtab${active === item.key ? ' is-active' : ''}`}
+          onClick={() => onChange(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ChangeDataFolderModal({ open, fromPath, toPath, onCancel, onConfirm }) {
   const [moveData, setMoveData] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  // Reset to default each time the modal re-opens.
   useEffect(() => {
     if (open) {
       setMoveData(true);
@@ -741,9 +667,7 @@ function ChangeDataFolderModal({ open, fromPath, toPath, onCancel, onConfirm }) 
       }
     >
       <div className="confirm-modal__body">
-        <p className="confirm-modal__message">
-          The app will restart after this.
-        </p>
+        <p className="confirm-modal__message">The app will restart after this.</p>
         <div className="data-folder-paths">
           <div className="data-folder-paths__row">
             <span className="data-folder-paths__label">From</span>
@@ -762,32 +686,25 @@ function ChangeDataFolderModal({ open, fromPath, toPath, onCancel, onConfirm }) 
             disabled={busy}
           />
           <span>
-            <strong>Move existing data</strong> — copy the database, raw images,
-            processed images, and AI gallery to the new folder.
+            <strong>Move existing data</strong> — copy the database, raw images, processed images, and AI gallery to the new folder.
           </span>
         </label>
         <p className="confirm-modal__detail">
-          When unchecked, the app just points at the new folder; the existing data
-          stays where it is and will look empty until you put files there.
+          When unchecked, the app points at the new folder; existing data stays where it is.
         </p>
-        {/* v0.49.31: a data-folder change moves/relocates everything —
-            surface the last backup + a one-click backup before switching. */}
         <BackupReminder />
       </div>
     </Modal>
   );
 }
 
-/* A number box that lets the user clear it and retype. The text is a local
- * draft; the clamped value is saved on blur or Enter, never per keystroke
- * (committing on every key turned "backspace, 5" into 1 then 10). */
 function ConcurrencyInput({ value, onCommit }) {
   const [draft, setDraft] = useState(null);
   function commit() {
     if (draft === null) return;
     const n = Number(draft);
     setDraft(null);
-    if (draft.trim() === '' || !Number.isFinite(n)) return; // keep the saved value
+    if (draft.trim() === '' || !Number.isFinite(n)) return;
     const clamped = Math.max(1, Math.min(10, Math.round(n)));
     if (clamped !== value) onCommit(clamped);
   }
@@ -803,11 +720,9 @@ function ConcurrencyInput({ value, onCommit }) {
   );
 }
 
-function ApiKeyRow({ valueKey, config, patch, testFn }) {
+function ApiKeyRow({ valueKey, config, patch, testFn, onSaved }) {
   const [show, setShow] = useState(false);
   const [testing, setTesting] = useState(false);
-  // Typed text lives here until blur, so a keystroke is never dropped while the
-  // previous save is still on its way through IPC.
   const [draft, setDraft] = useState(null);
   const addToast = useAppStore((s) => s.addToast);
   const value = draft ?? (config[valueKey] ?? '');
@@ -815,7 +730,10 @@ function ApiKeyRow({ valueKey, config, patch, testFn }) {
   async function commit() {
     if (draft === null) return;
     const typed = draft;
-    if (typed !== (config[valueKey] ?? '')) await patch(valueKey, typed || null);
+    if (typed !== (config[valueKey] ?? '')) {
+      await patch(valueKey, typed || null);
+      onSaved?.();
+    }
     setDraft(null);
   }
 
@@ -823,8 +741,10 @@ function ApiKeyRow({ valueKey, config, patch, testFn }) {
     if (!value) { addToast('Enter a key first', 'error'); return; }
     setTesting(true);
     try {
+      await commit();
       const res = await testFn(value);
       addToast(`Connected${res?.hint ? ' — ' + res.hint : ''}`, 'success');
+      onSaved?.();
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
@@ -848,6 +768,355 @@ function ApiKeyRow({ valueKey, config, patch, testFn }) {
         {testing ? 'Testing…' : 'Test connection'}
       </Button>
     </div>
+  );
+}
+
+function CustomAiProviderRow({ config, patch, onSaved }) {
+  const [showKey, setShowKey] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [draftUrl, setDraftUrl] = useState(null);
+  const [draftKey, setDraftKey] = useState(null);
+  const [draftModel, setDraftModel] = useState(null);
+  const addToast = useAppStore((s) => s.addToast);
+
+  const baseUrl = draftUrl ?? (config.customAiBaseUrl ?? '');
+  const apiKey = draftKey ?? (config.customAiApiKey ?? '');
+  const manualModelId = draftModel ?? (config.customAiModelId ?? '');
+
+  async function commitField(draftVal, configKey, clearDraft) {
+    if (draftVal === null) return;
+    if (draftVal !== (config[configKey] ?? '')) {
+      await patch(configKey, draftVal.trim() || null);
+      onSaved?.();
+    }
+    clearDraft(null);
+  }
+
+  async function handleTest() {
+    if (!baseUrl.trim()) { addToast('Enter a Base URL first', 'error'); return; }
+    setTesting(true);
+    try {
+      await commitField(draftUrl, 'customAiBaseUrl', setDraftUrl);
+      await commitField(draftKey, 'customAiApiKey', setDraftKey);
+      await commitField(draftModel, 'customAiModelId', setDraftModel);
+      const res = await window.api.ai.testProvider({
+        provider: 'custom',
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim(),
+        manualModelId: manualModelId.trim(),
+      });
+      addToast(`Connected${res?.hint ? ' — ' + res.hint : ''}`, 'success');
+      onSaved?.();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+      <Input
+        type="url"
+        value={baseUrl}
+        onChange={(e) => setDraftUrl(e.target.value)}
+        onBlur={() => commitField(draftUrl, 'customAiBaseUrl', setDraftUrl)}
+        placeholder="Base URL (e.g. https://openrouter.ai/api/v1 or http://localhost:4000/v1)"
+        spellCheck={false}
+      />
+      <div className="setting-control-row">
+        <Input
+          type={showKey ? 'text' : 'password'}
+          value={apiKey}
+          onChange={(e) => setDraftKey(e.target.value)}
+          onBlur={() => commitField(draftKey, 'customAiApiKey', setDraftKey)}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="API key (optional for local servers)"
+        />
+        <Button variant="ghost" onClick={() => setShowKey((v) => !v)}>{showKey ? 'Hide' : 'Show'}</Button>
+        <Button onClick={handleTest} disabled={testing || !baseUrl.trim()}>
+          {testing ? 'Testing…' : 'Test connection'}
+        </Button>
+      </div>
+      <Input
+        type="text"
+        value={manualModelId}
+        onChange={(e) => setDraftModel(e.target.value)}
+        onBlur={() => commitField(draftModel, 'customAiModelId', setDraftModel)}
+        placeholder="Optional manual model ID (if endpoint does not expose GET /models)"
+        spellCheck={false}
+      />
+    </div>
+  );
+}
+
+function ProviderModelsBox({ providerId, models, disabledKeys, onToggleKey, onBulkToggle, onPruneKey, onRefresh, refreshing }) {
+  if (!models || models.length === 0) return null;
+  const activeModels = models.filter((m) => !m.deprecated && m.live !== false);
+  const enabledCount = activeModels.filter((m) => !disabledKeys.has(m.key)).length;
+
+  return (
+    <div className="ai-provider-models">
+      <div className="ai-provider-models__head">
+        <span className="ai-provider-models__meta">
+          Connected Models · {enabledCount}/{activeModels.length} enabled
+        </span>
+        <div className="ai-provider-models__actions">
+          {activeModels.length > 0 ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => onBulkToggle(activeModels.map((m) => m.key), true)}>
+                Enable all
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => onBulkToggle(activeModels.map((m) => m.key), false)}>
+                Disable all
+              </Button>
+            </>
+          ) : null}
+          <Button size="sm" variant="ghost" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? 'Refreshing…' : '↻ Refresh'}
+          </Button>
+        </div>
+      </div>
+
+      <div className="ai-provider-models__list">
+        {models.map((m) => {
+          const isStale = m.deprecated || m.live === false;
+          const isChecked = !isStale && !disabledKeys.has(m.key);
+          const costHint = formatPerImageCost(m.estimatedPerImageUsd);
+          return (
+            <div key={m.key} className={`ai-provider-models__item${isStale ? ' is-deprecated' : ''}`}>
+              <label className="ai-provider-models__check" title={`${m.modelId}${m.description ? ' — ' + m.description : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  disabled={isStale}
+                  onChange={(e) => onToggleKey(m.key, e.target.checked)}
+                />
+                <AiProviderIcon provider={providerId} size={14} />
+                <span className="ai-provider-models__title">{m.displayName || m.modelId}</span>
+              </label>
+              <span className="ai-model-picker__tag">{m.supportsSource ? 'Edit' : 'Text'}</span>
+              {costHint ? <span className="ai-model-picker__cost">{costHint}</span> : null}
+              {isStale ? (
+                <>
+                  <Badge tone="amber">{m.deprecated ? 'Deprecated' : 'Unavailable'}</Badge>
+                  {onPruneKey ? (
+                    <Button size="sm" variant="ghost" title="Remove stale model entry" onClick={() => onPruneKey(m.key)}>
+                      Prune
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function AiProvidersManager({ config, patch }) {
+  const [allModels, setAllModels] = useState([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const addToast = useAppStore((s) => s.addToast);
+
+  async function loadAllModels(forceRefresh = false) {
+    if (!window.api?.ai?.listAllModels) return;
+    setLoadingModels(true);
+    try {
+      const list = await window.api.ai.listAllModels({ forceRefresh });
+      setAllModels(Array.isArray(list) ? list : []);
+    } catch (err) {
+      if (forceRefresh) addToast(err.message, 'error');
+    } finally {
+      setLoadingModels(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadAllModels(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleSavedOrTested() {
+    await useAppStore.getState().refreshAiModels({ forceRefresh: true });
+    await loadAllModels(true);
+  }
+
+  const disabledSet = new Set(Array.isArray(config.aiDisabledModels) ? config.aiDisabledModels : []);
+
+  async function toggleModel(key, enable) {
+    const next = new Set(disabledSet);
+    if (enable) next.delete(key);
+    else next.add(key);
+    await patch('aiDisabledModels', [...next]);
+    await useAppStore.getState().refreshAiModels({ forceRefresh: false });
+  }
+
+  async function bulkToggleModels(keys, enable) {
+    const next = new Set(disabledSet);
+    for (const k of keys) {
+      if (enable) next.delete(k);
+      else next.add(k);
+    }
+    await patch('aiDisabledModels', [...next]);
+    await useAppStore.getState().refreshAiModels({ forceRefresh: false });
+  }
+
+  async function pruneModelKey(key) {
+    const nextDisabled = (Array.isArray(config.aiDisabledModels) ? config.aiDisabledModels : []).filter((k) => k !== key);
+    await patch('aiDisabledModels', nextDisabled);
+    if (config.aiDefaultModel === key) {
+      await patch('aiDefaultModel', null);
+    }
+    await loadAllModels(false);
+    await useAppStore.getState().refreshAiModels({ forceRefresh: false });
+    addToast('Removed deprecated model reference', 'success');
+  }
+
+  const modelsForProvider = (providerId, isConfigured) => (
+    isConfigured ? allModels.filter((m) => m.provider === providerId) : []
+  );
+
+  const geminiConfigured = Boolean(config.geminiApiKey);
+  const openaiConfigured = Boolean(config.openaiApiKey);
+  const togetherConfigured = Boolean(config.togetherApiKey);
+  const falConfigured = Boolean(config.falApiKey);
+  const customConfigured = Boolean(config.customAiBaseUrl && (config.customAiApiKey || config.customAiModelId));
+
+  const titleWithIcon = (providerId, text) => (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+      <AiProviderIcon provider={providerId} size={16} />
+      <span>{text}</span>
+    </span>
+  );
+
+  return (
+    <>
+      <SettingRow
+        label={titleWithIcon('gemini', 'Google Gemini API key')}
+        hint="For Gemini image generation &amp; editing (Nano Banana) and Imagen models. Create a key at aistudio.google.com/apikey."
+      >
+        <ApiKeyRow
+          valueKey="geminiApiKey"
+          config={config}
+          patch={patch}
+          testFn={(k) => window.api.ai.testProvider({ provider: 'gemini', apiKey: k })}
+          onSaved={handleSavedOrTested}
+        />
+        <ProviderModelsBox
+          providerId="gemini"
+          models={modelsForProvider('gemini', geminiConfigured)}
+          disabledKeys={disabledSet}
+          onToggleKey={toggleModel}
+          onBulkToggle={bulkToggleModels}
+          onPruneKey={pruneModelKey}
+          onRefresh={() => loadAllModels(true)}
+          refreshing={loadingModels}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label={titleWithIcon('openai', 'OpenAI API key')}
+        hint="For GPT Image models (gpt-image-2, gpt-image-1.5, etc.). Create a key at platform.openai.com/api-keys."
+      >
+        <ApiKeyRow
+          valueKey="openaiApiKey"
+          config={config}
+          patch={patch}
+          testFn={(k) => window.api.ai.testProvider({ provider: 'openai', apiKey: k })}
+          onSaved={handleSavedOrTested}
+        />
+        <ProviderModelsBox
+          providerId="openai"
+          models={modelsForProvider('openai', openaiConfigured)}
+          disabledKeys={disabledSet}
+          onToggleKey={toggleModel}
+          onBulkToggle={bulkToggleModels}
+          onPruneKey={pruneModelKey}
+          onRefresh={() => loadAllModels(true)}
+          refreshing={loadingModels}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label={titleWithIcon('together', 'Together AI API key')}
+        hint="For FLUX.1 Kontext, FLUX, and open-source image models. Create a key at api.together.xyz."
+      >
+        <ApiKeyRow
+          valueKey="togetherApiKey"
+          config={config}
+          patch={patch}
+          testFn={(k) => window.api.ai.testProvider({ provider: 'together', apiKey: k })}
+          onSaved={handleSavedOrTested}
+        />
+        <ProviderModelsBox
+          providerId="together"
+          models={modelsForProvider('together', togetherConfigured)}
+          disabledKeys={disabledSet}
+          onToggleKey={toggleModel}
+          onBulkToggle={bulkToggleModels}
+          onPruneKey={pruneModelKey}
+          onRefresh={() => loadAllModels(true)}
+          refreshing={loadingModels}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label={titleWithIcon('fal', 'fal.ai API key')}
+        hint="For fast serverless FLUX, Kontext, and Recraft endpoints. Create a key at fal.ai/dashboard/keys."
+      >
+        <ApiKeyRow
+          valueKey="falApiKey"
+          config={config}
+          patch={patch}
+          testFn={(k) => window.api.ai.testProvider({ provider: 'fal', apiKey: k })}
+          onSaved={handleSavedOrTested}
+        />
+        <ProviderModelsBox
+          providerId="fal"
+          models={modelsForProvider('fal', falConfigured)}
+          disabledKeys={disabledSet}
+          onToggleKey={toggleModel}
+          onBulkToggle={bulkToggleModels}
+          onPruneKey={pruneModelKey}
+          onRefresh={() => loadAllModels(true)}
+          refreshing={loadingModels}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label={titleWithIcon('custom', 'Custom (OpenAI-Compatible)')}
+        hint="Connect any OpenAI-compatible gateway (LiteLLM, OpenRouter proxy, or local server) via Base URL."
+      >
+        <CustomAiProviderRow
+          config={config}
+          patch={patch}
+          onSaved={handleSavedOrTested}
+        />
+        <ProviderModelsBox
+          providerId="custom"
+          models={modelsForProvider('custom', customConfigured)}
+          disabledKeys={disabledSet}
+          onToggleKey={toggleModel}
+          onBulkToggle={bulkToggleModels}
+          onPruneKey={pruneModelKey}
+          onRefresh={() => loadAllModels(true)}
+          refreshing={loadingModels}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="Generation concurrency"
+        hint="Maximum simultaneous AI image generations across providers (1–10)."
+      >
+        <ConcurrencyInput
+          value={config.openaiConcurrency ?? 3}
+          onCommit={(n) => patch('openaiConcurrency', n)}
+        />
+      </SettingRow>
+    </>
   );
 }
 
@@ -919,30 +1188,18 @@ function CustomPresetEditor({ config, onChange }) {
   );
 }
 
-/**
- * v0.12.3: Library hover-preview on/off. Persisted in localStorage via
- * helpers exported from ProductLibrary so both the Library page and this
- * Settings page agree on the key + default. Changes take effect the next
- * time the user opens the Library (the module re-mounts on navigation).
- */
-function HoverPreviewSegment() {
-  const [on, setOn] = useState(loadHoverPreview);
-  function toggle(next) {
-    setOn(next);
-    saveHoverPreview(next);
-  }
+function LocaleSegment() {
+  const [locale, setLocale] = useLocale();
   return (
     <div className="segments" style={{ alignSelf: 'flex-start' }}>
-      <button
-        type="button"
-        className={`segment${on ? ' is-active' : ''}`}
-        onClick={() => toggle(true)}
-      >On</button>
-      <button
-        type="button"
-        className={`segment${!on ? ' is-active' : ''}`}
-        onClick={() => toggle(false)}
-      >Off</button>
+      {LOCALES.map((loc) => (
+        <button
+          key={loc.code}
+          type="button"
+          className={`segment${locale === loc.code ? ' is-active' : ''}`}
+          onClick={() => setLocale(loc.code)}
+        >{loc.label}</button>
+      ))}
     </div>
   );
 }

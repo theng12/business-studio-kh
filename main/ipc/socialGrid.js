@@ -37,6 +37,7 @@ const { buildPageHtml, seriesSlug, freeSeriesSlug, fileNameFor } = require('../s
 const { assetDataUri } = require('../studioRenderer');
 const { withWindow } = require('../renderWindow');
 const events = require('../events');
+const ecom = require('../db/ecommerce');
 const {
   normalizeConfig, selectProducts, paginate, summarize,
 } = require('../util/socialGridModel');
@@ -373,6 +374,64 @@ function register({ expose, exposeLocal, emitCatalogChange, assertEntityInActive
       }
     }
     return { files, pageCount: pages.length, productCount: ctx.selected.length, cancelled };
+  });
+
+  /** Export a single previewed page at full resolution to a chosen folder. */
+  exposeLocal('socialGrid:exportPage', async ({ config, pageIndex = 0, outputFolder, presetId } = {}) => {
+    if (!outputFolder) throw new Error('Pick an output folder');
+    const ctx = contextFor(config);
+    if (!ctx.selected.length) throw new Error('No products match these filters — nothing to export');
+    await fs.promises.mkdir(outputFolder, { recursive: true });
+
+    const pages = paginate(ctx.selected, ctx.config);
+    const idx = Math.min(Math.max(0, Number(pageIndex) || 0), Math.max(0, pages.length - 1));
+    const ext = ctx.config.format === 'jpeg' ? 'jpg' : 'png';
+    const base = freeSeriesSlug(seriesSlug(pages[0], ctx.config), pages.length, ext,
+      (name) => fs.existsSync(path.join(outputFolder, name)));
+    const bytes = await renderPageBytes(pages[idx], ctx.brands, ctx.config, idx, pages.length, ctx.config.format, ctx.config.quality);
+    const fileName = fileNameFor(base, idx, pages.length, ext);
+    const target = path.join(outputFolder, fileName);
+    await fs.promises.writeFile(target, bytes, { flag: 'wx' });
+    if (presetId) {
+      const row = presets.get(presetId);
+      if (row) {
+        presets.markExported(presetId);
+        emitCatalogChange('socialGrid', 'update', presetId);
+      }
+    }
+    return { path: target, fileName, pageIndex: idx, pageCount: pages.length };
+  });
+
+  /** Client-mode companion to socialGrid:exportPage: renders full-res bytes for one page. */
+  expose('socialGrid:exportPageBytes', async ({ config, pageIndex = 0 } = {}) => {
+    const ctx = contextFor(config);
+    if (!ctx.selected.length) throw new Error('No products match these filters — nothing to export');
+    const pages = paginate(ctx.selected, ctx.config);
+    const idx = Math.min(Math.max(0, Number(pageIndex) || 0), Math.max(0, pages.length - 1));
+    const ext = ctx.config.format === 'jpeg' ? 'jpg' : 'png';
+    const slug = seriesSlug(pages[0], ctx.config);
+    const bytes = await renderPageBytes(pages[idx], ctx.brands, ctx.config, idx, pages.length, ctx.config.format, ctx.config.quality);
+    return {
+      bytes,
+      fileName: fileNameFor(slug, idx, pages.length, ext),
+      pageIndex: idx,
+      pageCount: pages.length,
+    };
+  });
+
+  /** Render one Social Grid page and send it directly to the configured Telegram channel. */
+  expose('socialGrid:sendToTelegram', async ({ config, pageIndex = 0, caption = '' } = {}) => {
+    const ctx = contextFor(config);
+    if (!ctx.selected.length) throw new Error('No products match these filters — nothing to send');
+    const pages = paginate(ctx.selected, ctx.config);
+    const idx = Math.min(Math.max(0, Number(pageIndex) || 0), Math.max(0, pages.length - 1));
+    const format = ctx.config.format === 'jpeg' ? 'jpeg' : 'png';
+    const ext = format === 'jpeg' ? 'jpg' : 'png';
+    const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const bytes = await renderPageBytes(pages[idx], ctx.brands, ctx.config, idx, pages.length, format, ctx.config.quality);
+    const slug = seriesSlug(pages[0], ctx.config);
+    const fileName = fileNameFor(slug, idx, pages.length, ext);
+    return ecom.sendTelegramPhoto(ctx.companyId, { buffer: bytes, fileName, mime, caption });
   });
 
   /** Called by a client once it has written the files, so "last exported"

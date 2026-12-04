@@ -18,23 +18,24 @@ export const COLUMN_DEFS = [
   { key: 'brand',    label: 'Brand',          defaultVisible: true,  optional: true },
   { key: 'name',     label: 'Name',           defaultVisible: true,  optional: true },
   { key: 'category', label: 'Category',       defaultVisible: true,  optional: true },
-  { key: 'color',    label: 'Color / Finish', defaultVisible: true,  optional: true },
-  // 0.1.94: optional data columns, off by default. Prices are read through
+  { key: 'color',    label: 'Color / Finish', defaultVisible: false, optional: true },
+  // 0.1.94: optional data columns. Prices are read through
   // priceEntry / formatPriceEntry (renderer/lib/prices.js); the company's own
   // price groups are added at run time — see priceGroupColumnDefs.
   { key: 'barcode',  label: 'Barcode',        defaultVisible: false, optional: true },
-  { key: 'retail',   label: 'Retail price',   defaultVisible: false, optional: true },
+  { key: 'labels',   label: 'Labels',         defaultVisible: true,  optional: true },
+  { key: 'retail',   label: 'Retail price',   defaultVisible: true,  optional: true },
   { key: 'wholesale', label: 'Wholesale price', defaultVisible: false, optional: true },
-  { key: 'stock',    label: 'Stock',          defaultVisible: false, optional: true },
-  { key: 'images',   label: 'Images',         defaultVisible: true,  optional: true },
+  { key: 'stock',    label: 'Stock',          defaultVisible: true,  optional: true },
+  { key: 'images',   label: 'Images',         defaultVisible: false, optional: true },
   // v0.49.48: landed cost from the latest received PO. Default OFF —
   // most users browse the catalog without cost in view, and the data is
   // only present once POs have been received. Opt in via the column
   // picker. The cell click-throughs to the source PO when one exists.
   { key: 'cost',     label: 'Landed cost',    defaultVisible: false, optional: true },
-  { key: 'process',  label: 'Process',        defaultVisible: true,  optional: true },
+  { key: 'process',  label: 'Process',        defaultVisible: false, optional: true },
   { key: 'status',   label: 'Status',         defaultVisible: true,  optional: true },
-  { key: 'edited',   label: 'Edited',         defaultVisible: true,  optional: true },
+  { key: 'edited',   label: 'Edited',         defaultVisible: false, optional: true },
 ];
 const COLUMNS_STORAGE_KEY = 'ProductLibrary.visibleColumns';
 
@@ -66,7 +67,7 @@ export function loadVisibleColumns() {
      * "off" set fixes that while keeping the same forward-compatible behaviour
      * for columns added in a future version: a key in neither list still takes
      * its default. */
-    if (raw.startsWith('v2|')) {
+    if (raw.startsWith('v3|')) {
       const [, onPart = '', offPart = ''] = raw.split('|');
       const on = new Set(onPart.split(',').map((x) => x.trim()).filter(Boolean));
       const off = new Set(offPart.split(',').map((x) => x.trim()).filter(Boolean));
@@ -80,6 +81,16 @@ export function loadVisibleColumns() {
       // COLUMN_DEFS; a group the user switched on stays on.
       for (const key of on) if (key.startsWith('price:')) upgraded.add(key);
       return upgraded;
+    }
+
+    // Migrate from v2| (media-first defaults) to ERP-first defaults, while
+    // keeping any custom company price-group columns the user had turned on.
+    if (raw.startsWith('v2|')) {
+      const [, onPart = ''] = raw.split('|');
+      const on = new Set(onPart.split(',').map((x) => x.trim()).filter(Boolean));
+      const migrated = new Set(COLUMN_DEFS.filter((c) => c.defaultVisible).map((c) => c.key));
+      for (const key of on) if (key.startsWith('price:')) migrated.add(key);
+      return migrated;
     }
 
     // Legacy v1 value (plain CSV of ON keys) — read it the old way so an
@@ -104,7 +115,7 @@ export function saveVisibleColumns(set) {
       ...[...set].filter((key) => String(key).startsWith('price:')),
     ];
     const off = COLUMN_DEFS.filter((c) => !set.has(c.key)).map((c) => c.key);
-    localStorage.setItem(COLUMNS_STORAGE_KEY, `v2|${on.join(',')}|${off.join(',')}`);
+    localStorage.setItem(COLUMNS_STORAGE_KEY, `v3|${on.join(',')}|${off.join(',')}`);
   } catch {}
 }
 

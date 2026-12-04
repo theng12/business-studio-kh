@@ -20,7 +20,7 @@ import { Button, Field, Input, Select, SliderField } from '../../components/ui.j
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { SaveStatus } from '../../components/SaveStatus.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
-import { defaultElement } from './elementDefaults.js';
+import { OVERLAY_ELEMENT_PRESETS, createElementFromPreset, elementBox } from './elementDefaults.js';
 import { EditorCanvas } from './EditorCanvas.jsx';
 import { Inspector } from './Inspector.jsx';
 import { EyeIcon, EyeOffIcon, LockIcon, UnlockIcon } from './icons.jsx';
@@ -70,6 +70,12 @@ function groupPriceToken(product, key) {
   return amount == null ? '' : String(amount);
 }
 
+/** Pick the first product that actually has photos, falling back to list[0]. */
+export function pickDefaultProductId(list) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  return (list.find((p) => (p.imageCount ?? 0) > 0) ?? list[0])?.id ?? null;
+}
+
 export function TemplateEditor({ templateId, onClose, onChanged }) {
   const addToast = useAppStore((s) => s.addToast);
   // Every product in the company — `products` mirrors the Library's search
@@ -78,12 +84,18 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
   const storeProducts = useAppStore((s) => s.allProducts ?? s.products);
   const products = useMemo(() => storeProducts ?? [], [storeProducts]);
   const refreshAllProducts = useAppStore((s) => s.refreshAllProducts);
-  const brands = useAppStore((s) => s.brands);
-  const categories = useAppStore((s) => s.categories);
+  const storeBrands = useAppStore((s) => s.brands);
+  const brands = useMemo(() => storeBrands ?? [], [storeBrands]);
+  const refreshBrands = useAppStore((s) => s.refreshBrands);
+  const storeCategories = useAppStore((s) => s.categories);
+  const categories = useMemo(() => storeCategories ?? [], [storeCategories]);
+  const refreshCategories = useAppStore((s) => s.refreshCategories);
   // v0.1.78: the active company's price groups, so `{price_<key>}` tokens
   // resolve in the editor exactly as they will in the exported image.
   const companies = useAppStore((s) => s.companies);
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
+  const overlayPreviewProductId = useAppStore((s) => s.overlayPreviewProductId);
+  const clearOverlayPreviewProduct = useAppStore((s) => s.clearOverlayPreviewProduct);
 
   // Local state owns the in-progress template. Loaded from IPC on mount;
   // every change debounces back to disk via `templates:update`.
@@ -170,7 +182,7 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
         setTemplate(t);
         lastSavedJSON.current = JSON.stringify(stripEphemeral(t));
         setSaveStatus({ state: 'saved', lastSavedAt: t.updatedAt });
-        setBackdropProductId(products[0]?.id ?? null);
+        setBackdropProductId(pickDefaultProductId(products));
         backdropAuto.current = true;
       } catch (err) {
         if (generation === editorGeneration.current) addToast(err.message, 'error');
@@ -187,6 +199,8 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
 
   useEffect(() => {
     if (activeCompanyId && !products.length) refreshAllProducts?.();
+    if (activeCompanyId && !brands.length) refreshBrands?.();
+    if (activeCompanyId && !categories.length) refreshCategories?.();
     // Once per company: an empty company must not refetch on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCompanyId]);
@@ -198,14 +212,20 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
    * then the first product once it arrives). A deliberate "Empty canvas"
    * stays empty. */
   useEffect(() => {
+    if (overlayPreviewProductId && products.some((p) => p.id === overlayPreviewProductId)) {
+      backdropAuto.current = true;
+      setBackdropProductId(overlayPreviewProductId);
+      clearOverlayPreviewProduct?.();
+      return;
+    }
     if (backdropProductId && products.some((p) => p.id === backdropProductId)) return;
     if (backdropProductId) {
       backdropAuto.current = true;
-      setBackdropProductId(products[0]?.id ?? null);
+      setBackdropProductId(pickDefaultProductId(products));
     } else if (backdropAuto.current && products.length) {
-      setBackdropProductId(products[0].id);
+      setBackdropProductId(pickDefaultProductId(products));
     }
-  }, [products, backdropProductId]);
+  }, [products, backdropProductId, overlayPreviewProductId, clearOverlayPreviewProduct]);
 
   /** "Preview against" — takes a product id (or a change event). */
   function pickBackdrop(value) {
@@ -334,6 +354,46 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
     updateTemplate((prev) => ({ ...prev, elements: [...prev.elements, copy] }));
     setSelectedId(copy.id);
     return copy.id;
+  }
+
+  function duplicateElementWithPatch(elementId, patch) {
+    if (!template) return null;
+    const el = template.elements.find((e) => e.id === elementId);
+    if (!el) return null;
+    const copy = { ...el, ...patch, id: `el-${Math.random().toString(36).slice(2, 9)}` };
+    updateTemplate((prev) => ({ ...prev, elements: [...prev.elements, copy] }));
+    setSelectedId(copy.id);
+    return copy.id;
+  }
+
+  function alignElement(elementId, mode) {
+    if (!template) return;
+    const el = template.elements.find((e) => e.id === elementId);
+    if (!el) return;
+    const box = elementBox(el, 1000, 1000, el.content ?? '', template.canvasWidth, template.canvasHeight);
+    const wFrac = box.width / 1000;
+    const hFrac = box.height / 1000;
+    const anchor = el.anchor || 'tl';
+    const offX = anchor === 'tl' || anchor === 'bl' || anchor === 'lc' ? 0
+               : anchor === 'tc' || anchor === 'bc' || anchor === 'c'  ? 0.5
+               : 1;
+    const offY = anchor === 'tl' || anchor === 'tr' || anchor === 'tc' ? 0
+               : anchor === 'lc' || anchor === 'rc' || anchor === 'c'  ? 0.5
+               : 1;
+    const MARGIN = 0.04;
+    if (mode === 'left') updateElement(elementId, { x: MARGIN + wFrac * offX });
+    else if (mode === 'centerH') updateElement(elementId, { x: (1 - wFrac) / 2 + wFrac * offX });
+    else if (mode === 'right') updateElement(elementId, { x: 1 - MARGIN - wFrac + wFrac * offX });
+    else if (mode === 'top') updateElement(elementId, { y: MARGIN + hFrac * offY });
+    else if (mode === 'centerV') updateElement(elementId, { y: (1 - hFrac) / 2 + hFrac * offY });
+    else if (mode === 'bottom') updateElement(elementId, { y: 1 - MARGIN - hFrac + hFrac * offY });
+  }
+
+  function stepBackdrop(delta) {
+    if (!products.length) return;
+    const curIdx = products.findIndex((p) => p.id === backdropProductId);
+    const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + products.length) % products.length;
+    pickBackdrop(products[nextIdx]?.id ?? null);
   }
 
   function copySelected() {
@@ -497,8 +557,8 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
 
   /* ── element ops ──────────────────────────────────────────── */
 
-  function addElement(type) {
-    const el = defaultElement(type);
+  function addPresetElement(presetKey) {
+    const el = createElementFromPreset(presetKey);
     updateTemplate((prev) => ({ ...prev, elements: [...prev.elements, el] }));
     setSelectedId(el.id);
   }
@@ -578,6 +638,13 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
       }
       return;
     }
+    if (e.key === '[' || e.key === ']') {
+      if (products.length) {
+        e.preventDefault();
+        stepBackdrop(e.key === '[' ? -1 : 1);
+      }
+      return;
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       if (selectedId) { e.preventDefault(); deleteSelected(); }
     }
@@ -607,6 +674,108 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
   const insetPct = Math.round((inset?.scale ?? 0.85) * 100);
   const insetIsWhite = (inset?.fillColor || '').toUpperCase() === '#FFFFFF';
 
+  const backdropIdx = products.findIndex((p) => p.id === backdropProductId);
+
+  const canvasSettingsNode = (
+    <>
+      <div className="ovl-inspector__section">
+        <div className="ovl-inspector__section-head">
+          <h3 className="section-title">Add element</h3>
+        </div>
+        <div className="ovl-add-grid">
+          {OVERLAY_ELEMENT_PRESETS.map((p) => (
+            <button
+              key={p.key}
+              type="button"
+              className="ovl-add-tile"
+              onClick={() => addPresetElement(p.key)}
+              title={`Add ${p.label}`}
+            >
+              <PresetIcon presetKey={p.key} />
+              <span>{p.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="ovl-inspector__section">
+        <div className="ovl-inspector__section-head">
+          <h3 className="section-title">Safe-margin inset</h3>
+        </div>
+        <div className="ovl-inspector__section-body">
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={!!inset?.enabled}
+              onChange={(e) => updateInset({ enabled: e.target.checked })}
+            />
+            <span>Shrink product photo inside margin</span>
+          </label>
+          <p className="ws-hint" style={{ marginTop: 0 }}>
+            Leaves clear margin around the product so text, badges, and barcodes do not cover the item.
+          </p>
+          {inset?.enabled ? (
+            <>
+              <SliderField
+                label="Product size"
+                value={insetPct}
+                min={40}
+                max={100}
+                suffix="%"
+                hint="Lower % leaves a wider margin around the product."
+                onChange={(v) => updateInset({ scale: v / 100 })}
+              />
+              <div className="ws-toolbar__group">
+                <button
+                  type="button"
+                  className={`segment${inset.fillMode === 'blur' ? ' is-active' : ''}`}
+                  onClick={() => updateInset({ fillMode: 'blur' })}
+                >Blur</button>
+                <button
+                  type="button"
+                  className={`segment${inset.fillMode === 'color' && insetIsWhite ? ' is-active' : ''}`}
+                  onClick={() => updateInset({ fillMode: 'color', fillColor: '#FFFFFF' })}
+                >White</button>
+                <button
+                  type="button"
+                  className={`segment${inset.fillMode === 'color' && !insetIsWhite ? ' is-active' : ''}`}
+                  onClick={() => updateInset({ fillMode: 'color', fillColor: insetIsWhite ? '#F2F2F2' : (inset.fillColor || '#F2F2F2') })}
+                >Colour</button>
+              </div>
+              {inset.fillMode === 'color' ? (
+                <div className="ovl-inset-color-row">
+                  <input
+                    type="color"
+                    className="ovl-inset-swatch"
+                    value={expandHex(inset.fillColor || '#FFFFFF')}
+                    onChange={(e) => updateInset({ fillColor: e.target.value.toUpperCase() })}
+                    title="Margin fill colour"
+                    aria-label="Margin fill colour"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={sampleInsetColor}
+                    disabled={!backdropProductId}
+                    title="Sample the previewed image's background colour so the margin blends seamlessly"
+                  >
+                    Match photo bg
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+      <div className="ovl-inspector__section">
+        <div className="ovl-inspector__section-head">
+          <h3 className="section-title">Quick tips</h3>
+        </div>
+        <p className="ws-hint" style={{ marginTop: 0 }}>
+          Click an element on the canvas or in Layers to edit its style and alignment. Hold Alt while dragging to duplicate, Shift + resize to keep aspect ratio, or [ / ] to step products.
+        </p>
+      </div>
+    </>
+  );
+
   return (
     <>
     <PageHeader
@@ -616,25 +785,39 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
       actions={(
         <>
           <SaveStatus status={saveStatus} error={saveStatus.error} onSave={() => saveNow()} />
-          {/* Searchable: a native select of ~2,500 products cannot be searched.
-              Lives in the header so the editor toolbar fits one row. */}
           <div className="ovl-editor__backdrop-picker" title="The product the canvas is previewed against">
             <span className="muted">Preview against</span>
-            <ProductCombobox
-              aria-label="Preview against"
-              ariaLabel="Preview against"
-              products={products}
-              value={backdropProductId ?? ''}
-              onChange={pickBackdrop}
-              placeholder="Empty canvas"
-              clearLabel="Empty canvas"
-            />
+            <div className="ovl-backdrop-stepper">
+              <button
+                type="button"
+                className="ovl-step-btn"
+                disabled={products.length < 2}
+                onClick={() => stepBackdrop(-1)}
+                title="Previous product ([)"
+                aria-label="Previous product"
+              >‹</button>
+              <ProductCombobox
+                aria-label="Preview against"
+                ariaLabel="Preview against"
+                products={products}
+                value={backdropProductId ?? ''}
+                onChange={pickBackdrop}
+                placeholder="Empty canvas"
+                clearLabel="Empty canvas"
+              />
+              <button
+                type="button"
+                className="ovl-step-btn"
+                disabled={products.length < 2}
+                onClick={() => stepBackdrop(1)}
+                title="Next product (])"
+                aria-label="Next product"
+              >›</button>
+              {backdropIdx >= 0 ? (
+                <span className="ovl-backdrop-counter muted">{backdropIdx + 1}/{products.length}</span>
+              ) : null}
+            </div>
           </div>
-          {/* v0.26.15: single-product apply. Renders the template against
-              whichever product the user has in "Preview against" (the
-              dropdown in the toolbar), routes the output per the
-              destination radio in the modal. Disabled until a product is
-              chosen so the user gets a tooltip instead of a silent no-op. */}
           <Button
             onClick={apply}
             disabled={!backdropProductId}
@@ -647,10 +830,6 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
       )}
     />
     <div className="ovl-editor">
-      {/* One toolbar row (it wraps on a narrow window): the name and canvas
-          size used to be a separate labelled row above it, which with the two
-          toolbar rows left a 440 px canvas on an 800 px screen. The labels
-          are still there for screen readers. */}
       <div className="ovl-editor__toolbar">
         <div className="ws-toolbar__group ovl-editor__identity">
           <Field label="Template name">
@@ -690,66 +869,14 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
           </Field>
         </div>
         <div className="ws-toolbar__group">
-          <button type="button" className="segment" onClick={() => addElement('text')}>+ Text</button>
-          <button type="button" className="segment" onClick={() => addElement('barcode')}>+ Barcode</button>
-          <button type="button" className="segment" onClick={() => addElement('image')}>+ Image</button>
-        </div>
-        {/* v0.25.0 (Phase 3): undo / redo / duplicate. Keyboard works
-            everywhere via Cmd+Z / Cmd+Shift+Z / Cmd+D; these buttons
-            make the affordance discoverable for users who don't know
-            the shortcuts. */}
-        {/* v0.49.44: Undo / Redo bumped to their own visually distinct
-            group with stronger labels. Pre-v0.49.44 they were three
-            small `segment` buttons stacked next to Duplicate, easy to
-            miss on a busy toolbar. The history infrastructure (50-step
-            stack, 300ms settle commit, Cmd+Z/Cmd+Shift+Z bindings) has
-            existed since v0.25.0 — this release just makes the buttons
-            findable. */}
-        <div className="ws-toolbar__group ovl-toolbar__history">
-          <button
-            type="button"
-            className="ovl-toolbar__history-btn"
-            onClick={undo}
-            disabled={history.past.length === 0}
-            title="Undo last change (⌘Z)"
-            aria-label="Undo"
-          >
-            <span className="ovl-toolbar__history-icon">↶</span>
-            <span>Undo</span>
-          </button>
-          <button
-            type="button"
-            className="ovl-toolbar__history-btn"
-            onClick={redo}
-            disabled={history.future.length === 0}
-            title="Redo (⌘⇧Z)"
-            aria-label="Redo"
-          >
-            <span className="ovl-toolbar__history-icon">↷</span>
-            <span>Redo</span>
-          </button>
-          <button
-            type="button"
-            className="segment"
-            onClick={() => selectedId && duplicateElement(selectedId)}
-            disabled={!selectedId}
-            title="Duplicate selected element (⌘D)"
-          >⎘ Duplicate</button>
-        </div>
-        {/* v0.26.0 (Phase 4): canvas size presets. Picking a preset
-            opens the same confirm modal we use for manual W/H edits
-            (from v0.22.17) so the user is warned about off-canvas
-            elements before the resize lands. */}
-        <div className="ws-toolbar__group">
           <Select
+            aria-label="Canvas size presets"
             value=""
             onChange={async (e) => {
               const key = e.target.value;
               if (!key) return;
               const preset = CANVAS_PRESETS.find((p) => p.key === key);
               if (!preset) return;
-              // Reset the select back to placeholder so picking the
-              // same preset twice still triggers a change event.
               e.target.value = '';
               if (preset.w === template.canvasWidth && preset.h === template.canvasHeight) return;
               const ok = await confirm({
@@ -770,156 +897,160 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
             ))}
           </Select>
         </div>
-        {/* v0.24.0 (Phase 2): Snap toggle. Drives both grid-snap during
-            drag and the visible grid background on the canvas. Smart
-            guides (snap-to-other-elements) always run regardless — they
-            don't get a toggle because they only fire when within
-            5px of another element's edge, so they don't get in the way. */}
+        <span className="toolbar__spacer" />
         <div className="ws-toolbar__group">
           <button
             type="button"
-            className={`segment${snapToGrid ? ' is-active' : ''}`}
-            onClick={() => setSnapToGrid((v) => !v)}
-            aria-pressed={snapToGrid}
-            title="Snap dragged elements to an 8px grid. Smart-guide alignment to other elements is always on."
-          >
-            Snap
-          </button>
-          <button
-            type="button"
-            className={`segment${showBounds ? ' is-active' : ''}`}
-            onClick={() => setShowBounds((v) => !v)}
-            aria-pressed={showBounds}
-            title="Outline every element's box so you can see the whole overlay footprint and spot collisions with the product."
-          >
-            Bounds
-          </button>
-          <button
-            type="button"
-            className={`segment${placeholders ? ' is-active' : ''}`}
-            onClick={() => setPlaceholders((v) => !v)}
-            aria-pressed={placeholders}
-            title="Show a labelled box for each element instead of the product photo and the real render — handy while you are placing things. Off = the real preview (the default)."
-          >
-            Placeholders
-          </button>
-        </div>
-        {/* v0.27.0: bulk inset. Shrinks the base image to leave a safe
-            margin so overlay elements (logo, SKU) never collide with a
-            tightly-framed product. Applies to EVERY image at apply time;
-            per-image touch-ups come later in the Reframe tab. The canvas
-            preview reflects this live. */}
-        <div className="ws-toolbar__group ovl-inset-controls">
-          <button
-            type="button"
             className={`segment${inset?.enabled ? ' is-active' : ''}`}
-            onClick={() => updateInset({ enabled: !(inset?.enabled) })}
+            onClick={() => {
+              const nextEnabled = !(inset?.enabled);
+              updateInset({ enabled: nextEnabled });
+              if (nextEnabled) setSelectedId(null);
+            }}
             aria-pressed={!!inset?.enabled}
-            title="Shrink the base image to leave a safe margin for the overlay. Applied to every image when you Apply this template."
+            title="Shrink product photo inside a margin (opens framing options in left panel)"
           >
-            Inset
+            Inset{inset?.enabled ? ` · ${insetPct}%` : ''}
           </button>
-          {inset?.enabled && (
-            <>
-              <SliderField
-                label="Product size"
-                value={insetPct}
-                min={40}
-                max={100}
-                suffix="%"
-                hint="Percentage of the canvas. Lower = more margin."
-                onChange={(v) => updateInset({ scale: v / 100 })}
-              />
-              <div className="ws-toolbar__group">
-                <button
-                  type="button"
-                  className={`segment${inset.fillMode === 'blur' ? ' is-active' : ''}`}
-                  onClick={() => updateInset({ fillMode: 'blur' })}
-                  title="Fill the margin with a blurred copy of the image — best for lifestyle / scene shots so there's no hard border."
-                >Blur</button>
-                <button
-                  type="button"
-                  className={`segment${inset.fillMode === 'color' && insetIsWhite ? ' is-active' : ''}`}
-                  onClick={() => updateInset({ fillMode: 'color', fillColor: '#FFFFFF' })}
-                  title="Fill the margin with solid white (classic catalog look)."
-                >White</button>
-                <button
-                  type="button"
-                  className={`segment${inset.fillMode === 'color' && !insetIsWhite ? ' is-active' : ''}`}
-                  onClick={() => updateInset({ fillMode: 'color', fillColor: insetIsWhite ? '#F2F2F2' : (inset.fillColor || '#F2F2F2') })}
-                  title="Fill the margin with a custom colour."
-                >Colour</button>
-              </div>
-              {inset.fillMode === 'color' && (
-                <input
-                  type="color"
-                  className="ovl-inset-swatch"
-                  value={expandHex(inset.fillColor || '#FFFFFF')}
-                  onChange={(e) => updateInset({ fillColor: e.target.value.toUpperCase() })}
-                  title="Margin fill colour"
-                  aria-label="Margin fill colour"
-                />
-              )}
-              <button
-                type="button"
-                className="segment"
-                onClick={sampleInsetColor}
-                disabled={!backdropProductId}
-                title="Sample the previewed image's background colour and use it as the margin fill — makes the seam invisible on white-background shots."
-              >⦿ Match bg</button>
-            </>
-          )}
         </div>
       </div>
 
       <div className="ovl-editor__body">
-        {/* v0.26.1: split the left column into Inspector (top, for the
-            selected element's properties) + Layers panel (bottom, for
-            element list + reorder + visibility / lock toggles). The
-            Layers panel is always visible so users can navigate the
-            element stack even when nothing is selected. */}
-        <div className="ovl-editor__left">
+        <aside className="ovl-editor__left" aria-label="Overlay editor inspector">
+          <div className="ovl-panel__header">
+            {selectedElement ? (
+              <button
+                type="button"
+                className="ovl-panel__back-btn"
+                onClick={() => setSelectedId(null)}
+                title="Back to Add element & Canvas framing"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M9.5 3.5L5 8l4.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Canvas &amp; Add</span>
+              </button>
+            ) : (
+              <span className="ovl-panel__title">Editor</span>
+            )}
+            <div className="ws-panel__header-actions">
+              <button
+                type="button"
+                className="ws-icon-btn"
+                onClick={undo}
+                disabled={history.past.length === 0}
+                title="Undo last change (Cmd/Ctrl+Z)"
+                aria-label="Undo"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M6.5 4L4 6.5L6.5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="ws-icon-btn"
+                onClick={redo}
+                disabled={history.future.length === 0}
+                title="Redo (Cmd/Ctrl+Shift+Z)"
+                aria-label="Redo"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M9.5 4L12 6.5L9.5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="ws-icon-btn"
+                onClick={() => selectedId && duplicateElement(selectedId)}
+                disabled={!selectedId}
+                title="Duplicate selected element (Cmd/Ctrl+D)"
+                aria-label="Duplicate selected element"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M10.5 3.5H4.5A1.5 1.5 0 0 0 3 5v6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          {selectedElement ? (
+            <div className="ovl-panel__quick-add">
+              <Select
+                aria-label="Quick add element"
+                value=""
+                onChange={(e) => {
+                  const key = e.target.value;
+                  if (!key) return;
+                  e.target.value = '';
+                  addPresetElement(key);
+                }}
+              >
+                <option value="">+ Add element…</option>
+                {OVERLAY_ELEMENT_PRESETS.map((p) => (
+                  <option key={p.key} value={p.key}>+ {p.label}</option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
           <Inspector
             element={selectedElement}
             onChange={(patch) => updateElement(selectedElement.id, patch)}
             onDelete={deleteSelected}
+            onAlign={(mode) => selectedElement && alignElement(selectedElement.id, mode)}
+            canvasSettingsNode={canvasSettingsNode}
             priceGroups={priceGroups}
+            productContext={productContext}
           />
-          <LayersPanel
-            elements={template.elements}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onChange={updateElement}
-            onReorder={(id, dir) => {
-              updateTemplate((prev) => {
-                const idx = prev.elements.findIndex((e) => e.id === id);
-                if (idx === -1) return prev;
-                const swap = dir === 'up' ? idx + 1 : idx - 1;
-                if (swap < 0 || swap >= prev.elements.length) return prev;
-                const next = [...prev.elements];
-                [next[idx], next[swap]] = [next[swap], next[idx]];
-                return { ...prev, elements: next };
-              });
-            }}
-            onDelete={(id) => {
-              if (selectedId === id) setSelectedId(null);
-              updateTemplate((prev) => ({ ...prev, elements: prev.elements.filter((e) => e.id !== id) }));
-            }}
-          />
-        </div>
+        </aside>
         <EditorCanvas
           template={template}
           selectedId={selectedId}
           onSelectElement={setSelectedId}
           onChangeElement={updateElement}
+          onDuplicateWithPatch={duplicateElementWithPatch}
           backdropSrc={backdropSrc}
           productContext={productContext}
-          // v0.49.44: needed by the WYSIWYG truthful-preview fetch
-          // in EditorCanvas. Skipped when null (no backdrop chosen).
           backdropProductId={backdropProductId}
           snapToGrid={snapToGrid}
           showBounds={showBounds}
           placeholders={placeholders}
+          onToggleSnap={() => setSnapToGrid((v) => !v)}
+          onToggleBounds={() => setShowBounds((v) => !v)}
+          onTogglePlaceholders={() => setPlaceholders((v) => !v)}
+        />
+        <LayersPanel
+          elements={template.elements}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          onChange={updateElement}
+          onDuplicate={duplicateElement}
+          onReorder={(id, dir) => {
+            updateTemplate((prev) => {
+              const idx = prev.elements.findIndex((e) => e.id === id);
+              if (idx === -1) return prev;
+              const swap = dir === 'up' ? idx + 1 : idx - 1;
+              if (swap < 0 || swap >= prev.elements.length) return prev;
+              const next = [...prev.elements];
+              [next[idx], next[swap]] = [next[swap], next[idx]];
+              return { ...prev, elements: next };
+            });
+          }}
+          onReorderTo={(fromArrIdx, toArrIdx) => {
+            updateTemplate((prev) => {
+              if (fromArrIdx === toArrIdx || fromArrIdx < 0 || toArrIdx < 0) return prev;
+              if (fromArrIdx >= prev.elements.length || toArrIdx >= prev.elements.length) return prev;
+              const next = [...prev.elements];
+              const [moved] = next.splice(fromArrIdx, 1);
+              next.splice(toArrIdx, 0, moved);
+              return { ...prev, elements: next };
+            });
+          }}
+          onDelete={(id) => {
+            if (selectedId === id) setSelectedId(null);
+            updateTemplate((prev) => ({ ...prev, elements: prev.elements.filter((e) => e.id !== id) }));
+          }}
         />
       </div>
 
@@ -956,18 +1087,19 @@ export function TemplateEditor({ templateId, onClose, onChanged }) {
  *     row already has an explicit delete affordance separate from
  *     the canvas Delete-key flow, which DOES have a confirm)
  */
-function LayersPanel({ elements, selectedId, onSelect, onChange, onReorder, onDelete }) {
-  // The elements array is rendered bottom-up (later items composite
-  // ON TOP of earlier items). The Layers list shows topmost FIRST so
-  // we iterate in reverse for display, but the up/down arrows still
-  // refer to "up = visually higher = later in array".
+function LayersPanel({ elements, selectedId, onSelect, onChange, onDuplicate, onReorder, onReorderTo, onDelete }) {
+  const [dragArrIdx, setDragArrIdx] = useState(null);
+  const [overArrIdx, setOverArrIdx] = useState(null);
   const rows = [...elements].map((el, arrIdx) => ({ el, arrIdx })).reverse();
   return (
-    <section className="ovl-layers">
-      <h3 className="section-title ovl-layers__title">Layers</h3>
+    <aside className="ovl-layers" aria-label="Overlay layers">
+      <div className="ovl-layers__head">
+        <span className="ovl-layers__title">Layers</span>
+        <span className="ovl-layers__count">{elements.length}</span>
+      </div>
       {elements.length === 0 ? (
         <p className="ovl-layers__empty muted">
-          No elements yet. Use the + Text / + Barcode / + Image buttons in the toolbar to add one.
+          No layers yet. Add an element from the left panel.
         </p>
       ) : (
         <ul className="ovl-layers__list">
@@ -977,16 +1109,40 @@ function LayersPanel({ elements, selectedId, onSelect, onChange, onReorder, onDe
             const isLocked = el.locked === true;
             const isTop = arrIdx === elements.length - 1;
             const isBottom = arrIdx === 0;
+            const canDrag = elements.length > 1 && !!onReorderTo;
             return (
               <li
                 key={el.id}
-                className={`ovl-layer${isSelected ? ' is-selected' : ''}${isHidden ? ' is-hidden' : ''}${isLocked ? ' is-locked' : ''}`}
+                className={`ovl-layer${isSelected ? ' is-selected' : ''}${isHidden ? ' is-hidden' : ''}${isLocked ? ' is-locked' : ''}${dragArrIdx === arrIdx ? ' is-dragging' : ''}${overArrIdx === arrIdx && dragArrIdx !== arrIdx ? ' is-drag-over' : ''}`}
+                draggable={canDrag}
+                onDragStart={canDrag ? (e) => {
+                  e.dataTransfer.effectAllowed = 'move';
+                  setDragArrIdx(arrIdx);
+                } : undefined}
+                onDragOver={canDrag ? (e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragArrIdx !== null && dragArrIdx !== arrIdx && overArrIdx !== arrIdx) setOverArrIdx(arrIdx);
+                } : undefined}
+                onDragLeave={canDrag ? () => {
+                  if (overArrIdx === arrIdx) setOverArrIdx(null);
+                } : undefined}
+                onDrop={canDrag ? (e) => {
+                  e.preventDefault();
+                  if (dragArrIdx !== null && dragArrIdx !== arrIdx) onReorderTo(dragArrIdx, arrIdx);
+                  setDragArrIdx(null);
+                  setOverArrIdx(null);
+                } : undefined}
+                onDragEnd={() => {
+                  setDragArrIdx(null);
+                  setOverArrIdx(null);
+                }}
               >
                 <button
                   type="button"
                   className="ovl-layer__name"
                   onClick={() => onSelect(el.id)}
-                  title="Select layer"
+                  title={canDrag ? 'Click to select · drag to reorder stack' : 'Select layer'}
                 >
                   <span className="ovl-layer__name-label">{layerLabel(el)}</span>
                   <span className="ovl-layer__name-sub">{el.type}</span>
@@ -1005,6 +1161,15 @@ function LayersPanel({ elements, selectedId, onSelect, onChange, onReorder, onDe
                   title={isLocked ? 'Unlock layer' : 'Lock layer'}
                   aria-label={isLocked ? 'Unlock layer' : 'Lock layer'}
                 >{isLocked ? <LockIcon /> : <UnlockIcon />}</button>
+                {onDuplicate ? (
+                  <button
+                    type="button"
+                    className="ovl-layer__icon"
+                    onClick={(e) => { e.stopPropagation(); onDuplicate(el.id); }}
+                    title="Duplicate layer"
+                    aria-label="Duplicate layer"
+                  >⎘</button>
+                ) : null}
                 <button
                   type="button"
                   className="ovl-layer__icon"
@@ -1033,7 +1198,83 @@ function LayersPanel({ elements, selectedId, onSelect, onChange, onReorder, onDe
           })}
         </ul>
       )}
-    </section>
+      {elements.length > 1 ? (
+        <p className="ovl-layers__hint muted">Drag to reorder · Top is in front</p>
+      ) : null}
+    </aside>
+  );
+}
+
+function PresetIcon({ presetKey }) {
+  if (presetKey === 'text') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3.5 4h9M8 4v8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (presetKey === 'sku') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.5" y="4.5" width="11" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M5 8h6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (presetKey === 'price') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8.5 2.5H13.5V7.5L7.5 13.5L2.5 8.5L8.5 2.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+        <circle cx="10.7" cy="5.3" r="1" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (presetKey === 'logo') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 2.5l1.6 3.3 3.6.5-2.6 2.5.6 3.7L8 10.7 4.8 12.5l.6-3.7L2.8 6.3l3.6-.5L8 2.5Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (presetKey === 'watermark') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.5" y="4.5" width="11" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.5" />
+        <path d="M5.5 9.5l5-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (presetKey === 'image') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M3 11l3.2-3 2.5 2.5 2-2 2.3 2.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="5.8" cy="6.2" r="1" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (presetKey === 'barcode') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3 4v8M5.5 4v8M7.5 4v8M10 4v8M11.5 4v8M13.5 4v8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (presetKey === 'qrcode') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.5" y="2.5" width="4.5" height="4.5" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="9" y="2.5" width="4.5" height="4.5" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="2.5" y="9" width="4.5" height="4.5" stroke="currentColor" strokeWidth="1.3" />
+        <path d="M9.5 9.5h1.8v1.8H9.5zM12 12h1.8v1.8H12zM12 9.5h1.5M9.5 12v1.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
   );
 }
 

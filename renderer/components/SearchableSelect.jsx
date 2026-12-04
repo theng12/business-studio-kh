@@ -30,7 +30,8 @@
  *   `emptyValue` (default null). Users can pick "no category" without
  *   needing a separate Clear button.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export function SearchableSelect({
   id,
@@ -40,17 +41,25 @@ export function SearchableSelect({
   getLabel = (o) => o?.label ?? '',
   getValue = (o) => o?.value ?? '',
   getSecondary,            // optional second-line text per row (e.g. "8 products")
+  getSearchText,           // optional full search string (e.g. SKU + name + barcode)
   placeholder = 'Select…',
+  searchPlaceholder = 'Search…',
   emptyLabel,              // when set, prepend a "clear" row with this label
   emptyValue = '',
   disabled = false,
+  maxVisible = 80,
+  headerExtra,             // optional control rendered beside the search input inside the popover
+  onCreateNew,             // optional (typedQuery) => void — adds sticky "+ New …" action
+  createLabel = '+ Add new',
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
   const rootRef = useRef(null);
+  const popRef = useRef(null);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const [popPos, setPopPos] = useState(null);
 
   // Currently selected option for the trigger label.
   const selected = useMemo(
@@ -58,23 +67,30 @@ export function SearchableSelect({
     [options, value, getValue],
   );
 
-  // Filtered options. Case-insensitive substring match against the
-  // label. We do NOT search secondary text — keeps "type to find by
-  // name" mental model consistent.
+  // Filtered options. Case-insensitive substring match against getSearchText (or label).
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((o) => getLabel(o).toLowerCase().includes(q));
-  }, [options, query, getLabel]);
+    return options.filter((o) => {
+      const hay = getSearchText ? String(getSearchText(o) || '') : String(getLabel(o) || '');
+      return hay.toLowerCase().includes(q);
+    });
+  }, [options, query, getLabel, getSearchText]);
+
+  const truncatedCount = Math.max(0, filtered.length - maxVisible);
+  const visibleFiltered = useMemo(
+    () => (filtered.length > maxVisible ? filtered.slice(0, maxVisible) : filtered),
+    [filtered, maxVisible],
+  );
 
   // Full row list including the optional empty row. Highlight index
   // is into THIS array.
   const rows = useMemo(() => {
     const out = [];
     if (emptyLabel != null) out.push({ __empty: true, label: emptyLabel });
-    for (const o of filtered) out.push(o);
+    for (const o of visibleFiltered) out.push(o);
     return out;
-  }, [filtered, emptyLabel]);
+  }, [visibleFiltered, emptyLabel]);
 
   // Keep highlight in range when filtered list shrinks.
   useEffect(() => {
@@ -102,12 +118,41 @@ export function SearchableSelect({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Click-outside closes.
+  // Measure trigger & position portal above or below so it is never clipped by a modal.
+  useLayoutEffect(() => {
+    if (!open) { setPopPos(null); return undefined; }
+    function measure() {
+      const el = rootRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - r.bottom - 12;
+      const spaceAbove = r.top - 12;
+      const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+      const maxH = Math.max(180, Math.min(340, openUp ? spaceAbove : spaceBelow));
+      setPopPos({
+        left: Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 280) - 8)),
+        width: Math.max(r.width, 280),
+        top: openUp ? undefined : r.bottom + 4,
+        bottom: openUp ? (window.innerHeight - r.top + 4) : undefined,
+        maxListHeight: Math.max(120, maxH - 84),
+      });
+    }
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [open]);
+
+  // Click-outside closes (checks both trigger and portaled popover).
   useEffect(() => {
     if (!open) return undefined;
     function onDown(e) {
-      if (!rootRef.current) return;
-      if (!rootRef.current.contains(e.target)) setOpen(false);
+      if (rootRef.current?.contains(e.target)) return;
+      if (popRef.current?.contains(e.target)) return;
+      setOpen(false);
     }
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
@@ -180,21 +225,37 @@ export function SearchableSelect({
           <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open ? (
-        <div className="sselect__pop" role="listbox">
-          <div className="sselect__search">
+      {open && popPos && typeof document !== 'undefined' ? createPortal(
+        <div
+          ref={popRef}
+          className="sselect__pop"
+          role="listbox"
+          style={{
+            position: 'fixed',
+            left: popPos.left,
+            width: popPos.width,
+            top: popPos.top,
+            bottom: popPos.bottom,
+            right: 'auto',
+            margin: 0,
+            zIndex: 2000,
+          }}
+        >
+          <div className="sselect__search" style={headerExtra ? { display: 'flex', gap: 8, alignItems: 'center' } : undefined}>
             <input
               ref={inputRef}
               type="search"
               value={query}
               onChange={(e) => { setQuery(e.target.value); setHighlight(0); }}
               onKeyDown={onKeyDown}
-              placeholder="Search…"
+              placeholder={searchPlaceholder}
               className="sselect__search-input"
+              style={headerExtra ? { flex: 1, minWidth: 0 } : undefined}
               aria-label="Filter list"
             />
+            {headerExtra || null}
           </div>
-          <ul ref={listRef} className="sselect__list">
+          <ul ref={listRef} className="sselect__list" style={{ maxHeight: popPos.maxListHeight }}>
             {rows.length === 0 ? (
               <li className="sselect__empty muted">No matches</li>
             ) : (
@@ -228,8 +289,31 @@ export function SearchableSelect({
                 );
               })
             )}
+            {truncatedCount > 0 ? (
+              <li className="sselect__empty muted" style={{ fontSize: 11, padding: '6px 10px' }}>
+                Showing {maxVisible} of {filtered.length.toLocaleString()} — type to narrow down
+              </li>
+            ) : null}
           </ul>
-        </div>
+          {onCreateNew ? (
+            <div style={{ borderTop: '1px solid var(--c-border)', padding: 6 }}>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                style={{ width: '100%', justifyContent: 'flex-start', fontWeight: 600 }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  const typed = query.trim();
+                  setOpen(false);
+                  onCreateNew(typed);
+                }}
+              >
+                {createLabel}{query.trim() ? `: "${query.trim()}"` : ''}
+              </button>
+            </div>
+          ) : null}
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

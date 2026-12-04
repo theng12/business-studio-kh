@@ -35,7 +35,7 @@ const row = { id: 'template-B', name: 'Original', canvasWidth: 2000, canvasHeigh
 async function editor(options = {}) {
   const hook = hooks(); const writes = []; const toasts = []; const listeners = {}; let closed = 0;
   const environment = { store: { products: [{ id: 'product', sku: 'P' }], brands: [], categories: [], companies: [], addToast: (...args) => toasts.push(args) }, choose: async () => 'cancel', ...options.environment };
-  const out = await esbuild.build({ entryPoints: [path.join(__dirname, '../renderer/modules/OverlayStudio/TemplateEditor.jsx')], bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime'], logLevel: 'silent', plugins: [{ name: 'overlay-environment', setup(build) {
+  const out = await esbuild.build({ entryPoints: [path.join(__dirname, '../renderer/modules/OverlayStudio/TemplateEditor.jsx')], bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'react-dom'], logLevel: 'silent', plugins: [{ name: 'overlay-environment', setup(build) {
     build.onResolve({ filter: /store\/index\.js$/ }, () => ({ path: 'store', namespace: 'test' }));
     build.onResolve({ filter: /components\/(ui|PageHeader|SaveStatus|ConfirmModal)\.jsx$|\/(EditorCanvas|Inspector|BulkOverlayRunModal)\.jsx$/ }, (args) => ({ path: path.basename(args.path, '.jsx'), namespace: 'test' }));
     build.onLoad({ filter: /.*/, namespace: 'test' }, ({ path: name }) => ({ contents: name === 'store' ? 'export const useAppStore = (select) => select(globalThis.__overlayEnvironment.store);' : name === 'ConfirmModal' ? 'export const confirm = async () => true;' : `export function ${name}() {} export function Button() {} export function Field() {} export function Input() {} export function Select() {} export function SliderField() {} export function Modal() {}`, loader: 'js' }));
@@ -46,7 +46,7 @@ async function editor(options = {}) {
   global.__overlayEnvironment = environment;
   global.window = { api: { templates: { get: async () => structuredClone(row), update: async (id, patch) => { writes.push(patch); return { ...row, ...patch, updatedAt: 8 }; }, ...options.api }, images: { listByProduct: async () => [], ...options.images } }, addEventListener: (name, fn) => { listeners[name] = fn; }, removeEventListener: (name) => { delete listeners[name]; } };
   const mod = { exports: {} };
-  new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => id === 'react' ? hook.React : id === 'react/jsx-runtime' ? hook.runtime : require(id), mod, mod.exports);
+  new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => id === 'react' ? hook.React : id === 'react/jsx-runtime' ? hook.runtime : id === 'react-dom' ? { createPortal: (node) => node } : require(id), mod, mod.exports);
   const props = { templateId: row.id, onClose: () => { closed += 1; } };
   const render = () => hook.render(mod.exports.TemplateEditor, props); render(); await settle(); render(); await settle(); render();
   return { hook, render, props, environment, writes, toasts, listeners, get closed() { return closed; }, edit(name) { field(hook.output, 'Template name').onChange({ target: { value: name } }); }, change(patch) { component(hook.output, 'EditorCanvas').props.onChangeElement('el', patch); }, template() { return component(hook.output, 'EditorCanvas').props.template; } };
@@ -168,7 +168,7 @@ test('Apply modal initializes the editor template on every open and preserves Li
     build.onLoad({ filter: /.*/, namespace: 'test' }, ({ path: name }) => ({ contents: name === 'store' ? 'export const useAppStore = (select) => select(globalThis.__overlayEnvironment.store);' : 'export function Button() {} export function Field() {} export function Select() {} export function Modal() {}', loader: 'js' }));
   } }] });
   const mod = { exports: {} };
-  new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => id === 'react' ? hook.React : id === 'react/jsx-runtime' ? hook.runtime : require(id), mod, mod.exports);
+  new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => id === 'react' ? hook.React : id === 'react/jsx-runtime' ? hook.runtime : id === 'react-dom' ? { createPortal: (node) => node } : require(id), mod, mod.exports);
   const props = { open: true, productIds: ['product'], initialTemplateId: 'B' };
   const render = () => hook.render(mod.exports.BulkOverlayRunModal, props);
   try {
@@ -191,7 +191,7 @@ test('canvas rejects a previous draft during the next preview debounce and after
   global.document = { addEventListener() {}, removeEventListener() {} };
   const out = await esbuild.build({ entryPoints: [path.join(__dirname, '../renderer/modules/OverlayStudio/EditorCanvas.jsx')], bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'bwip-js'], logLevel: 'silent' });
   const mod = { exports: {} };
-  new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => id === 'react' ? hook.React : id === 'react/jsx-runtime' ? hook.runtime : require(id), mod, mod.exports);
+  new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => id === 'react' ? hook.React : id === 'react/jsx-runtime' ? hook.runtime : id === 'react-dom' ? { createPortal: (node) => node } : require(id), mod, mod.exports);
   const props = { template: { ...row, elements: [] }, backdropProductId: 'product', onSelectElement() {} };
   const render = () => hook.render(mod.exports.EditorCanvas, props);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -203,4 +203,24 @@ test('canvas rejects a previous draft during the next preview debounce and after
     props.template = { ...props.template, name: 'Later draft' }; render(); t.mock.timers.tick(250);
     hook.cleanup(); pending[2].resolve({ bytes: new Uint8Array([3]) }); await settle(); assert.equal(urls, 1);
   } finally { hook.cleanup(); URL.createObjectURL = createObjectURL; URL.revokeObjectURL = revokeObjectURL; delete global.document; }
+});
+
+test('smart default preview product prefers the first product with images', async () => {
+  const e = await editor({
+    environment: {
+      store: {
+        products: [
+          { id: 'empty-1', sku: 'EMPTY', imageCount: 0 },
+          { id: 'photo-1', sku: 'HASPHOTO', imageCount: 3 },
+          { id: 'empty-2', sku: 'EMPTY2', imageCount: 0 },
+        ],
+        brands: [], categories: [], companies: [], addToast() {},
+      },
+    },
+  });
+  try {
+    assert.equal(component(e.hook.output, 'EditorCanvas').props.backdropProductId, 'photo-1');
+  } finally {
+    e.hook.cleanup();
+  }
 });

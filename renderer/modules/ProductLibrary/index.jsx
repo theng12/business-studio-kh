@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import { Button, EmptyState, Pagination } from '../../components/ui.jsx';
+import { SearchableSelect } from '../../components/SearchableSelect.jsx';
+import { useUnits } from '../../lib/units.js';
 import { shortcutBlocked } from '../../components/ShortcutsModal.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { Lightbox } from '../../components/Lightbox.jsx';
@@ -45,7 +47,7 @@ import {
 } from './LibraryColumns.jsx';
 import { selectionRange, sortProducts, stableOrder } from './librarySort.js';
 import { entryIdsFrom, undoProductDeletes } from './undoDelete.js';
-import { PROCESS_STATUS_OPTIONS, STATUS_OPTIONS } from './libraryConstants.js';
+import { STATUS_OPTIONS } from './libraryConstants.js';
 // v0.1.72: pure directional hover-intent test for the bulk menu's submenus.
 import { pointsTowardRect } from './menuIntent.mjs';
 import { orderedSelectionIds } from './useInHandoff.js';
@@ -53,6 +55,7 @@ import { UseInCatalogModal } from './UseInCatalogModal.jsx';
 import { ExportWorkbookModal } from './ExportWorkbookModal.jsx';
 import { useUserCaps } from '../../components/Sidebar.jsx';
 import { hasAnyCap } from '../../lib/capabilities.js';
+import { flattenCategoryTree, getDescendantIds } from '../../lib/categoryTree.js';
 
 /**
  * v0.26.23: persist the Table/Grid view toggle across navigation.
@@ -121,25 +124,6 @@ function savePanelVisible(on, key = PANEL_VISIBLE_STORAGE_KEY) {
   try { localStorage.setItem(key, on ? 'on' : 'off'); } catch {}
 }
 
-/**
- * v0.1.67: per-group open/closed state for the Library filter column.
- * One key holds a `{ [label]: boolean }` map; a group missing from the
- * map is OPEN, so the default is exactly the pre-v0.1.67 behaviour and
- * a corrupt/absent value degrades to "everything open". Same
- * localStorage load-on-init / save-on-change pattern as
- * PANEL_VISIBLE_STORAGE_KEY above and the sidebar's closed sections.
- */
-const FILTER_GROUPS_STORAGE_KEY = 'ProductLibrary.filterGroups';
-function loadFilterGroups() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(FILTER_GROUPS_STORAGE_KEY) || '{}');
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch { return {}; }
-}
-function saveFilterGroups(map) {
-  try { localStorage.setItem(FILTER_GROUPS_STORAGE_KEY, JSON.stringify(map)); } catch {}
-}
-
 /* The Library sort (sortProducts), the keep-the-order-stable rule
  * (stableOrder) and Shift-click ranges (selectionRange) live in
  * librarySort.js, shared with Edit in table. */
@@ -156,11 +140,56 @@ function saveFiltersPinned(on) {
   try { localStorage.setItem(FILTERS_PINNED_STORAGE_KEY, on ? 'on' : 'off'); } catch {}
 }
 
+const DEFAULT_EXTRA_FILTERS = {
+  productTypeTab: 'all',
+  stockFilter: '',
+  colorFinishFilter: '',
+  unitFilter: '',
+};
+
+const PRODUCT_TYPE_TABS = [
+  { id: 'all', label: 'All' },
+  { id: 'goods', label: 'Physical Goods' },
+  { id: 'bundle', label: 'Bundles / Kits' },
+  { id: 'service', label: 'Services' },
+];
+
+const STOCK_FILTER_OPTIONS = [
+  { value: 'in_stock', label: 'In stock (> 0)' },
+  { value: 'low_stock', label: 'Low stock' },
+  { value: 'out_of_stock', label: 'Out of stock (0)' },
+];
+
+function extraFiltersKey(companyId) {
+  return `ProductLibrary.extraFilters.${companyId || 'default'}`;
+}
+
+function loadExtraFilters(companyId) {
+  try {
+    const raw = localStorage.getItem(extraFiltersKey(companyId));
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      productTypeTab: PRODUCT_TYPE_TABS.some((t) => t.id === parsed.productTypeTab) ? parsed.productTypeTab : 'all',
+      stockFilter: STOCK_FILTER_OPTIONS.some((o) => o.value === parsed.stockFilter) ? parsed.stockFilter : '',
+      colorFinishFilter: typeof parsed.colorFinishFilter === 'string' ? parsed.colorFinishFilter : '',
+      unitFilter: typeof parsed.unitFilter === 'string' ? parsed.unitFilter : '',
+    };
+  } catch {
+    return { ...DEFAULT_EXTRA_FILTERS };
+  }
+}
+
+function saveExtraFilters(companyId, next) {
+  try { localStorage.setItem(extraFiltersKey(companyId), JSON.stringify(next)); } catch {}
+}
+
 export function ProductLibrary() {
   const products = useAppStore((s) => s.products);
+  const allProducts = useAppStore((s) => s.allProducts);
   const loading = useAppStore((s) => s.productsLoading);
   const brands = useAppStore((s) => s.brands);
   const categories = useAppStore((s) => s.categories);
+  const productOptions = useAppStore((s) => s.productOptions);
   const filters = useAppStore((s) => s.productFilters);
   const sort = useAppStore((s) => s.productSort);
   const page = useAppStore((s) => s.page);
@@ -171,7 +200,6 @@ export function ProductLibrary() {
   const toggleCategoryFilter = useAppStore((s) => s.toggleCategoryFilter);
   const clearCategoryFilter = useAppStore((s) => s.clearCategoryFilter);
   const setStatusFilter = useAppStore((s) => s.setStatusFilter);
-  const setProcessStatusFilter = useAppStore((s) => s.setProcessStatusFilter);
   const setHasImagesFilter = useAppStore((s) => s.setHasImagesFilter);
   const setProductSort = useAppStore((s) => s.setProductSort);
   const resetFilters = useAppStore((s) => s.resetFilters);
@@ -181,6 +209,7 @@ export function ProductLibrary() {
   const openProductInWorkspace = useAppStore((s) => s.openProductInWorkspace);
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const pendingLibraryProductId = useAppStore((s) => s.pendingLibraryProductId);
+  const pendingLibraryProductTab = useAppStore((s) => s.pendingLibraryProductTab);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
   // v0.11.2: "Process →" in the Library opens a small router modal asking
   // whether to take the product to Image Workspace or AI Studio. The
@@ -196,6 +225,8 @@ export function ProductLibrary() {
     catch { return false; } // The editor reports the error and keeps its draft.
   }, []);
   const [editing, setEditing] = useState(null); // product or 'new' or null
+  const [editingInitialTab, setEditingInitialTab] = useState(null);
+  const [labelCounts, setLabelCounts] = useState({});
   // v0.26.23: seed from localStorage so the user's choice survives
   // module unmount/remount on tab switches. Wrap setView so the
   // value is written back on every change — single source of truth.
@@ -203,6 +234,29 @@ export function ProductLibrary() {
   const setView = (v) => { setViewRaw(v); saveView(v); };
   const [gridSize, setGridSize] = useState(loadGridSize); // 'compact' | 'comfortable' | 'roomy' | 'large'
   const [filtersVisible, setFiltersVisible] = useState(() => loadPanelVisible(FILTER_VISIBLE_STORAGE_KEY));
+  const [extraFilters, setExtraFilters] = useState(() => loadExtraFilters(activeCompanyId));
+  const [extraFiltersKeyLoaded, setExtraFiltersKeyLoaded] = useState(() => activeCompanyId || 'default');
+  const { units: sharedUnits } = useUnits(activeCompanyId);
+
+  useEffect(() => {
+    setExtraFilters(loadExtraFilters(activeCompanyId));
+    setExtraFiltersKeyLoaded(activeCompanyId || 'default');
+  }, [activeCompanyId]);
+
+  useEffect(() => {
+    if ((activeCompanyId || 'default') !== extraFiltersKeyLoaded) return;
+    saveExtraFilters(activeCompanyId, extraFilters);
+  }, [activeCompanyId, extraFilters, extraFiltersKeyLoaded]);
+
+  const patchExtraFilters = useCallback((patch) => {
+    setExtraFilters((prev) => ({ ...prev, ...patch }));
+    setPage(0);
+  }, [setPage]);
+
+  const resetAllFilters = useCallback(() => {
+    resetFilters();
+    setExtraFilters({ ...DEFAULT_EXTRA_FILTERS });
+  }, [resetFilters]);
   /* 0.1.129: Add/Edit is a full page now — opening a product (or a new one)
    * renders the editor in place of the list; Back/Close returns to the list. */
   const showDetails = editing !== null;
@@ -236,16 +290,6 @@ export function ProductLibrary() {
   }
   const toggleFiltersRef = useRef(toggleFilters);
   toggleFiltersRef.current = toggleFilters;
-  // v0.1.67: per-group open/closed state, persisted in localStorage.
-  const [filterGroups, setFilterGroups] = useState(loadFilterGroups);
-  const isGroupOpen = (label) => filterGroups[label] !== false;
-  function toggleFilterGroup(label) {
-    setFilterGroups((prev) => {
-      const next = { ...prev, [label]: prev[label] === false };
-      saveFilterGroups(next);
-      return next;
-    });
-  }
   // Filter shortcut leaves text editing and dialogs alone.
   useEffect(() => {
     function onKey(e) {
@@ -284,7 +328,6 @@ export function ProductLibrary() {
   const [bulkOverlayOpen, setBulkOverlayOpen] = useState(false);
   // v0.1.62: apply a Social Grid template to selected products / the filter.
   const [bulkSocialOpen, setBulkSocialOpen] = useState(false);
-  const [socialApplyProductId, setSocialApplyProductId] = useState(null);
   // v0.49.34: three independent bulk modals replace the combined
   // "Convert · compress · resize" — same backend, focused UIs.
   const [bulkConvertOpen, setBulkConvertOpen] = useState(false);
@@ -475,7 +518,8 @@ export function ProductLibrary() {
   const noCompanySelected = !activeCompanyId;
 
   const brandsById = useMemo(() => new Map(brands.map((b) => [b.id, b])), [brands]);
-  const categoriesById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const flatCategories = useMemo(() => flattenCategoryTree(categories), [categories]);
+  const categoriesById = useMemo(() => new Map(flatCategories.map((c) => [c.id, c])), [flatCategories]);
 
   // v0.49.48: pull the bulk landed-cost map for the Cost column. Gated on
   // the column being visible + a company being active. `products.length`
@@ -516,10 +560,49 @@ export function ProductLibrary() {
   const [orderEpoch, setOrderEpoch] = useState(0);
   // 0.1.95: the house rate converts KHR prices for the price-column sort.
   const houseKhrPerUsd = useAppStore((s) => s.houseKhrPerUsd);
-  const orderKey = JSON.stringify([activeCompanyId, filters, sort, page, pageSize, orderEpoch, houseKhrPerUsd]);
+  const orderKey = JSON.stringify([activeCompanyId, filters, extraFilters, sort, page, pageSize, orderEpoch, houseKhrPerUsd]);
   const shownOrder = useRef({ key: null, ids: null });
   const filteredAndSorted = useMemo(() => {
     let arr = products;
+    if (extraFilters.productTypeTab && extraFilters.productTypeTab !== 'all') {
+      arr = arr.filter((p) => (p.productType || 'goods') === extraFilters.productTypeTab);
+    }
+    if (Array.isArray(filters.categoryIds) && filters.categoryIds.length > 0) {
+      const wantsUncategorized = filters.categoryIds.some((id) => id === null);
+      const allowedCategoryIds = new Set();
+      for (const cid of filters.categoryIds) {
+        if (cid == null) continue;
+        for (const descId of getDescendantIds(categories, cid)) {
+          allowedCategoryIds.add(descId);
+        }
+      }
+      arr = arr.filter((p) => (
+        (wantsUncategorized && (p.categoryId == null || p.categoryId === ''))
+        || (p.categoryId != null && allowedCategoryIds.has(p.categoryId))
+      ));
+    }
+    if (extraFilters.stockFilter) {
+      arr = arr.filter((p) => {
+        const pType = p.productType || 'goods';
+        if (pType === 'service') return false;
+        const qty = Number(p.stockQty ?? 0);
+        if (extraFilters.stockFilter === 'in_stock') return qty > 0;
+        if (extraFilters.stockFilter === 'out_of_stock') return qty <= 0;
+        if (extraFilters.stockFilter === 'low_stock') {
+          const threshold = Number(p.reorderPoint ?? 0) > 0 ? Number(p.reorderPoint) : 5;
+          return qty > 0 && qty <= threshold;
+        }
+        return true;
+      });
+    }
+    if (extraFilters.colorFinishFilter) {
+      const targetColor = extraFilters.colorFinishFilter.trim().toLowerCase();
+      arr = arr.filter((p) => String(p.colorFinish || '').trim().toLowerCase() === targetColor);
+    }
+    if (extraFilters.unitFilter) {
+      const targetUnit = extraFilters.unitFilter.trim().toLowerCase();
+      arr = arr.filter((p) => String(p.unit || '').trim().toLowerCase() === targetUnit);
+    }
     if (filters.hasImages === 'with')    arr = arr.filter((p) => Number(p.imageCount ?? 0) > 0);
     if (filters.hasImages === 'without') arr = arr.filter((p) => Number(p.imageCount ?? 0) === 0);
     const sorted = sortProducts(arr, sort, brandsById, categoriesById, { khrPerUsd: houseKhrPerUsd });
@@ -527,7 +610,7 @@ export function ProductLibrary() {
     const out = stableOrder(previous, sorted);
     shownOrder.current = { key: orderKey, ids: out.map((p) => p.id) };
     return out;
-  }, [products, filters.hasImages, sort, brandsById, categoriesById, orderKey, houseKhrPerUsd]);
+  }, [products, categories, filters.categoryIds, filters.hasImages, extraFilters, sort, brandsById, categoriesById, orderKey, houseKhrPerUsd]);
   orderedIdsRef.current = shownOrder.current.ids ?? [];
   const listed = useMemo(
     () => (showSelectedOnly ? filteredAndSorted.filter((p) => selectedIds.has(p.id)) : filteredAndSorted),
@@ -593,6 +676,73 @@ export function ProductLibrary() {
   );
   const columnDefs = useMemo(() => [...COLUMN_DEFS, ...priceGroupColumnDefs(priceGroups)], [priceGroups]);
 
+  const typeCounts = useMemo(() => {
+    const counts = { all: 0, goods: 0, bundle: 0, service: 0 };
+    for (const p of (allProducts || [])) {
+      counts.all += 1;
+      const t = p?.productType || 'goods';
+      if (t === 'bundle') counts.bundle += 1;
+      else if (t === 'service') counts.service += 1;
+      else counts.goods += 1;
+    }
+    return counts;
+  }, [allProducts]);
+
+  const brandFilterOptions = useMemo(() => ([
+    ...brands.map((b) => ({ value: String(b.id), label: b.name })),
+    { value: '__unassigned__', label: 'Unassigned' },
+  ]), [brands]);
+
+  const categoryFilterOptions = useMemo(() => ([
+    ...flatCategories.map((c) => ({
+      value: String(c.id),
+      label: c.pathLabel,
+      secondary: `${c.hasChildren ? c.totalProductCount : (c.productCount ?? 0)} products`,
+      searchText: `${c.pathLabel} ${c.name}`,
+    })),
+    { value: '__uncategorized__', label: 'Uncategorized', secondary: '', searchText: 'Uncategorized' },
+  ]), [flatCategories]);
+
+  const colorFilterOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    const push = (val) => {
+      const clean = String(val || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ value: clean, label: clean });
+    };
+    for (const o of (productOptions?.color_finish ?? [])) push(o.name);
+    for (const p of (allProducts || [])) push(p.colorFinish);
+    return out.sort((a, b) => a.label.localeCompare(b.label));
+  }, [productOptions, allProducts]);
+
+  const unitFilterOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    const push = (val) => {
+      const clean = String(val || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ value: clean, label: clean });
+    };
+    for (const u of sharedUnits) push(u);
+    for (const o of (productOptions?.unit ?? [])) push(o.name);
+    for (const p of (allProducts || [])) push(p.unit);
+    return out.sort((a, b) => a.label.localeCompare(b.label));
+  }, [sharedUnits, productOptions, allProducts]);
+
+  const moreFilterCount = useMemo(() => (
+    (filters.status !== null ? 1 : 0)
+    + (filters.hasImages !== null ? 1 : 0)
+    + (extraFilters.colorFinishFilter ? 1 : 0)
+    + (extraFilters.unitFilter ? 1 : 0)
+  ), [filters.status, filters.hasImages, extraFilters.colorFinishFilter, extraFilters.unitFilter]);
+
   const brandFilterEmpty = !filters.brandIds || filters.brandIds.length === 0;
   const categoryFilterEmpty = !filters.categoryIds || filters.categoryIds.length === 0;
   const hasActiveFilters =
@@ -600,8 +750,12 @@ export function ProductLibrary() {
     !brandFilterEmpty ||
     !categoryFilterEmpty ||
     filters.status !== null ||
-    filters.processStatus !== null ||
-    filters.hasImages !== null || !!filters.attentionFilter;
+    filters.hasImages !== null ||
+    !!filters.attentionFilter ||
+    extraFilters.productTypeTab !== 'all' ||
+    extraFilters.stockFilter !== '' ||
+    extraFilters.colorFinishFilter !== '' ||
+    extraFilters.unitFilter !== '';
 
   async function handleDownloadSample() {
     try {
@@ -659,11 +813,13 @@ export function ProductLibrary() {
   const handleOpen = useCallback(async (p) => {
     if (!await beforePanelChange()) return;
     useAppStore.getState().clearPendingLibraryNav?.();
+    setEditingInitialTab(null);
     setEditing((cur) => cur && cur !== 'new' && p && cur.id === p.id ? cur : p);
   }, [beforePanelChange]);
   const startNewProduct = useCallback(async () => {
     if (!await beforePanelChange()) return;
     useAppStore.getState().clearPendingLibraryNav?.();
+    setEditingInitialTab(null);
     setEditing('new');
     setCreateNonce((n) => n + 1);
   }, [beforePanelChange]);
@@ -678,6 +834,7 @@ export function ProductLibrary() {
         const current = useAppStore.getState();
         if (cancelled || intent !== selectionIntent.current || current.activeCompanyId !== activeCompanyId || current.pendingLibraryProductId !== pendingLibraryProductId) return;
         if (!product || product.companyId !== activeCompanyId) throw new Error('This product is no longer in the active company.');
+        setEditingInitialTab(current.pendingLibraryProductTab || null);
         setEditing(product);
         current.clearPendingLibraryNav();
       } catch (err) {
@@ -688,7 +845,31 @@ export function ProductLibrary() {
       }
     })();
     return () => { cancelled = true; };
-  }, [pendingLibraryProductId, activeCompanyId, beforePanelChange]);
+  }, [pendingLibraryProductId, pendingLibraryProductTab, activeCompanyId, beforePanelChange]);
+
+  const loadLabelCounts = useCallback(() => {
+    if (!activeCompanyId || !window.api?.labels?.countsByProduct) { setLabelCounts({}); return; }
+    window.api.labels.countsByProduct(activeCompanyId)
+      .then((map) => setLabelCounts(map && typeof map === 'object' ? map : {}))
+      .catch(() => {});
+  }, [activeCompanyId]);
+
+  useEffect(() => {
+    loadLabelCounts();
+  }, [loadLabelCounts]);
+
+  useEffect(() => {
+    if (!window.api?.events?.onCatalogChanged) return undefined;
+    return window.api.events.onCatalogChanged((ev) => {
+      if (ev?.kind === 'labels') loadLabelCounts();
+    });
+  }, [loadLabelCounts]);
+
+  const openWithLabels = useCallback(async (p) => {
+    if (!await beforePanelChange()) return;
+    setEditingInitialTab('labels');
+    setEditing(p);
+  }, [beforePanelChange]);
   // "Process →" now opens a small destination picker — Image Workspace or
   // AI Studio. The actual store call happens inside the modal callbacks
   // below. Kept the function name + signature so existing call sites
@@ -734,16 +915,6 @@ export function ProductLibrary() {
     setBulkOverlayOpen(true);
   }, [processingProduct]);
 
-  // v0.1.62: fourth destination — Social Grid. Same trick as the overlay
-  // route: hand the modal a single-product productIds array so it mounts on
-  // "Selected (1)" and the user can widen it from there.
-  const goToSocial = useCallback(() => {
-    if (!processingProduct) return;
-    setSocialApplyProductId(processingProduct.id);
-    setProcessingProduct(null);
-    setBulkSocialOpen(true);
-  }, [processingProduct]);
-
   // Thumbnail click → open the lightbox with all the product's images.
   // We hit IPC at click time (rather than preloading every product's image
   // list) so a 500-product library doesn't carry image arrays in memory.
@@ -769,7 +940,11 @@ export function ProductLibrary() {
   // each Library render.
   const handleOpenCost = useCallback((poId) => { if (poId) openPurchaseOrder(poId); }, [openPurchaseOrder]);
   const closePanel = useCallback(async () => {
-    if (await beforePanelChange()) { useAppStore.getState().clearPendingLibraryNav?.(); setEditing(null); }
+    if (await beforePanelChange()) {
+      useAppStore.getState().clearPendingLibraryNav?.();
+      setEditingInitialTab(null);
+      setEditing(null);
+    }
   }, [beforePanelChange]);
   // v0.26.13: side-panel thumbs open the same Lightbox the row/grid thumbs do.
   // ProductForm only knows the index — Library owns the Lightbox state and
@@ -812,6 +987,7 @@ export function ProductLibrary() {
           product={editingProduct}
           isCreating={isCreatingProduct}
           createKey={createNonce}
+          initialTab={editingInitialTab}
           onClose={closePanel}
           onStartCreate={startNewProduct}
           onProcess={handleProcess}
@@ -872,8 +1048,30 @@ export function ProductLibrary() {
         <span>Showing products {({ missingBarcode: 'with no barcode', missingPrice: 'with no price', notExported: 'not exported' })[filters.attentionFilter]}</span>
         <Button size="sm" variant="ghost" onClick={clearAttentionFilter}>Clear attention filter</Button>
       </div> : null}
-      <div className="toolbar lib-toolbar">
-        <div className="search-wrap">
+
+      {/* Product Type Tabs (All | Physical Goods | Bundles / Kits | Services) */}
+      <div className="product-editor__tabs" role="tablist" aria-label="Product type filter" style={{ marginBottom: 10 }}>
+        {PRODUCT_TYPE_TABS.map((t) => {
+          const active = extraFilters.productTypeTab === t.id;
+          const cnt = typeCounts[t.id] ?? 0;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`product-editor__tab${active ? ' is-active' : ''}`}
+              onClick={() => patchExtraFilters({ productTypeTab: t.id })}
+            >
+              <span>{t.label}</span>
+              <span className="product-editor__tab-count">{cnt.toLocaleString()}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="toolbar lib-toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div className="search-wrap" style={{ flex: '1 1 230px', minWidth: 200 }}>
           <svg className="search-wrap__icon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
             <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.4" />
             <path d="M9 9l3.5 3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
@@ -881,22 +1079,64 @@ export function ProductLibrary() {
           <input
             type="search"
             className="search-input"
-            /* v0.49.37: dropped the misleading "tags" hint — tags
-               haven't been part of the Library search since v0.26.49
-               when the scope narrowed to (sku, name, color_finish).
-               Now the placeholder matches what actually gets searched. */
-            placeholder="Search SKU, name, color…"
+            placeholder="Search SKU, alt code, name, barcode, color…"
             aria-label="Search products"
             value={filters.search}
             onChange={(e) => setProductSearch(e.target.value)}
           />
         </div>
-        {view === 'grid' ? (
-          <>
-            <GridSortControl sort={sort} onSort={setProductSort} />
-            <GridSizeControl value={gridSize} onChange={setGridSize} />
-          </>
-        ) : null}
+        <div style={{ width: 155 }}>
+          <SearchableSelect
+            value={
+              (filters.brandIds ?? []).length === 0
+                ? ''
+                : filters.brandIds[0] === null
+                  ? '__unassigned__'
+                  : String(filters.brandIds[0])
+            }
+            options={brandFilterOptions}
+            onChange={(v) => {
+              clearBrandFilter();
+              if (v === '__unassigned__') toggleBrandFilter(null);
+              else if (v) toggleBrandFilter(v);
+            }}
+            emptyLabel="All brands"
+            emptyValue=""
+            placeholder="All brands"
+          />
+        </div>
+        <div style={{ width: 185 }}>
+          <SearchableSelect
+            value={
+              (filters.categoryIds ?? []).length === 0
+                ? ''
+                : filters.categoryIds[0] === null
+                  ? '__uncategorized__'
+                  : String(filters.categoryIds[0])
+            }
+            options={categoryFilterOptions}
+            getSearchText={(c) => c.searchText || c.label}
+            getSecondary={(c) => c.secondary || undefined}
+            onChange={(v) => {
+              clearCategoryFilter();
+              if (v === '__uncategorized__') toggleCategoryFilter(null);
+              else if (v) toggleCategoryFilter(v);
+            }}
+            emptyLabel="All categories"
+            emptyValue=""
+            placeholder="All categories"
+          />
+        </div>
+        <div style={{ width: 145 }}>
+          <SearchableSelect
+            value={extraFilters.stockFilter}
+            options={STOCK_FILTER_OPTIONS}
+            onChange={(v) => patchExtraFilters({ stockFilter: v || '' })}
+            emptyLabel="All stock"
+            emptyValue=""
+            placeholder="All stock"
+          />
+        </div>
         <div className="toolbar__spacer" />
         {/* 0.1.94: the view switch and the panel/column/refresh buttons wrap
             as ONE group, so a narrow window never strands Details / Refresh
@@ -920,15 +1160,12 @@ export function ProductLibrary() {
         </div>
         <button type="button" className={`lib-toolbar-btn lib-filter-toggle${filtersShown ? ' is-active' : ''}`}
           onClick={toggleFilters}
-          title={filtersAutoCollapsed ? 'Show filters beside the details (⌘/Ctrl+B) — keeps them open' : filtersShown ? 'Hide filters (⌘/Ctrl+B)' : 'Show filters (⌘/Ctrl+B)'}
+          title={filtersAutoCollapsed ? 'Show more filters beside details (⌘/Ctrl+B)' : filtersShown ? 'Hide more filters (⌘/Ctrl+B)' : 'Show more filters (⌘/Ctrl+B)'}
           aria-label={filtersShown ? 'Hide filters' : 'Show filters'} aria-pressed={filtersShown}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11l-4.25 5v4l-2.5 1.25V8.5z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-          <span>Filters</span>
+          <span>More Filters{moreFilterCount > 0 ? ` (${moreFilterCount})` : ''}</span>
         </button>
         {view === 'table' ? (
-          // v0.22.7: column picker — only meaningful for the
-          // table view (grid card content is curated). Lives in
-          // a small popover; closes on outside click + Esc.
           <ColumnsControl
             defs={columnDefs}
             visibleCols={visibleCols}
@@ -936,98 +1173,133 @@ export function ProductLibrary() {
             onReset={resetColumns}
           />
         ) : null}
-        {/* v0.26.21: manual refresh affordance. Catalog events
-            already auto-refresh from server-driven changes, but a
-            manual button is good for two reasons: (1) a peace-of-
-            mind "give me the latest" button users expect, (2) a
-            cheap escape hatch if any auto-refresh path ever
-            misses an edge case (like the AI-promote updated_at
-            bug fixed in this same release). Refreshes the same
-            slices the catalog dispatcher does. */}
         <RefreshButton onRefreshed={() => setOrderEpoch((n) => n + 1)} />
         </div>
       </div>
 
-      <div ref={layoutRef} className={`lib-layout${filtersShown ? '' : ' lib-layout--filters-collapsed'}`}>
-        <aside className={`lib-filters${filtersShown ? '' : ' is-collapsed'}`} aria-label="Filters">
-          <div className="lib-filters__head">
-            <button type="button" className="lib-filters__collapse" onClick={toggleFilters}
-              title={filtersAutoCollapsed ? 'Show filters beside the details (⌘/Ctrl+B) — keeps them open' : filtersShown ? 'Hide filters (⌘/Ctrl+B)' : 'Show filters (⌘/Ctrl+B)'}
-              aria-label={filtersShown ? 'Hide filters' : 'Show filters'} aria-pressed={!filtersShown}>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d={filtersShown ? 'M10 4 6 8l4 4' : 'M6 4l4 4-4 4'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            </button>
-            {filtersShown ? <span className="lib-filters__title">Filters</span> : null}
-          </div>
-          {filtersShown ? (
-            <div className="lib-filters__body">
-              {/* v0.1.67: reset moved from the bottom of the column to
-                  the top, directly under the search box, so it is
-                  reachable without scrolling past every brand. */}
-              {hasActiveFilters ? (
-                <button type="button" className="lib-filters__reset" onClick={resetFilters}>
-                  Reset all filters
-                </button>
-              ) : null}
-
-              <FilterGroup label="Brand" open={isGroupOpen('Brand')} onToggle={() => toggleFilterGroup('Brand')} canClear={!brandFilterEmpty} onClear={clearBrandFilter}>
-                {brands.map((b) => (
-                  <FilterPill
-                    key={b.id}
-                    active={(filters.brandIds ?? []).includes(b.id)}
-                    onClick={() => toggleBrandFilter(b.id)}
-                  >{b.name}</FilterPill>
-                ))}
-                <FilterPill
-                  active={(filters.brandIds ?? []).includes(null)}
-                  onClick={() => toggleBrandFilter(null)}
-                >Unassigned</FilterPill>
-              </FilterGroup>
-
-              <FilterGroup label="Category" open={isGroupOpen('Category')} onToggle={() => toggleFilterGroup('Category')} canClear={!categoryFilterEmpty} onClear={clearCategoryFilter}>
-                {categories.map((c) => (
-                  <FilterPill
-                    key={c.id}
-                    active={(filters.categoryIds ?? []).includes(c.id)}
-                    onClick={() => toggleCategoryFilter(c.id)}
-                  >{c.name}</FilterPill>
-                ))}
-                <FilterPill
-                  active={(filters.categoryIds ?? []).includes(null)}
-                  onClick={() => toggleCategoryFilter(null)}
-                >Uncategorized</FilterPill>
-              </FilterGroup>
-
-              <FilterGroup label="Status" open={isGroupOpen('Status')} onToggle={() => toggleFilterGroup('Status')}>
-                <FilterPill active={filters.status === null} onClick={() => setStatusFilter(null)}>Any</FilterPill>
-                {STATUS_OPTIONS.map((o) => (
-                  <FilterPill
-                    key={o.value}
-                    active={filters.status === o.value}
-                    onClick={() => setStatusFilter(o.value)}
-                  >{o.label}</FilterPill>
-                ))}
-              </FilterGroup>
-
-              <FilterGroup label="Process status" open={isGroupOpen('Process status')} onToggle={() => toggleFilterGroup('Process status')}>
-                <FilterPill active={filters.processStatus === null} onClick={() => setProcessStatusFilter(null)}>Any</FilterPill>
-                {PROCESS_STATUS_OPTIONS.map((o) => (
-                  <FilterPill
-                    key={o.value}
-                    active={filters.processStatus === o.value}
-                    onClick={() => setProcessStatusFilter(o.value)}
-                  >{o.label}</FilterPill>
-                ))}
-              </FilterGroup>
-
-              <FilterGroup label="Images" open={isGroupOpen('Images')} onToggle={() => toggleFilterGroup('Images')}>
-                <FilterPill active={filters.hasImages === null} onClick={() => setHasImagesFilter(null)}>Any</FilterPill>
-                <FilterPill active={filters.hasImages === 'with'} onClick={() => setHasImagesFilter('with')}>With images</FilterPill>
-                <FilterPill active={filters.hasImages === 'without'} onClick={() => setHasImagesFilter('without')}>No images</FilterPill>
-              </FilterGroup>
+      {filtersShown ? (
+        <div
+          aria-label="Filters"
+          style={{
+            background: 'var(--c-surface)',
+            border: '1px solid var(--c-border)',
+            borderRadius: 8,
+            padding: '10px 12px',
+            marginBottom: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div style={{ width: 145 }}>
+              <SearchableSelect
+                value={filters.status ?? ''}
+                options={STATUS_OPTIONS}
+                onChange={(v) => setStatusFilter(v || null)}
+                emptyLabel="Any status"
+                emptyValue=""
+                placeholder="Any status"
+              />
             </div>
-          ) : null}
-        </aside>
+            <div style={{ width: 170 }}>
+              <SearchableSelect
+                value={extraFilters.colorFinishFilter}
+                options={colorFilterOptions}
+                onChange={(v) => patchExtraFilters({ colorFinishFilter: v || '' })}
+                emptyLabel="Any color / finish"
+                emptyValue=""
+                placeholder="Any color / finish"
+              />
+            </div>
+            <div style={{ width: 140 }}>
+              <SearchableSelect
+                value={extraFilters.unitFilter}
+                options={unitFilterOptions}
+                onChange={(v) => patchExtraFilters({ unitFilter: v || '' })}
+                emptyLabel="Any unit"
+                emptyValue=""
+                placeholder="Any unit"
+              />
+            </div>
+            <div style={{ width: 145 }}>
+              <SearchableSelect
+                value={filters.hasImages ?? ''}
+                options={[
+                  { value: 'with', label: 'With images' },
+                  { value: 'without', label: 'No images' },
+                ]}
+                onChange={(v) => setHasImagesFilter(v || null)}
+                emptyLabel="Any images"
+                emptyValue=""
+                placeholder="Any images"
+              />
+            </div>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span className="muted" style={{ fontSize: 11 }}>Quick views:</span>
+              <Button size="sm" variant={filters.hasImages === 'without' ? 'primary' : 'default'} onClick={() => setHasImagesFilter(filters.hasImages === 'without' ? null : 'without')}>No Photos</Button>
+              <Button size="sm" variant={extraFilters.stockFilter === 'out_of_stock' ? 'primary' : 'default'} onClick={() => patchExtraFilters({ stockFilter: extraFilters.stockFilter === 'out_of_stock' ? '' : 'out_of_stock' })}>Out of Stock</Button>
+              <Button size="sm" variant={!categoryFilterEmpty && filters.categoryIds[0] === null ? 'primary' : 'default'} onClick={() => { clearCategoryFilter(); toggleCategoryFilter(null); }}>Uncategorized</Button>
+              <Button size="sm" variant={filters.status === 'draft' ? 'primary' : 'default'} onClick={() => setStatusFilter(filters.status === 'draft' ? null : 'draft')}>Drafts</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
+      {/* Active Filter Chips */}
+      {hasActiveFilters ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 10 }}>
+          <span className="muted" style={{ fontSize: 12 }}>Active:</span>
+          {extraFilters.productTypeTab !== 'all' ? (
+            <button type="button" className="chip" onClick={() => patchExtraFilters({ productTypeTab: 'all' })}>
+              Type: {PRODUCT_TYPE_TABS.find((t) => t.id === extraFilters.productTypeTab)?.label} ×
+            </button>
+          ) : null}
+          {filters.search ? (
+            <button type="button" className="chip" onClick={() => setProductSearch('')}>
+              Search: &ldquo;{filters.search}&rdquo; ×
+            </button>
+          ) : null}
+          {!brandFilterEmpty ? (
+            <button type="button" className="chip" onClick={() => clearBrandFilter()}>
+              Brand: {filters.brandIds[0] === null ? 'Unassigned' : (brandsById.get(filters.brandIds[0])?.name || 'Selected')} ×
+            </button>
+          ) : null}
+          {!categoryFilterEmpty ? (
+            <button type="button" className="chip" onClick={() => clearCategoryFilter()}>
+              Category: {filters.categoryIds[0] === null ? 'Uncategorized' : (categoriesById.get(filters.categoryIds[0])?.name || 'Selected')} ×
+            </button>
+          ) : null}
+          {extraFilters.stockFilter ? (
+            <button type="button" className="chip" onClick={() => patchExtraFilters({ stockFilter: '' })}>
+              Stock: {STOCK_FILTER_OPTIONS.find((o) => o.value === extraFilters.stockFilter)?.label} ×
+            </button>
+          ) : null}
+          {filters.status ? (
+            <button type="button" className="chip" onClick={() => setStatusFilter(null)}>
+              Status: {filters.status} ×
+            </button>
+          ) : null}
+          {extraFilters.colorFinishFilter ? (
+            <button type="button" className="chip" onClick={() => patchExtraFilters({ colorFinishFilter: '' })}>
+              Color: {extraFilters.colorFinishFilter} ×
+            </button>
+          ) : null}
+          {extraFilters.unitFilter ? (
+            <button type="button" className="chip" onClick={() => patchExtraFilters({ unitFilter: '' })}>
+              Unit: {extraFilters.unitFilter} ×
+            </button>
+          ) : null}
+          {filters.hasImages ? (
+            <button type="button" className="chip" onClick={() => setHasImagesFilter(null)}>
+              Images: {filters.hasImages === 'with' ? 'With images' : 'No images'} ×
+            </button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={resetAllFilters}>Clear all</Button>
+        </div>
+      ) : null}
+
+      <div ref={layoutRef} className="lib-layout lib-layout--filters-collapsed" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
         <section className="lib-main">
           {/* v0.17.0: distinguish "loading first batch" from "empty
              catalog". Without this, the EmptyState briefly flashes
@@ -1047,7 +1319,7 @@ export function ProductLibrary() {
                 : 'Create your first product to get started.'}
               action={
                 hasActiveFilters ? (
-                  <Button onClick={resetFilters}>Reset filters</Button>
+                  <Button onClick={resetAllFilters}>Reset filters</Button>
                 ) : (
                   <Button variant="primary" onClick={startNewProduct}>+ New product</Button>
                 )
@@ -1092,7 +1364,7 @@ export function ProductLibrary() {
                       sees which actions overwrite originals before clicking.
                       Edit fields is metadata-only — stays its own button.
                       Delete + Clear stay inline (destructive affordance / escape). */}
-                  <Button onClick={() => setBulkAiOpen(true)} disabled={bulkDeleting} title="Queues a paid OpenAI image generation for each — confirms cost before running.">
+                  <Button onClick={() => setBulkAiOpen(true)} disabled={bulkDeleting} title="Queues an AI image generation for each — confirms cost before running.">
                     AI Studio…
                   </Button>
                   <BulkActionsMenu
@@ -1206,24 +1478,45 @@ export function ProductLibrary() {
                   visibleCols={visibleCols}
                   productCosts={productCosts}
                   onOpenCost={handleOpenCost}
+                  labelCounts={labelCounts}
+                  onOpenLabels={openWithLabels}
                 />
               ) : (
-                <GridView
-                  rows={visible}
-                  brandsById={brandsById}
-                  onOpen={handleOpen}
-                  onPreview={handlePreview}
-                  selectedProductId={selectedProductId}
-                  cardMinPx={gridCardMinPx}
-                  hoverPreview={hoverPreview}
-                  // v0.26.48: bulk-select wired into grid cards. Same
-                  // selectedIds Set the table view uses, same toggle
-                  // callback. The bulk toolbar at the top of the page
-                  // (Edit selected / AI / Overlay / Delete) reacts to
-                  // selection from either view interchangeably.
-                  selectedIds={selectedIds}
-                  onToggleSelected={toggleSelected}
-                />
+                <>
+                  <div className="lib-grid-bar">
+                    <label className="lib-grid-bar__selectall">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={(e) => setManySelected(visible.map((p) => p.id), e.target.checked)}
+                      />
+                      <span>Select all on page</span>
+                      <span className="muted">({visible.length})</span>
+                    </label>
+                    <div className="lib-grid-bar__controls">
+                      <GridSortControl sort={sort} onSort={setProductSort} />
+                      <GridSizeControl value={gridSize} onChange={setGridSize} />
+                    </div>
+                  </div>
+                  <GridView
+                    rows={visible}
+                    brandsById={brandsById}
+                    onOpen={handleOpen}
+                    onPreview={handlePreview}
+                    onProcess={handleProcess}
+                    selectedProductId={selectedProductId}
+                    cardMinPx={gridCardMinPx}
+                    hoverPreview={hoverPreview}
+                    // v0.26.48: bulk-select wired into grid cards. Same
+                    // selectedIds Set the table view uses, same toggle
+                    // callback. The bulk toolbar at the top of the page
+                    // (Edit selected / AI / Overlay / Delete) reacts to
+                    // selection from either view interchangeably.
+                    selectedIds={selectedIds}
+                    hasAnyBulkSelection={selectedIds.size > 0}
+                    onToggleSelected={toggleSelected}
+                  />
+                </>
               )}
 
               <Pagination
@@ -1297,9 +1590,9 @@ export function ProductLibrary() {
 
       <BulkSocialRunModal
         open={bulkSocialOpen}
-        productIds={socialApplyProductId ? [socialApplyProductId] : Array.from(selectedIds)}
-        onClose={() => { setBulkSocialOpen(false); setSocialApplyProductId(null); }}
-        onDone={() => { setBulkSocialOpen(false); setSocialApplyProductId(null); }}
+        productIds={Array.from(selectedIds)}
+        onClose={() => setBulkSocialOpen(false)}
+        onDone={() => setBulkSocialOpen(false)}
       />
 
       <AutoCropRunModal
@@ -1352,7 +1645,6 @@ export function ProductLibrary() {
         onPickWorkspace={goToWorkspace}
         onPickAiStudio={goToAiStudio}
         onPickOverlay={goToOverlay}
-        onPickSocial={goToSocial}
       />
 
       <Lightbox
@@ -1382,50 +1674,6 @@ export function ProductLibrary() {
     </div>
   );
 }
-
-function FilterGroup({ label, open = true, onToggle, canClear, onClear, children }) {
-  return (
-    <div className="filter-group">
-      <div className="filter-group__head">
-        {/* v0.1.67: the whole label is the collapse toggle (a bigger hit
-            target than a bare chevron), with aria-expanded carrying the
-            state for screen readers and the static wiring test. */}
-        <button
-          type="button"
-          className="filter-group__toggle"
-          onClick={onToggle}
-          aria-expanded={open}
-          aria-label={`${open ? 'Collapse' : 'Expand'} ${label} filters`}
-        >
-          <span className="filter-group__label">{label}</span>
-          <svg
-            className={`filter-group__chevron${open ? '' : ' is-closed'}`}
-            width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"
-          >
-            <path d="m2 3 3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        {canClear ? (
-          <button type="button" className="filter-group__clear" onClick={onClear}>Clear</button>
-        ) : null}
-      </div>
-      {open ? <div className="filter-group__items">{children}</div> : null}
-    </div>
-  );
-}
-
-function FilterPill({ active, onClick, children }) {
-  return (
-    <button
-      type="button"
-      className={`filter-pill${active ? ' is-active' : ''}`}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-
 
 /**
  * UI pass, 2026-10: a plain one-level dropdown for the page header

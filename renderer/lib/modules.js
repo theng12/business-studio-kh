@@ -38,66 +38,33 @@ export const HOME_PAGE = 'home';
  */
 export const APP_MODULES = [
   {
-    id: 'products',
-    name: 'Products',
-    description: 'Product library, brands and the company profile.',
-    icon: 'products',
+    id: 'selling',
+    name: 'Selling',
+    description: 'POS, invoices, quotations, orders, delivery and pricing.',
+    icon: 'selling',
     sections: [
       {
         pages: [
-          { id: 'dashboard', name: 'Dashboard', icon: 'dashboard', shortcut: '1' },
-          { id: 'library', name: 'Product Library', icon: 'library', shortcut: '2' },
-          { id: 'brands', name: 'Brands', icon: 'brand' },
-          { id: 'company', name: 'Company', icon: 'company' },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'media',
-    name: 'Photos & Media',
-    description: 'Edit photos, AI, overlays, exports and social posts.',
-    icon: 'workspace',
-    sections: [
-      {
-        label: 'Images',
-        pages: [
-          { id: 'workspace', name: 'Image Workspace', icon: 'workspace', shortcut: '3', caps: ['images.manage'] },
-          { id: 'aistudio', name: 'AI Studio', icon: 'aistudio', shortcut: '4', caps: ['ai.run'] },
-          { id: 'overlay', name: 'Overlay Studio', icon: 'overlay', shortcut: '5', caps: ['overlay.use'] },
-          { id: 'export', name: 'Export Center', icon: 'export', shortcut: '6', caps: ['export.run'] },
+          { id: 'salesoverview', name: 'Sales Overview', icon: 'dashboard', caps: ['products.edit', 'finance.record', 'finance.view'] },
+          { id: 'possale', name: 'POS Sale', icon: 'selling', caps: ['products.edit', 'finance.record', 'finance.view'] },
+          { id: 'salesinvoices', name: 'Invoice', icon: 'assetreport', caps: ['products.edit', 'finance.record', 'finance.view'] },
+          { id: 'salesquotations', name: 'Quotation', icon: 'catalog', caps: ['products.edit', 'finance.record', 'finance.view'] },
+          { id: 'salesorders', name: 'Sales Orders', icon: 'po', caps: ['products.edit', 'finance.record', 'finance.view'] },
+          { id: 'salesreturns', name: 'Sales Return', icon: 'history', caps: ['products.edit', 'finance.record', 'finance.view'] },
         ],
       },
       {
-        // Gated on catalog.design: the same job as a catalog, sized for a post.
-        label: 'Social',
+        label: 'Delivery',
         pages: [
-          { id: 'socialgrid', name: 'Social Grid', icon: 'socialgrid', caps: ['catalog.design'] },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'labels',
-    name: 'Labels & Catalogs',
-    description: 'Design and print labels and barcodes; build catalogs.',
-    icon: 'label',
-    sections: [
-      {
-        label: 'Labels',
-        pages: [
-          { id: 'labeltemplates', name: 'Label Templates', icon: 'label', caps: ['labels.use'] },
-          { id: 'labelgenerate', name: 'Generate & Print', icon: 'print', caps: ['labels.use'] },
-          { id: 'barcodes', name: 'Barcode Maker', icon: 'barcode', caps: ['labels.use'] },
-          { id: 'labeljobs', name: 'Label History', icon: 'labelhistory', caps: ['labels.use'] },
+          { id: 'orders', name: 'Packing', icon: 'pack', caps: ['orders.manage'] },
+          { id: 'salesdeliveries', name: 'Delivery Orders', icon: 'pack', caps: ['products.edit', 'finance.record', 'finance.view'] },
         ],
       },
       {
-        label: 'Catalogs',
+        label: 'Pricing & Promotion',
         pages: [
-          { id: 'catalogtemplates', name: 'Catalog Templates', icon: 'catalogtemplate', caps: ['catalog.design'] },
-          { id: 'catalogprojects', name: 'Catalog Projects', icon: 'catalog', caps: ['catalog.design'] },
-          { id: 'catalogstudio', name: 'Catalog Projects', icon: 'catalog', caps: ['catalog.design'], hidden: true },
+          { id: 'salespromotions', name: 'Promotion Management', icon: 'costcalc', caps: ['products.edit', 'finance.record', 'finance.view'] },
+          { id: 'salespricerules', name: 'Price Rules', icon: 'interest', caps: ['products.edit', 'finance.record', 'finance.view'] },
         ],
       },
     ],
@@ -105,7 +72,7 @@ export const APP_MODULES = [
   {
     id: 'purchasing',
     name: 'Purchasing',
-    description: 'Suppliers, purchase orders and landed cost.',
+    description: 'Purchase orders, receiving, returns, suppliers and cost.',
     icon: 'po',
     badge: {
       caps: ['costing.view'],
@@ -119,98 +86,84 @@ export const APP_MODULES = [
     sections: [
       {
         pages: [
-          { id: 'suppliers', name: 'Suppliers', icon: 'supplier', shortcut: '8', caps: ['costing.view'] },
+          { id: 'purchasingoverview', name: 'Purchasing Overview', icon: 'dashboard', caps: ['costing.view'] },
           { id: 'purchaseorders', name: 'Purchase Orders', icon: 'po', shortcut: '9', caps: ['costing.view'] },
+          { id: 'purchasein', name: 'Purchase-In', icon: 'pack', caps: ['costing.view'] },
+          { id: 'purchasereturn', name: 'Purchase Return', icon: 'history', caps: ['costing.view'] },
           { id: 'costcalc', name: 'Cost Calculator', icon: 'costcalc', caps: ['costing.view'] },
+        ],
+      },
+      {
+        label: 'Supplier',
+        pages: [
+          { id: 'suppliers', name: 'Suppliers', icon: 'supplier', shortcut: '8', caps: ['costing.view'] },
+          { id: 'supplierstatement', name: 'Supplier Statement', icon: 'assetreport', caps: ['costing.view'] },
         ],
       },
     ],
   },
   {
-    // Pick & Pack Phase 0 (docs/PICK_AND_PACK_PLAN.md §7). The desktop side:
-    // import, quick add and edit open orders. Packing runs on /pack.
-    id: 'packing',
-    name: 'Pick & Pack',
-    description: 'Import orders, quick add, and pack parcels.',
+    id: 'inventory',
+    name: 'Inventory',
+    description: 'Multi-warehouse stock, transfers, adjustments and history.',
     icon: 'pack',
     sections: [
       {
         pages: [
-          { id: 'orders', name: 'Orders', icon: 'pack', caps: ['orders.manage'] },
+          { id: 'inventoryoverview', name: 'Inventory Overview', icon: 'dashboard', caps: ['products.edit', 'costing.view', 'finance.view'] },
+          { id: 'stocklist', name: 'Stock List', icon: 'library', caps: ['products.edit', 'costing.view', 'finance.view'] },
+          { id: 'stocktransfer', name: 'Stock Transfer', icon: 'pack', caps: ['products.edit', 'costing.view'] },
+          { id: 'stockadjustment', name: 'Stock Adjustment', icon: 'system', caps: ['products.edit', 'costing.view'] },
+          { id: 'stockhistory', name: 'Stock History', icon: 'history', caps: ['products.edit', 'costing.view', 'finance.view'] },
+          { id: 'expiryreport', name: 'Expiry Report', icon: 'bell', caps: ['products.edit', 'costing.view'] },
+          { id: 'warehouses', name: 'Warehouse List', icon: 'company', caps: ['products.edit', 'costing.view'] },
         ],
       },
     ],
   },
   {
-    // Fuel F1 (docs/PEOPLE_AND_FUEL_PLAN.md §5). The record-keeping screens are
-    // open to fuel.record too (they show only what a recorder may do: add
-    // slips, dips, deliveries); review, flags and reports are fuel.manage.
-    id: 'fuel',
-    name: 'Fuel',
-    description: 'Fill-ups, tanks, prices and theft checks.',
-    icon: 'fuel',
-    badge: {
-      caps: ['fuel.manage'],
-      async load(api) {
-        const overview = await api.fuel.getOverview();
-        return Number(overview?.openFlags?.red) || 0;
-      },
-      label: (n) => `${n} red flag${n === 1 ? '' : 's'}`,
-      tone: 'rose',
-    },
+    id: 'products',
+    name: 'Products',
+    description: 'Products, categories, brands, units and price groups.',
+    icon: 'products',
     sections: [
       {
         pages: [
-          { id: 'fueloverview', name: 'Overview', icon: 'fuel', caps: ['fuel.manage'] },
-          { id: 'fuelassets', name: 'Vehicles & machines', icon: 'vehicle', caps: ['fuel.record', 'fuel.manage'] },
-          { id: 'fuelfills', name: 'Fill-ups', icon: 'fillup', caps: ['fuel.record', 'fuel.manage'] },
-          { id: 'fueltanks', name: 'Tanks & dips', icon: 'tank', caps: ['fuel.record', 'fuel.manage'] },
-          { id: 'fuelprices', name: 'Prices', icon: 'fuelprice', caps: ['fuel.record', 'fuel.manage'] },
-          { id: 'fuelreports', name: 'Reports', icon: 'fuelreport', caps: ['fuel.manage'] },
+          { id: 'productoverview', name: 'Product Overview', icon: 'dashboard', shortcut: '1' },
+          { id: 'dashboard', name: 'Dashboard', icon: 'dashboard', hidden: true },
+          { id: 'library', name: 'Product Library', icon: 'library', shortcut: '2' },
+          { id: 'brands', name: 'Brands', icon: 'brand' },
+          { id: 'categories', name: 'Categories', icon: 'brand' },
+          { id: 'productunits', name: 'Units', icon: 'products' },
+          { id: 'colorfinishes', name: 'Colors & Finishes', icon: 'overlay' },
+          { id: 'pricegroups', name: 'Price Groups', icon: 'costcalc' },
+          { id: 'productsetup', name: 'Product Setup', icon: 'settings' },
+          { id: 'company', name: 'Company', icon: 'company', hidden: true },
         ],
       },
     ],
   },
   {
-    // Fixed Assets A1 + A2 (docs/ASSETS_AND_BRANCHES_PLAN.md §8, §9). Every
-    // page needs assets.view or assets.manage; assets.count alone (the phone
-    // stock-take, stage A3) has no desktop page yet, so it gets no tile.
-    // Branches and the asset settings live in Settings (Branches / Assets).
-    id: 'assets',
-    name: 'Assets',
-    description: 'Fixed-asset register, depreciation and tax.',
-    icon: 'assets',
-    badge: {
-      caps: ['assets.view', 'assets.manage'],
-      // Drafts flagged as needing a cost (the backend `needs_cost` flag — the
-      // same definition as the register's "Needs a cost" filter) + depreciation
-      // months due (ended, not posted). Only the counts are needed, so one row.
-      async load(api) {
-        const [list, runs] = await Promise.all([api.assets.list({ limit: 1 }), api.assets.listRuns()]);
-        return assetsBadge(list?.counts, runs);
-      },
-      label: (n) => `${n} to do`,
-      tone: 'amber',
-    },
+    id: 'customers',
+    name: 'Customers',
+    description: 'Customer directory, groups, AR statements and loyalty.',
+    icon: 'supplier',
     sections: [
       {
         pages: [
-          { id: 'assetregister', name: 'Register', icon: 'assetregister', caps: ['assets.view', 'assets.manage'] },
-          { id: 'assetdepreciation', name: 'Depreciation', icon: 'depreciation', caps: ['assets.view', 'assets.manage'] },
-          { id: 'assettax', name: 'Tax year', icon: 'taxyear', caps: ['assets.view', 'assets.manage'] },
-          { id: 'assetreports', name: 'Reports', icon: 'assetreport', caps: ['assets.view', 'assets.manage'] },
+          { id: 'customeroverview', name: 'Customer Overview', icon: 'dashboard', caps: ['costing.view'] },
+          { id: 'customerlist', name: 'Customer List', icon: 'supplier', caps: ['costing.view'] },
+          { id: 'customergroups', name: 'Customer Groups', icon: 'brand', caps: ['costing.view'] },
+          { id: 'customerstatements', name: 'Balance Statements', icon: 'costcalc', caps: ['costing.view'] },
+          { id: 'customerloyalty', name: 'Loyalty & Points', icon: 'heart', caps: ['costing.view'] },
         ],
       },
     ],
   },
   {
-    // HR1 (docs/PEOPLE_AND_FUEL_PLAN.md §5.1, §10). Staff stays open to
-    // fuel.manage (the F1 list: no notes, no HR fields); everything else is
-    // hr.view (read) / hr.manage (act). The badge counts what waits for a
-    // manager: clock-ins to review + alerts, correction requests, leave requests.
     id: 'people',
     name: 'People',
-    description: 'Staff, attendance, payroll and leave.',
+    description: 'Staff, attendance, payroll, leave and fleet fuel.',
     icon: 'staff',
     badge: {
       caps: ['hr.view', 'hr.manage'],
@@ -229,9 +182,9 @@ export const APP_MODULES = [
     sections: [
       {
         pages: [
+          { id: 'peopleoverview', name: 'People Overview', icon: 'dashboard', caps: ['fuel.manage', 'hr.view', 'hr.manage'] },
           { id: 'staff', name: 'Staff', icon: 'staff', caps: ['fuel.manage', 'hr.view', 'hr.manage'] },
           { id: 'leave', name: 'Leave', icon: 'leave', caps: ['hr.view', 'hr.manage'] },
-          // HR1: the kiosk screen previewed in the app — reached from Settings → Multi-Mac.
           { id: 'kiosk', name: 'Kiosk preview', icon: 'staff', caps: ['attendance.kiosk', 'hr.manage'], hidden: true },
         ],
       },
@@ -250,30 +203,27 @@ export const APP_MODULES = [
         pages: [
           { id: 'payroll', name: 'Payroll', icon: 'payroll', caps: ['payroll.manage'] },
           { id: 'loans', name: 'Loans', icon: 'loans', caps: ['loans.manage'] },
+          { id: 'peoplesettings', name: 'HR & Payroll Setup', icon: 'settings', caps: ['hr.manage', 'payroll.manage'] },
+        ],
+      },
+      {
+        label: 'Fleet & Fuel',
+        pages: [
+          { id: 'fueloverview', name: 'Overview', icon: 'fuel', caps: ['fuel.manage'] },
+          { id: 'fuelassets', name: 'Vehicles & machines', icon: 'vehicle', caps: ['fuel.record', 'fuel.manage'] },
+          { id: 'fuelfills', name: 'Fill-ups', icon: 'fillup', caps: ['fuel.record', 'fuel.manage'] },
+          { id: 'fueltanks', name: 'Tanks & dips', icon: 'tank', caps: ['fuel.record', 'fuel.manage'] },
+          { id: 'fuelprices', name: 'Prices', icon: 'fuelprice', caps: ['fuel.record', 'fuel.manage'] },
+          { id: 'fuelreports', name: 'Reports', icon: 'fuelreport', caps: ['fuel.manage'] },
+          { id: 'fuelsettings', name: 'Fuel Setup', icon: 'settings', caps: ['fuel.manage'] },
         ],
       },
     ],
   },
   {
     id: 'finance',
-    name: 'Finance',
-    description: 'Branch expenses, money accounts and monthly reports.',
-    icon: 'costcalc',
-    sections: [{
-      pages: [
-        { id: 'financeexpenses', name: 'Expenses', icon: 'costcalc', caps: ['finance.record', 'finance.view'] },
-        { id: 'financeaccounts', name: 'Money accounts', icon: 'costcalc', caps: ['finance.view'] },
-        { id: 'financereports', name: 'Reports', icon: 'assetreport', caps: ['finance.view'] },
-      ],
-    }],
-  },
-  {
-    // Trade Finance (docs/TRADE_FINANCE_PLAN.md). Opt-in: an account with
-    // neither trade cap never sees the tile, so the feature is absent rather
-    // than broken-looking. Both caps are granted per role in Settings → Roles.
-    id: 'trade',
-    name: 'Trade Finance',
-    description: 'Credit lines, drawdowns, interest and maturity reminders.',
+    name: 'Accounting & Finance',
+    description: 'Expenses, money accounts, fixed assets and trade finance.',
     icon: 'bank',
     badge: {
       caps: ['trade.view', 'trade.manage'],
@@ -284,15 +234,111 @@ export const APP_MODULES = [
       label: (n) => `${n} due`,
       tone: 'amber',
     },
-    sections: [{
-      pages: [
-        { id: 'tradefacilities', name: 'Facilities', icon: 'bank', caps: ['trade.view', 'trade.manage'] },
-        { id: 'tradedrawdowns', name: 'Drawdowns', icon: 'loan', caps: ['trade.view', 'trade.manage'] },
-        { id: 'tradeinterest', name: 'Interest', icon: 'interest', caps: ['trade.view', 'trade.manage'] },
-        { id: 'tradereminders', name: 'Reminders', icon: 'bell', caps: ['trade.view', 'trade.manage'] },
-        { id: 'tradereports', name: 'Reports', icon: 'assetreport', caps: ['trade.view', 'trade.manage'] },
-      ],
-    }],
+    sections: [
+      {
+        label: 'Accounting',
+        pages: [
+          { id: 'financialstatements', name: 'Financial Statements', icon: 'assetreport', caps: ['finance.view', 'assets.view'] },
+          { id: 'chartofaccounts', name: 'Chart of Accounts', icon: 'library', caps: ['finance.view', 'assets.view'] },
+          { id: 'journalentries', name: 'Journal Entries', icon: 'history', caps: ['finance.view', 'assets.view'] },
+          { id: 'vatreturn', name: 'VAT 10% Return', icon: 'taxyear', caps: ['finance.view'] },
+        ],
+      },
+      {
+        label: 'Finance & Expenses',
+        pages: [
+          { id: 'financeexpenses', name: 'Expenses', icon: 'costcalc', caps: ['finance.record', 'finance.view'] },
+          { id: 'financeaccounts', name: 'Money accounts', icon: 'costcalc', caps: ['finance.view'] },
+          { id: 'financereports', name: 'Reports', icon: 'assetreport', caps: ['finance.view'] },
+        ],
+      },
+      {
+        label: 'Asset Management',
+        pages: [
+          { id: 'assetregister', name: 'Register', icon: 'assetregister', caps: ['assets.view', 'assets.manage'] },
+          { id: 'assetdepreciation', name: 'Depreciation', icon: 'depreciation', caps: ['assets.view', 'assets.manage'] },
+          { id: 'assettax', name: 'Tax year', icon: 'taxyear', caps: ['assets.view', 'assets.manage'] },
+          { id: 'assetreports', name: 'Reports', icon: 'assetreport', caps: ['assets.view', 'assets.manage'] },
+          { id: 'assetsettings', name: 'Asset Setup', icon: 'settings', caps: ['assets.manage', 'system.manage'] },
+        ],
+      },
+      {
+        label: 'Trade Finance',
+        pages: [
+          { id: 'tradefacilities', name: 'Facilities', icon: 'bank', caps: ['trade.view', 'trade.manage'] },
+          { id: 'tradedrawdowns', name: 'Drawdowns', icon: 'loan', caps: ['trade.view', 'trade.manage'] },
+          { id: 'tradeinterest', name: 'Interest', icon: 'interest', caps: ['trade.view', 'trade.manage'] },
+          { id: 'tradereminders', name: 'Reminders', icon: 'bell', caps: ['trade.view', 'trade.manage'] },
+          { id: 'tradereports', name: 'Reports', icon: 'assetreport', caps: ['trade.view', 'trade.manage'] },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'reports',
+    name: 'Reports',
+    description: 'P&L margins, stock valuation, aging, AP and AR reports.',
+    icon: 'assetreport',
+    sections: [
+      {
+        pages: [
+          { id: 'reportcogs', name: 'COGS & P&L', icon: 'assetreport', caps: ['costing.view'] },
+          { id: 'reportvaluation', name: 'Inventory Valuation', icon: 'dashboard', caps: ['costing.view'] },
+          { id: 'reportaging', name: 'Stock Aging (90+d)', icon: 'history', caps: ['costing.view'] },
+          { id: 'reportsuppliers', name: 'Supplier Analysis', icon: 'po', caps: ['costing.view'] },
+          { id: 'reportcredit', name: 'Credit Exposure (AR)', icon: 'costcalc', caps: ['costing.view'] },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'media',
+    name: 'Studio & E-Commerce',
+    description: 'Documents, AI images, Social Grid, labels and catalogs.',
+    icon: 'workspace',
+    sections: [
+      {
+        label: 'Documents',
+        pages: [
+          { id: 'ecommercehub', name: 'Storefront & Orders', icon: 'selling', caps: ['costing.view'], hidden: true },
+          { id: 'bakongkhqr', name: 'Bakong KHQR', icon: 'costcalc', caps: ['costing.view'], hidden: true },
+          { id: 'telegramchannel', name: 'Telegram Channel', icon: 'bell', caps: ['costing.view'], hidden: true },
+          { id: 'docdesigner', name: 'Invoice & Doc Designer', icon: 'catalogtemplate', caps: ['costing.view'] },
+        ],
+      },
+      {
+        label: 'Images & AI',
+        pages: [
+          { id: 'workspace', name: 'Image Workspace', icon: 'workspace', shortcut: '3', caps: ['images.manage'] },
+          { id: 'aistudio', name: 'AI Studio', icon: 'aistudio', shortcut: '4', caps: ['ai.run'] },
+          { id: 'overlay', name: 'Overlay Studio', icon: 'overlay', shortcut: '5', caps: ['overlay.use'] },
+          { id: 'export', name: 'Export Center', icon: 'export', shortcut: '6', caps: ['export.run'] },
+        ],
+      },
+      {
+        label: 'Social',
+        pages: [
+          { id: 'socialgrid', name: 'Social Grid', icon: 'socialgrid', caps: ['catalog.design'] },
+        ],
+      },
+      {
+        label: 'Labels',
+        pages: [
+          { id: 'labeltemplates', name: 'Label Templates', icon: 'label', caps: ['labels.use'] },
+          { id: 'labelgenerate', name: 'Generate & Print', icon: 'print', caps: ['labels.use'] },
+          { id: 'barcodes', name: 'Barcode Maker', icon: 'barcode', caps: ['labels.use'], sidebarHidden: true },
+          { id: 'labeljobs', name: 'Label History', icon: 'labelhistory', caps: ['labels.use'], sidebarHidden: true },
+        ],
+      },
+      {
+        label: 'Catalogs',
+        pages: [
+          { id: 'catalogtemplates', name: 'Catalog Templates', icon: 'catalogtemplate', caps: ['catalog.design'] },
+          { id: 'catalogprojects', name: 'Catalog Projects', icon: 'catalog', caps: ['catalog.design'] },
+          { id: 'catalogstudio', name: 'Catalog Projects', icon: 'catalog', caps: ['catalog.design'], hidden: true },
+        ],
+      },
+    ],
   },
   {
     id: 'system',
@@ -346,17 +392,20 @@ function hiddenIds(hidden) {
  * `hidden` is the owner's display-only list (Settings → General → Sidebar): a
  * hidden module id hides its pages, a hidden page id hides just that page.
  */
-export function visibleSections(mod, caps, hidden = []) {
+export function visibleSections(mod, caps, hidden = [], { includeSidebarHidden = false } = {}) {
   if (!mod) return [];
   const hide = hiddenIds(hidden);
   if (hide.has(mod.id)) return [];
   return mod.sections
-    .map((s) => ({ label: s.label || null, pages: s.pages.filter((p) => !p.hidden && !hide.has(p.id) && hasAnyCap(caps, p.caps)) }))
+    .map((s) => ({
+      label: s.label || null,
+      pages: s.pages.filter((p) => !p.hidden && (includeSidebarHidden || !p.sidebarHidden) && !hide.has(p.id) && hasAnyCap(caps, p.caps)),
+    }))
     .filter((s) => s.pages.length > 0);
 }
 
-export function visiblePages(mod, caps, hidden = []) {
-  return visibleSections(mod, caps, hidden).flatMap((s) => s.pages);
+export function visiblePages(mod, caps, hidden = [], opts = {}) {
+  return visibleSections(mod, caps, hidden, opts).flatMap((s) => s.pages);
 }
 
 /** Modules with at least one page this account may open — the Home tiles. */
@@ -549,7 +598,7 @@ export function searchNav(query, caps, { limit = 4, isAvailable = () => true } =
     }
   }
   for (const mod of visibleModules(caps)) {
-    for (const page of visiblePages(mod, caps)) {
+    for (const page of visiblePages(mod, caps, [], { includeSidebarHidden: true })) {
       if (matches(page.name) && isAvailable(page.id)) out.push({ kind: 'page', id: page.id, label: page.name, sublabel: mod.name });
     }
   }

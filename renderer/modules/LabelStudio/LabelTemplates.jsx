@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
-import { Button, EmptyState, Input, Modal, Select } from '../../components/ui.jsx';
+import { Button, EmptyState, Input, Modal, Select, SliderField } from '../../components/ui.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { SaveStatus } from '../../components/SaveStatus.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
@@ -13,14 +13,16 @@ import { useDesignerHistory } from './useDesignerHistory.js';
 import { alignPatches, aspectLockedFor, aspectPatch, distributePatches, normalizeElements, rotateBy, rotateSelection } from './designerGeometry.js';
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { FontFamilyPicker } from '../OverlayStudio/FontFamilyPicker.jsx';
+import { EyeIcon, EyeOffIcon, LockIcon, UnlockIcon } from '../OverlayStudio/icons.jsx';
 import { isLineType, shapeProps } from './shapeStyle.js';
 import { keepTypedName } from './editorRules.js';
 import { NumberField } from './NumberField.jsx';
 import { ProductCombobox } from '../AIStudio/ProductCombobox.jsx';
 
 const TYPES = [
-  ['text', 'Text'], ['sku', 'SKU'], ['price', 'Price'], ['barcode', 'Barcode'], ['qr', 'QR code'],
-  ['productImage', 'Product image'], ['logo', 'Brand logo'], ['image', 'Image'], ['cert', 'Cert badge'],
+  ['text', 'Text'], ['price', 'Price'], ['sku', 'SKU'],
+  ['barcode', 'Barcode'], ['qr', 'QR code'], ['logo', 'Brand logo'],
+  ['image', 'Image'], ['productImage', 'Product'], ['cert', 'Cert badge'],
   ['date', 'Date'], ['country', 'Country'], ['shape', 'Shapes'],
 ];
 /* The shapes a label actually needs, in one place: the toolbar menu and the
@@ -35,11 +37,106 @@ const SHAPES = [
   ['colorbar', 'Color bar', {}],
 ];
 const TYPE_LABELS = Object.fromEntries([...TYPES, ...SHAPES].filter(([t]) => t !== 'shape').map(([t, l]) => [t, l]));
+const LABEL_SIZE_PRESETS = [
+  { id: '70x50', label: '70 × 50 mm (Packaging)', widthMm: 70, heightMm: 50 },
+  { id: '40x30', label: '40 × 30 mm (Compact tag)', widthMm: 40, heightMm: 30 },
+  { id: '80x20', label: '80 × 20 mm (Slim shelf)', widthMm: 80, heightMm: 20 },
+  { id: '100x70', label: '100 × 70 mm (Box / Carton)', widthMm: 100, heightMm: 70 },
+  { id: '100x100', label: '100 × 100 mm (Large carton)', widthMm: 100, heightMm: 100 },
+  { id: '50x25', label: '50 × 25 mm (Barcode)', widthMm: 50, heightMm: 25 },
+  { id: '60x40', label: '60 × 40 mm (Retail)', widthMm: 60, heightMm: 40 },
+  { id: '100x150', label: '100 × 150 mm (Shipping)', widthMm: 100, heightMm: 150 },
+];
+const QUICK_SWATCHES = ['#FFFFFF', '#111111', '#E11D48', '#D97706', '#047857', '#2563EB'];
 /* v0.1.79: the field list now comes from labelFields.js so the company's own
  * price groups can be chosen here — the renderer resolved `price.<key>` all
  * along, so printing a VIP price was possible from the API and impossible from
  * this screen. */
 import { CONTENT_TYPES, LOW_DPI_WARN, effectiveDpi, fieldOptions } from './labelFields.js';
+
+function roundMm(v) {
+  if (v == null || v === '') return '';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '';
+  return Math.round(n * 100) / 100;
+}
+
+function normalizeHexColor(value, fallback = '#111111') {
+  const raw = String(value || '').trim();
+  return /^#[0-9a-f]{6}$/i.test(raw) ? raw : fallback;
+}
+
+function LabelSection({ title, action = null, children }) {
+  return (
+    <div className="ovl-inspector__section">
+      <div className="ovl-inspector__section-head">
+        <h3 className="section-title">{title}</h3>
+        {action}
+      </div>
+      <div className="ovl-inspector__section-body">{children}</div>
+    </div>
+  );
+}
+
+function LabelColorField({ label, value, fallback = '#111111', onChange, showSwatches = false }) {
+  const hex = normalizeHexColor(value, fallback);
+  const active = hex.toUpperCase();
+  return (
+    <div className="ld-color-block">
+      <label>
+        {label}
+        <div className="ovl-color-row">
+          <Input type="color" value={hex} onChange={(e) => onChange(e.target.value)} />
+          <span className="ovl-color-hex">{active}</span>
+        </div>
+      </label>
+      {showSwatches ? (
+        <div className="ovl-color-swatches">
+          {QUICK_SWATCHES.map((swatch) => (
+            <button
+              key={swatch}
+              type="button"
+              className={`ovl-color-swatch${active === swatch ? ' is-active' : ''}`}
+              style={{ background: swatch }}
+              title={swatch}
+              aria-label={`${label} ${swatch}`}
+              onClick={() => onChange(swatch)}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AlignIconBtn({ mode, title, disabled = false, onClick }) {
+  const glyph = {
+    left:   <path d="M2.5 2v10M4.5 4.5h6v2h-6zM4.5 8h4v2h-4z" stroke="currentColor" strokeWidth="1.2" fill="none" />,
+    center: <path d="M7 2v10M3.5 4.5h7v2h-7zM4.5 8h5v2h-5z" stroke="currentColor" strokeWidth="1.2" fill="none" />,
+    right:  <path d="M11.5 2v10M3.5 4.5h6v2h-6zM5.5 8h4v2h-4z" stroke="currentColor" strokeWidth="1.2" fill="none" />,
+    top:    <path d="M2 2.5h10M4.5 4.5v6h2v-6zM8 4.5v4h2v-4z" stroke="currentColor" strokeWidth="1.2" fill="none" />,
+    middle: <path d="M2 7h10M4.5 3.5v7h2v-7zM8 4.5v5h2v-5z" stroke="currentColor" strokeWidth="1.2" fill="none" />,
+    bottom: <path d="M2 11.5h10M4.5 3.5v6h2v-6zM8 5.5v4h2v-4z" stroke="currentColor" strokeWidth="1.2" fill="none" />,
+  }[mode];
+  return (
+    <button type="button" className="ovl-align-btn" title={title} aria-label={title} disabled={disabled} onClick={onClick}>
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">{glyph}</svg>
+    </button>
+  );
+}
+
+function ToolTileIcon({ type }) {
+  const props = { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+  if (type === 'text' || type === 'sku') return <svg {...props}><path d="M3 3.5h10M8 3.5v9M5.5 12.5h5" /></svg>;
+  if (type === 'price') return <svg {...props}><path d="M8 2v12M10.8 4.8C10.8 3.8 9.6 3.2 8 3.2s-2.8.7-2.8 1.8c0 2.4 5.6 1.2 5.6 3.8 0 1.2-1.2 2-2.8 2s-2.8-.6-2.8-1.8" /></svg>;
+  if (type === 'barcode') return <svg {...props}><path d="M2.5 3.5v9M5 3.5v9M7.5 3.5v9M9.5 3.5v9M11.5 3.5v9M13.5 3.5v9" /></svg>;
+  if (type === 'qr') return <svg {...props}><rect x="2.5" y="2.5" width="4.5" height="4.5" /><rect x="9" y="2.5" width="4.5" height="4.5" /><rect x="2.5" y="9" width="4.5" height="4.5" /><path d="M9.5 9.5h2v2h-2zM12 12h1.5v1.5H12zM9 12.5h1.5" /></svg>;
+  if (type === 'logo' || type === 'cert') return <svg {...props}><circle cx="8" cy="8" r="5.5" /><path d="M5.5 8.2L7.2 9.8 10.7 6.3" /></svg>;
+  if (type === 'image' || type === 'productImage') return <svg {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><circle cx="6" cy="6.2" r="1" /><path d="M3.2 11.5l3-3 2 1.8 2.2-2.2 2.4 3.4" /></svg>;
+  if (type === 'date') return <svg {...props}><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M5.5 2v2.5M10.5 2v2.5M2.5 6.5h11" /></svg>;
+  if (type === 'country') return <svg {...props}><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.8 1.8 1.8 9.2 0 11M8 2.5c-1.8 1.8-1.8 9.2 0 11" /></svg>;
+  return <svg {...props}><rect x="2.5" y="3.5" width="7" height="7" rx="1" /><circle cx="10.5" cy="9.5" r="3" /></svg>;
+}
 
 /** True while a modal dialog is open (the shared Modal / confirm() mark
  *  themselves `role="dialog" aria-modal="true"`). Designer shortcuts stand
@@ -64,6 +161,7 @@ function makeElement(type, n) {
 
 function editableTemplate(template, expectedUpdatedAt) {
   return {
+    brandId: template.brandId ?? null,
     name: template.name,
     description: template.description,
     widthMm: template.widthMm,
@@ -86,7 +184,7 @@ let elementClipboard = [];
  * size, then Open (primary) · Duplicate · Delete (danger, pushed to the end).
  * The preview sits in a fixed-height media box and the miniature scales to fit
  * it whatever the label's shape, so every card in a row is the same height. */
-function TemplateCard({ item, onOpen, onDuplicate, onDelete }) {
+function TemplateCard({ item, brand = null, onOpen, onDuplicate, onDelete }) {
   const count = (item.elements || []).length;
   const ratio = Number(item.widthMm) > 0 && Number(item.heightMm) > 0 ? item.widthMm / item.heightMm : 1.5;
   return (
@@ -97,7 +195,15 @@ function TemplateCard({ item, onOpen, onDuplicate, onDelete }) {
         </span>
       </button>
       <div className="card__body">
-        <h3 className="card__title">{item.name}</h3>
+        <div className="label-template-card__head">
+          <h3 className="card__title">{item.name}</h3>
+          <span
+            className={`label-brand-pill${brand ? ' is-brand' : ''}`}
+            style={brand?.color ? { '--brand-color': brand.color } : undefined}
+          >
+            {brand ? brand.name : 'All brands'}
+          </span>
+        </div>
         <p className="card__meta">{item.widthMm} × {item.heightMm} mm · {count} element{count === 1 ? '' : 's'}</p>
       </div>
       <div className="card__actions">
@@ -138,10 +244,20 @@ const FIT_MODES = [['contain', 'Fit'], ['cover', 'Fill'], ['fill', 'Stretch']];
 /** The image's real pixel width vs the width it prints at. A soft logo is only
  *  a warning — it still prints — but the inspector says so instead of leaving
  *  the user to find out on paper. */
-function ImageResolutionHint({ element, sample }) {
+function ImageResolutionHint({ element, sample, sampleBrand = null }) {
   const [naturalWidth, setNaturalWidth] = useState(0);
-  const rel = element.type === 'productImage' ? sample?.mainImagePath : element.src;
-  const stamp = element.type === 'productImage' ? (sample?.contentHash || sample?.updatedAt) : null;
+  const rel = element.type === 'productImage'
+    ? sample?.mainImagePath
+    : element.type === 'logo'
+      ? (element.src || sampleBrand?.icon)
+      : element.type === 'cert'
+        ? (element.src || sampleBrand?.labelMeta?.certBadge)
+        : element.src;
+  const stamp = element.type === 'productImage'
+    ? (sample?.contentHash || sample?.updatedAt)
+    : ((element.type === 'logo' || element.type === 'cert') && !element.src)
+      ? sampleBrand?.updatedAt
+      : null;
   const src = rel ? appImageSrc(rel, stamp) : '';
   useEffect(() => { setNaturalWidth(0); }, [src]);
   if (!src) return null;
@@ -158,7 +274,7 @@ function ImageResolutionHint({ element, sample }) {
       />
       {naturalWidth > 0 && dpi > 0 && dpi < LOW_DPI_WARN ? (
         <p className="ld-inspector-note ld-dpi-warn">
-          This image is {naturalWidth} px wide — about {Math.round(dpi)} dpi at {Number(element.width)} mm.
+          This image is {naturalWidth} px wide — about {Math.round(dpi)} dpi at {roundMm(element.width)} mm.
           It will print soft; {needed} px would be sharp.
         </p>
       ) : null}
@@ -166,172 +282,531 @@ function ImageResolutionHint({ element, sample }) {
   );
 }
 
+function CanvasOverviewPanel({ draft, brands = [], change, changeCanvas, onAddElement }) {
+  const [shapesOpen, setShapesOpen] = useState(false);
+  const matchedPreset = LABEL_SIZE_PRESETS.find((p) => p.widthMm === Number(draft.widthMm) && p.heightMm === Number(draft.heightMm))?.id || '';
+
+  return (
+    <div className="ovl-inspector">
+      <LabelSection title="Add element">
+        <div className="ovl-add-grid">
+          {TYPES.map(([type, label]) => (type === 'shape' ? (
+            <button
+              key="shape"
+              type="button"
+              className={`ovl-add-tile${shapesOpen ? ' is-active' : ''}`}
+              onClick={() => setShapesOpen((v) => !v)}
+              title="Add rectangle, rounded box, ellipse, line, or divider"
+            >
+              <ToolTileIcon type="shape" />
+              <span>Shapes</span>
+            </button>
+          ) : (
+            <button
+              key={type}
+              type="button"
+              className="ovl-add-tile"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-mskh-label-element', type);
+                e.dataTransfer.effectAllowed = 'copy';
+              }}
+              onClick={() => onAddElement(type)}
+              title={`Click to add, or drag onto the label — ${label}`}
+            >
+              <ToolTileIcon type={type} />
+              <span>{label}</span>
+            </button>
+          )))}
+        </div>
+        {shapesOpen ? (
+          <div className="ld-shape-chips">
+            {SHAPES.map(([type, label, preset]) => (
+              <button
+                key={label}
+                type="button"
+                className="ld-shape-chip"
+                onClick={() => { onAddElement(type, undefined, undefined, preset); setShapesOpen(false); }}
+              >
+                + {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </LabelSection>
+
+      <LabelSection title="Label setup">
+        {brands.length ? (
+          <label>
+            Brand scope
+            <Select aria-label="Template brand scope" value={draft.brandId || ''} onChange={(e) => change({ brandId: e.target.value || null })}>
+              <option value="">All brands (brand-aware)</option>
+              {brands.map((b) => <option key={b.id} value={b.id}>{b.name} only</option>)}
+            </Select>
+          </label>
+        ) : null}
+        <label>
+          Size preset
+          <Select
+            value={matchedPreset}
+            onChange={(e) => {
+              const found = LABEL_SIZE_PRESETS.find((p) => p.id === e.target.value);
+              if (found) change({ widthMm: found.widthMm, heightMm: found.heightMm });
+            }}
+          >
+            <option value="">{`${roundMm(draft.widthMm)} × ${roundMm(draft.heightMm)} mm (Custom)`}</option>
+            {LABEL_SIZE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </Select>
+        </label>
+        <div className="inspector-grid">
+          <label>
+            Bleed (mm)
+            <NumberField aria-label="Bleed (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.bleedMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ bleedMm: v })} />
+          </label>
+          <label>
+            Safe area (mm)
+            <NumberField aria-label="Safe area (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.safeAreaMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ safeAreaMm: v })} />
+          </label>
+        </div>
+        <LabelColorField
+          label="Background"
+          value={draft.backgroundColor}
+          fallback="#ffffff"
+          onChange={(backgroundColor) => change({ backgroundColor })}
+          showSwatches
+        />
+      </LabelSection>
+
+      <LabelSection title="Quick tips">
+        <p className="ld-inspector-note">
+          Drag tiles onto the label or click to place. Drag from a ruler to add guides (double-click to remove). Hold Shift while resizing to unlock aspect ratio, or Alt + Arrow to nudge 10 mm.
+        </p>
+      </LabelSection>
+    </div>
+  );
+}
+
 function Inspector({
-  element, selectionCount = 0, selectionElements = [], priceGroups = [], sample,
+  element, selectionCount = 0, selectionElements = [], priceGroups = [], sample, sampleBrand = null,
   onChange, onChangeShared, onFieldFocus, onRemove, onPickImage, onDuplicate, onLayer,
-  onGroup, onUngroup, onRotate,
+  onGroup, onUngroup, onRotate, onAlign, onDistribute,
 }) {
   if (!element && selectionCount > 1) {
-    // With several elements selected the single-element form would be a lie.
-    // It shows one property at a time across the whole selection instead, plus
-    // the actions that only make sense for more than one element.
     const sel = Array.isArray(selectionElements) ? selectionElements : [];
     const textLike = sel.length > 0 && sel.every((el) => !NON_TEXT_TYPES.includes(el.type));
-    // The shared value when every selected element agrees, else blank "Mixed".
     const common = (key) => {
       const values = new Set(sel.map((el) => (key === 'rotation' ? Number(el.rotation) || 0 : el[key])));
       return values.size === 1 ? [...values][0] : undefined;
     };
     return (
-      <aside className="studio-inspector">
-        <div className="inspector-title">
-          <div><span>Selection</span><strong>{selectionCount} elements</strong></div>
-          <Button variant="danger" size="sm" onClick={onRemove}>Remove</Button>
+      <div className="ovl-inspector">
+        <div className="ovl-inspector__head">
+          <div className="ovl-inspector__type">{selectionCount} elements</div>
+          <div className="ovl-inspector__head-actions">
+            <button type="button" className="ws-icon-btn" onClick={onDuplicate} title="Duplicate selection (⌘D)" aria-label="Duplicate selection">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.2" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+              </svg>
+            </button>
+            <button type="button" className="ws-icon-btn ws-icon-btn--danger" onClick={onRemove} title="Delete selection" aria-label="Delete selection">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" />
+              </svg>
+            </button>
+          </div>
         </div>
-        <p className="ld-inspector-note">
-          Drag any of them to move the whole selection. A change below applies to every selected
-          element; a blank box means they differ.
-        </p>
-        <div className="inspector-actions">
-          <Button variant="ghost" onClick={onDuplicate}>Duplicate</Button>
-          <Button variant="ghost" onClick={() => onLayer(1)}>Bring front</Button>
-          <Button variant="ghost" onClick={() => onLayer(-1)}>Send back</Button>
-        </div>
-        <div className="inspector-actions">
-          <Button variant="ghost" onClick={onGroup}>Group</Button>
-          <Button variant="ghost" onClick={onUngroup}>Ungroup</Button>
-          <Button variant="ghost" onClick={() => onRotate(90)}>Rotate 90°</Button>
-        </div>
-        <div className="inspector-grid">
-          <label>Rotation<NumberField min={-180} max={180} value={common('rotation') ?? ''} placeholder="Mixed" onCommit={(v) => onChangeShared({ rotation: v }, 'rotation')} /></label>
-          {textLike ? <label>Font size<NumberField min={1} max={200} step="0.5" value={common('fontSize') ?? ''} placeholder="Mixed" onCommit={(v) => onChangeShared({ fontSize: v }, 'fontSize')} /></label> : null}
-        </div>
-        {textLike ? <div className="inspector-grid">
-          <label>Colour<Input type="color" value={sel[0]?.color || '#111827'} onChange={(e) => onChangeShared({ color: e.target.value }, 'color')} /></label>
-          <label>Align<Select value={common('align') || 'left'} onChange={(e) => onChangeShared({ align: e.target.value }, 'align')}><option>left</option><option>center</option><option>right</option></Select></label>
-          <label>Weight<Select value={String(common('fontWeight') || 400)} onChange={(e) => onChangeShared({ fontWeight: Number(e.target.value) }, 'fontWeight')}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label>
-          <label>Vertical align<Select value={common('verticalAlign') || 'center'} onChange={(e) => onChangeShared({ verticalAlign: e.target.value }, 'verticalAlign')}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
-        </div> : null}
-      </aside>
+
+        <LabelSection title="Align & distribute">
+          <div className="ovl-align-row" role="group" aria-label="Align selection">
+            {ALIGN_MODES.map(([mode, label]) => (
+              <AlignIconBtn
+                key={mode}
+                mode={mode}
+                title={`Align ${label.toLowerCase()} (Shift-click aligns to label)`}
+                onClick={(e) => onAlign(mode, e.shiftKey)}
+              />
+            ))}
+          </div>
+          <div className="inspector-actions">
+            <Button size="sm" variant="ghost" disabled={selectionCount < 3} onClick={() => onDistribute('x')}>Spread horizontally</Button>
+            <Button size="sm" variant="ghost" disabled={selectionCount < 3} onClick={() => onDistribute('y')}>Spread vertically</Button>
+          </div>
+          <div className="inspector-actions">
+            <Button size="sm" variant="ghost" onClick={onGroup}>Group</Button>
+            <Button size="sm" variant="ghost" onClick={onUngroup}>Ungroup</Button>
+            <Button size="sm" variant="ghost" onClick={() => onRotate(90)}>Rotate 90°</Button>
+            <Button size="sm" variant="ghost" onClick={() => onLayer(1)}>Front</Button>
+            <Button size="sm" variant="ghost" onClick={() => onLayer(-1)}>Back</Button>
+          </div>
+        </LabelSection>
+
+        <LabelSection title="Shared properties">
+          <p className="ld-inspector-note">Edits apply to all selected elements; blank boxes hold mixed values.</p>
+          <div className="inspector-grid">
+            <label>Rotation<NumberField min={-180} max={180} value={common('rotation') ?? ''} placeholder="Mixed" onCommit={(v) => onChangeShared({ rotation: v }, 'rotation')} /></label>
+            {textLike ? <label>Font size<NumberField min={1} max={200} step="0.5" value={common('fontSize') ?? ''} placeholder="Mixed" onCommit={(v) => onChangeShared({ fontSize: v }, 'fontSize')} /></label> : null}
+          </div>
+          {textLike ? (
+            <>
+              <LabelColorField label="Color" value={sel[0]?.color || '#111827'} onChange={(c) => onChangeShared({ color: c }, 'color')} showSwatches />
+              <div className="inspector-grid">
+                <label>Align<Select value={common('align') || 'left'} onChange={(e) => onChangeShared({ align: e.target.value }, 'align')}><option>left</option><option>center</option><option>right</option></Select></label>
+                <label>Weight<Select value={String(common('fontWeight') || 400)} onChange={(e) => onChangeShared({ fontWeight: Number(e.target.value) }, 'fontWeight')}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label>
+              </div>
+              <label>Vertical align<Select value={common('verticalAlign') || 'center'} onChange={(e) => onChangeShared({ verticalAlign: e.target.value }, 'verticalAlign')}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
+            </>
+          ) : null}
+        </LabelSection>
+      </div>
     );
   }
-  if (!element) return <aside className="studio-inspector studio-inspector--empty"><svg className="inspector-empty-icon" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="5" y="5" width="18" height="18" rx="2" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2.5" /><path d="M14 10v8M10 14h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg><strong>Select an element</strong><p>Click any object on the label, or a row in the Layers list, to adjust its content and layout.</p></aside>;
-  // `key` travels with the patch so the designer can record ONE undo step per
-  // field edit (see changeFromInspector), not one per keystroke. So does the
-  // element id: a number field commits to the element it was focused on
-  // (NumberField `target`), which is not always the one selected by the time
-  // it blurs — the canvas selects on pointerdown (audit 2026-10).
+  if (!element) return null;
+
   const set = (key, value, id = element.id) => onChange({ [key]: value }, key, id);
-  // Any field gaining focus starts a new edit: its first change pushes history.
-  return <aside className="studio-inspector" onFocusCapture={onFieldFocus}><div className="inspector-title"><div><span>{element.type}</span><strong>{TYPE_LABELS[element.type] || element.type}</strong></div><Button variant="danger" size="sm" onClick={onRemove}>Remove</Button></div>
-    {!['rect', 'colorbar', 'divider', 'productImage', 'logo', 'image', 'cert'].includes(element.type) ? <>
-      <label>Product field<Select value={element.field || 'name'} onChange={(e) => set('field', e.target.value)}>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
-      <label>Manual text<Input value={element.manualValue || ''} placeholder="Uses product field when empty" onChange={(e) => set('manualValue', e.target.value)} /></label>
-    </> : null}
-    {!NON_TEXT_TYPES.includes(element.type) ? <div className="inspector-grid">
-      <label>Prefix<Input value={element.prefix || ''} placeholder="e.g. $" onChange={(e) => set('prefix', e.target.value)} /></label>
-      <label>Suffix<Input value={element.suffix || ''} placeholder="e.g. USD" onChange={(e) => set('suffix', e.target.value)} /></label>
-      {/^(priceRetail|priceWholesale|price\.)/.test(element.field || '') && !element.manualValue ? <p className="ld-inspector-note">Prices print as a plain number, like 1,234.50. Put the currency in Prefix or Suffix.</p> : null}
-    </div> : null}
-    {['image', 'cert'].includes(element.type) ? <Button variant="ghost" onClick={onPickImage}>{element.src ? 'Replace image…' : 'Choose image…'}</Button> : null}
-    {/* Numbers commit on blur / Enter, so clearing a box to type "12" no longer
-        moves the element to 0 first (NumberField). */}
-    <div className="inspector-grid"><label>X (mm)<NumberField step="0.1" value={element.x} target={element.id} onCommit={(v, id) => set('x', v, id)} /></label><label>Y (mm)<NumberField step="0.1" value={element.y} target={element.id} onCommit={(v, id) => set('y', v, id)} /></label><label>Width<NumberField step="0.1" min={0.5} value={element.width} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { width: v }), 'width', id)} /></label><label>Height<NumberField step="0.1" min={0.5} value={element.height} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { height: v }), 'height', id)} /></label></div>
-    {['productImage', 'logo', 'image', 'cert', 'qr'].includes(element.type) ? <label className="ld-aspect-lock"><input type="checkbox" checked={aspectLockedFor(element)} onChange={(e) => set('lockAspect', e.target.checked)} /> Lock aspect ratio</label> : null}
-    <label>Rotation<NumberField min={-180} max={180} value={element.rotation || 0} target={element.id} onCommit={(v, id) => set('rotation', v, id)} /></label>
-    {IMAGE_TYPES.includes(element.type) ? <div className="inspector-actions">
-      <Button size="sm" onClick={() => set('rotation', rotateBy(element.rotation, -90))} title="Turn the image a quarter turn anticlockwise">⟲ 90°</Button>
-      <Button size="sm" onClick={() => set('rotation', rotateBy(element.rotation, 90))} title="Turn the image a quarter turn clockwise">⟳ 90°</Button>
-    </div> : null}
-    {IMAGE_TYPES.includes(element.type) ? <label>Image fit<Select value={element.fit || 'contain'} onChange={(e) => set('fit', e.target.value)}>{FIT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label> : null}
-    {IMAGE_TYPES.includes(element.type) ? <ImageResolutionHint element={element} sample={sample} /> : null}
-    {!NON_TEXT_TYPES.includes(element.type) ? <label>Font family<FontFamilyPicker value={element.fontFamily || ''} onChange={(v) => set('fontFamily', v)} /></label> : null}
-    {!NON_TEXT_TYPES.includes(element.type) ? <div className="inspector-grid"><label>Font size<NumberField live min={1} max={200} step="0.5" value={element.fontSize || 10} target={element.id} onCommit={(v, id) => set('fontSize', v, id)} /></label><label>Weight<Select value={element.fontWeight || 400} onChange={(e) => set('fontWeight', Number(e.target.value))}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label><label>Color<Input type="color" value={element.color || '#111827'} onChange={(e) => set('color', e.target.value)} /></label><label>Align<Select value={element.align || 'left'} onChange={(e) => set('align', e.target.value)}><option>left</option><option>center</option><option>right</option></Select></label></div> : null}
-    {!NON_TEXT_TYPES.includes(element.type) ? <>
-      <div className="inspector-grid">
-        <label>Letter spacing<NumberField min={0} max={20} step="0.1" value={Number(element.letterSpacing) || 0} target={element.id} onCommit={(v, id) => set('letterSpacing', v, id)} /></label>
-        <label>Line height<NumberField min={0.8} max={3} step="0.05" value={Number(element.lineHeight) || ''} placeholder="Auto" target={element.id} onCommit={(v, id) => set('lineHeight', v, id)} /></label>
-        <label>Vertical align<Select value={element.verticalAlign || 'center'} onChange={(e) => set('verticalAlign', e.target.value)}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
-        <label>Outline width<NumberField min={0} max={10} step="0.1" value={Number(element.outlineWidth) || 0} target={element.id} onCommit={(v, id) => set('outlineWidth', v, id)} /></label>
-        <label>Outline colour<Input type="color" value={element.outlineColor || '#000000'} onChange={(e) => set('outlineColor', e.target.value)} /></label>
+  const rotDeg = Math.round(Number(element.rotation) || 0);
+  const opacityPct = Math.round((element.opacity ?? 1) * 100);
+  const isImage = IMAGE_TYPES.includes(element.type);
+  const isText = !NON_TEXT_TYPES.includes(element.type);
+  const isPriceField = /^(priceRetail|priceWholesale|price\.)/.test(element.field || '');
+  const isSquareable = isImage || element.type === 'qr';
+  const isSquare = Math.abs((Number(element.width) || 0) - (Number(element.height) || 0)) < 0.05;
+  const resolvedImageRel = element.type === 'productImage'
+    ? sample?.mainImagePath
+    : element.type === 'logo'
+      ? (element.src || sampleBrand?.icon)
+      : element.type === 'cert'
+        ? (element.src || sampleBrand?.labelMeta?.certBadge)
+        : element.src;
+  const resolvedImageStamp = element.type === 'productImage'
+    ? (sample?.contentHash || sample?.updatedAt)
+    : ((element.type === 'logo' || element.type === 'cert') && !element.src)
+      ? sampleBrand?.updatedAt
+      : null;
+  const resolvedImageSrc = resolvedImageRel ? appImageSrc(resolvedImageRel, resolvedImageStamp) : '';
+  const imageFileName = element.src
+    ? String(element.src).split('/').pop()
+    : element.type === 'logo'
+      ? (sampleBrand?.name ? `${sampleBrand.name} (auto brand logo)` : 'Auto from product brand')
+      : element.type === 'cert'
+        ? (sampleBrand?.labelMeta?.certBadge ? `${sampleBrand?.name || 'Brand'} (auto cert badge)` : 'Auto or uploaded cert badge')
+        : element.type === 'productImage'
+          ? (sample?.name ? `${sample.name} (product photo)` : 'Auto product photo')
+          : 'No image chosen';
+
+  return (
+    <div className="ovl-inspector" onFocusCapture={onFieldFocus}>
+      <div className="ovl-inspector__head">
+        <div className="ovl-inspector__type">{TYPE_LABELS[element.type] || element.type}</div>
+        <div className="ovl-inspector__head-actions">
+          <button
+            type="button"
+            className={`ws-icon-btn${element.visible === false ? ' is-active' : ''}`}
+            onClick={() => set('visible', element.visible === false)}
+            title={element.visible === false ? 'Show element (currently hidden)' : 'Hide element'}
+            aria-label={element.visible === false ? 'Show element' : 'Hide element'}
+            aria-pressed={element.visible === false}
+          >
+            {element.visible === false ? <EyeOffIcon /> : <EyeIcon />}
+          </button>
+          <button
+            type="button"
+            className={`ws-icon-btn${element.locked === true ? ' is-active' : ''}`}
+            onClick={() => set('locked', !element.locked)}
+            title={element.locked === true ? 'Unlock element' : 'Lock element'}
+            aria-label={element.locked === true ? 'Unlock element' : 'Lock element'}
+            aria-pressed={element.locked === true}
+          >
+            {element.locked === true ? <LockIcon /> : <UnlockIcon />}
+          </button>
+          <button type="button" className="ws-icon-btn" onClick={onDuplicate} title="Duplicate (⌘D)" aria-label="Duplicate element">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="5.5" y="5.5" width="8" height="8" rx="1.2" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+            </svg>
+          </button>
+          <button type="button" className="ws-icon-btn ws-icon-btn--danger" onClick={onRemove} title="Remove element" aria-label="Remove element">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+              <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" />
+            </svg>
+          </button>
+        </div>
       </div>
-      <div className="ld-check-row">
-        <label className="ld-check"><input type="checkbox" checked={!!element.italic} onChange={(e) => set('italic', e.target.checked)} /> Italic</label>
-        <label className="ld-check"><input type="checkbox" checked={!!element.underline} onChange={(e) => set('underline', e.target.checked)} /> Underline</label>
-        <label className="ld-check"><input type="checkbox" checked={!!element.shrinkToFit} onChange={(e) => set('shrinkToFit', e.target.checked)} /> Shrink to fit</label>
-      </div>
-    </> : null}
-    {/^(priceRetail|priceWholesale|price\.)/.test(element.field || '') ? <div className="inspector-grid">
-      <label>Decimals<Select value={element.numberDecimals ?? 'auto'} onChange={(e) => set('numberDecimals', e.target.value === 'auto' ? undefined : Number(e.target.value))}><option value="auto">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></Select></label>
-      <label className="ld-check"><input type="checkbox" checked={element.numberThousands !== false} onChange={(e) => set('numberThousands', e.target.checked)} /> Thousands separator</label>
-    </div> : null}
-    {element.type === 'date' ? <label>Date format<Select value={element.dateFormat || 'iso'} onChange={(e) => set('dateFormat', e.target.value)}><option value="iso">2026-12-01</option><option value="dmy">01/12/2026</option><option value="mdy">12/01/2026</option></Select></label> : null}
-    {CONTENT_TYPES.includes(element.type) ? <>
-      <div className="ld-check-row">
-        <label className="ld-check"><input type="checkbox" checked={!!element.hideWhenEmpty} onChange={(e) => set('hideWhenEmpty', e.target.checked)} /> Hide when empty</label>
-      </div>
-      <div className="inspector-grid">
-        <label>Show only when<Select value={element.showIfField || ''} onChange={(e) => set('showIfField', e.target.value)}><option value="">Always</option>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
-        <label>Condition<Select value={element.showIfWhen || 'present'} onChange={(e) => set('showIfWhen', e.target.value)} disabled={!element.showIfField}><option value="present">Has a value</option><option value="empty">Is empty</option></Select></label>
-      </div>
-    </> : null}
-    {SHAPE_INSPECTED.includes(element.type) ? <>
-      {!isLineType(element.type) ? <div className="inspector-grid">
-        <label>Fill<Input type="color" value={shapeProps(element).fill || '#eef2ff'} onChange={(e) => set('fill', e.target.value)} /></label>
-        <label>Fill opacity<NumberField live min={0} max={100} step="5" value={Math.round(shapeProps(element).fillOpacity * 100)} target={element.id} onCommit={(v, id) => set('fillOpacity', v / 100, id)} /></label>
-      </div> : null}
-      <div className="inspector-grid">
-        <label>Line colour<Input type="color" value={shapeProps(element).strokeColor} onChange={(e) => set('strokeColor', e.target.value)} /></label>
-        <label>Line thickness<NumberField min={0} max={20} step="0.5" value={shapeProps(element).strokeWidth} target={element.id} onCommit={(v, id) => set('strokeWidth', v, id)} /></label>
-      </div>
-      {element.type === 'rect' || element.type === 'colorbar' ? <label>Corner radius<NumberField min={0} max={40} step="1" value={Number(element.radius) || 0} target={element.id} onCommit={(v, id) => set('radius', v, id)} /></label> : null}
-    </> : null}
-    {element.type === 'barcode' ? <label>Format<Select value={element.format || 'code128'} onChange={(e) => set('format', e.target.value)}><option value="code128">Code 128</option><option value="ean13">EAN-13</option><option value="upca">UPC-A</option><option value="code39">Code 39</option></Select></label> : null}
-    {element.type === 'barcode' ? <>
-      <div className="ld-check-row">
-        <label className="ld-check"><input type="checkbox" checked={element.showText !== false} onChange={(e) => set('showText', e.target.checked)} /> Show the number</label>
-      </div>
-      {element.showText !== false ? <div className="inspector-grid">
-        <label>Number size<NumberField min={4} max={40} step="1" placeholder="Auto" value={element.barcodeTextSize ?? ''} target={element.id} onCommit={(v, id) => set('barcodeTextSize', v, id)} /></label>
-        <label>Number position<Select value={element.barcodeTextAlign || 'center'} onChange={(e) => set('barcodeTextAlign', e.target.value)}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></Select></label>
-      </div> : null}
-      <label>Quiet zone (px)<NumberField min={0} max={60} step="1" value={Number(element.quietZone) || 0} target={element.id} onCommit={(v, id) => set('quietZone', v, id)} /></label>
-    </> : null}
-    {element.type === 'qr' ? <>
-      <div className="inspector-grid">
-        <label>Error correction<Select value={element.qrEclevel || 'M'} onChange={(e) => set('qrEclevel', e.target.value)}><option value="L">L — 7%</option><option value="M">M — 15%</option><option value="Q">Q — 25%</option><option value="H">H — 30%</option></Select></label>
-        <label>Module size<NumberField min={1} max={20} step="1" value={Number(element.qrScale) || 4} target={element.id} onCommit={(v, id) => set('qrScale', v, id)} /></label>
-      </div>
-      <label>Margin (px)<NumberField min={0} max={60} step="1" value={Number(element.quietZone) || 0} target={element.id} onCommit={(v, id) => set('quietZone', v, id)} /></label>
-    </> : null}
-    <div className="inspector-actions"><Button variant="ghost" onClick={onDuplicate}>Duplicate</Button><Button variant="ghost" onClick={() => onLayer(-1)}>Send back</Button><Button variant="ghost" onClick={() => onLayer(1)}>Bring front</Button></div>
-  </aside>;
+
+      <LabelSection title="Position & size">
+        <div className="ovl-align-row" role="group" aria-label="Align to label edges">
+          {ALIGN_MODES.map(([mode, label]) => (
+            <AlignIconBtn
+              key={mode}
+              mode={mode}
+              title={`Align ${label.toLowerCase()} inside label`}
+              onClick={() => onAlign(mode, true)}
+            />
+          ))}
+        </div>
+        <div className="inspector-grid">
+          <label>X (mm)<NumberField step="0.1" value={roundMm(element.x)} target={element.id} onCommit={(v, id) => set('x', v, id)} /></label>
+          <label>Y (mm)<NumberField step="0.1" value={roundMm(element.y)} target={element.id} onCommit={(v, id) => set('y', v, id)} /></label>
+          <label>Width (mm)<NumberField step="0.1" min={0.5} value={roundMm(element.width)} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { width: v }), 'width', id)} /></label>
+          <label>Height (mm)<NumberField step="0.1" min={0.5} value={roundMm(element.height)} target={element.id} onCommit={(v, id) => onChange(aspectPatch(element, { height: v }), 'height', id)} /></label>
+        </div>
+        {['productImage', 'logo', 'image', 'cert', 'qr'].includes(element.type) ? (
+          <div className="ld-inline-actions">
+            <label className="ld-aspect-lock"><input type="checkbox" checked={aspectLockedFor(element)} onChange={(e) => set('lockAspect', e.target.checked)} /> Lock aspect ratio</label>
+            {isSquareable && !isSquare ? (
+              <Button size="sm" variant="ghost" onClick={() => set('height', roundMm(element.width))} title="Match height to width">1:1 square</Button>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="ld-rot-control">
+          <div className="ld-rot-head">
+            <span>Rotation (°)</span>
+            <div className="ld-rot-actions">
+              <NumberField min={-180} max={180} value={rotDeg} target={element.id} onCommit={(v, id) => set('rotation', v, id)} />
+              <button type="button" className="ws-icon-btn" onClick={() => set('rotation', rotateBy(element.rotation, -90))} title="Rotate -90°" aria-label="Rotate -90°">⟲</button>
+              <button type="button" className="ws-icon-btn" onClick={() => set('rotation', rotateBy(element.rotation, 90))} title="Rotate +90°" aria-label="Rotate +90°">⟳</button>
+              <button type="button" className="ws-icon-btn" disabled={rotDeg === 0} onClick={() => set('rotation', 0)} title="Reset rotation to 0°" aria-label="Reset rotation">↺</button>
+            </div>
+          </div>
+          <input
+            type="range"
+            className="ld-rot-range"
+            aria-label="Rotation slider"
+            min={-180}
+            max={180}
+            value={rotDeg}
+            onChange={(ev) => set('rotation', Number(ev.target.value))}
+          />
+        </div>
+        <SliderField
+          label="Opacity"
+          value={opacityPct}
+          min={5}
+          max={100}
+          suffix="%"
+          onChange={(v) => set('opacity', Math.max(0.05, Math.min(1, v / 100)))}
+        />
+        {isImage ? (
+          <div className="ovl-opacity-presets" role="group" aria-label="Quick opacity presets">
+            {[25, 50, 75, 100].map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                className={`ovl-opacity-chip${opacityPct === pct ? ' is-active' : ''}`}
+                onClick={() => set('opacity', pct / 100)}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </LabelSection>
+
+      {isImage ? (
+        <LabelSection title={element.type === 'logo' ? 'Brand & custom logo' : 'Image source'}>
+          {element.type === 'logo' ? (
+            <label>
+              Logo source
+              <Select
+                value={element.src ? 'custom' : 'auto'}
+                onChange={(e) => {
+                  if (e.target.value === 'auto') set('src', '');
+                  else if (!element.src) void onPickImage();
+                }}
+              >
+                <option value="auto">Product brand logo (automatic)</option>
+                <option value="custom">Custom uploaded logo / watermark</option>
+              </Select>
+            </label>
+          ) : null}
+          <div className="ovl-asset-preview">
+            {resolvedImageSrc ? (
+              <img className="ovl-asset-preview__thumb" src={resolvedImageSrc} alt={imageFileName} />
+            ) : (
+              <div className="ovl-asset-preview__placeholder">No image</div>
+            )}
+            <div className="ovl-asset-preview__meta">
+              <strong title={imageFileName}>{imageFileName}</strong>
+              <div className="ovl-asset-preview__actions">
+                {element.type !== 'productImage' ? (
+                  <Button size="sm" variant="ghost" onClick={onPickImage}>{element.src ? 'Replace…' : 'Upload…'}</Button>
+                ) : null}
+                {element.src ? (
+                  <Button size="sm" variant="ghost" onClick={() => set('src', '')} title="Clear uploaded image">Clear</Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          <label>
+            Image fit
+            <Select value={element.fit || 'contain'} onChange={(e) => set('fit', e.target.value)}>
+              {FIT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+          </label>
+          <ImageResolutionHint element={element} sample={sample} sampleBrand={sampleBrand} />
+        </LabelSection>
+      ) : null}
+
+      {!['rect', 'colorbar', 'divider', 'ellipse', 'line', 'productImage', 'logo', 'image', 'cert'].includes(element.type) ? (
+        <LabelSection title="Content & data">
+          <label>Product field<Select value={element.field || 'name'} onChange={(e) => set('field', e.target.value)}>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+          <label>Manual text<Input value={element.manualValue || ''} placeholder="Uses product field when empty" onChange={(e) => set('manualValue', e.target.value)} /></label>
+          {isText ? (
+            <div className="inspector-grid">
+              <label>Prefix<Input value={element.prefix || ''} placeholder="e.g. $" onChange={(e) => set('prefix', e.target.value)} /></label>
+              <label>Suffix<Input value={element.suffix || ''} placeholder="e.g. USD" onChange={(e) => set('suffix', e.target.value)} /></label>
+            </div>
+          ) : null}
+          {isText && isPriceField && !element.manualValue ? (
+            <p className="ld-inspector-note">Prices print as a plain number, like 1,234.50. Put currency in Prefix or Suffix.</p>
+          ) : null}
+          {isPriceField ? (
+            <div className="inspector-grid">
+              <label>Decimals<Select value={element.numberDecimals ?? 'auto'} onChange={(e) => set('numberDecimals', e.target.value === 'auto' ? undefined : Number(e.target.value))}><option value="auto">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></Select></label>
+              <label className="ld-check"><input type="checkbox" checked={element.numberThousands !== false} onChange={(e) => set('numberThousands', e.target.checked)} /> Thousands separator</label>
+            </div>
+          ) : null}
+          {element.type === 'date' ? (
+            <label>Date format<Select value={element.dateFormat || 'iso'} onChange={(e) => set('dateFormat', e.target.value)}><option value="iso">2026-12-01</option><option value="dmy">01/12/2026</option><option value="mdy">12/01/2026</option></Select></label>
+          ) : null}
+        </LabelSection>
+      ) : null}
+
+      {isText ? (
+        <LabelSection title="Typography">
+          <label>Font family<FontFamilyPicker value={element.fontFamily || ''} onChange={(v) => set('fontFamily', v)} /></label>
+          <div className="inspector-grid">
+            <label>Font size (pt)<NumberField live min={1} max={200} step="0.5" value={element.fontSize || 10} target={element.id} onCommit={(v, id) => set('fontSize', v, id)} /></label>
+            <label>Weight<Select value={element.fontWeight || 400} onChange={(e) => set('fontWeight', Number(e.target.value))}><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="800">Heavy</option></Select></label>
+            <label>Align<Select value={element.align || 'left'} onChange={(e) => set('align', e.target.value)}><option>left</option><option>center</option><option>right</option></Select></label>
+            <label>Vertical align<Select value={element.verticalAlign || 'center'} onChange={(e) => set('verticalAlign', e.target.value)}><option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option></Select></label>
+          </div>
+          <LabelColorField label="Color" value={element.color} fallback="#111827" onChange={(v) => set('color', v)} showSwatches />
+          <div className="ld-check-row">
+            <label className="ld-check"><input type="checkbox" checked={!!element.italic} onChange={(e) => set('italic', e.target.checked)} /> Italic</label>
+            <label className="ld-check"><input type="checkbox" checked={!!element.underline} onChange={(e) => set('underline', e.target.checked)} /> Underline</label>
+            <label className="ld-check"><input type="checkbox" checked={!!element.shrinkToFit} onChange={(e) => set('shrinkToFit', e.target.checked)} /> Shrink to fit</label>
+          </div>
+          <details className="ld-adv-section">
+            <summary>Spacing &amp; text outline</summary>
+            <div className="ld-adv-section__body">
+              <div className="inspector-grid">
+                <label>Letter spacing<NumberField min={0} max={20} step="0.1" value={Number(element.letterSpacing) || 0} target={element.id} onCommit={(v, id) => set('letterSpacing', v, id)} /></label>
+                <label>Line height<NumberField min={0.8} max={3} step="0.05" value={Number(element.lineHeight) || ''} placeholder="Auto" target={element.id} onCommit={(v, id) => set('lineHeight', v, id)} /></label>
+                <label>Outline width<NumberField min={0} max={10} step="0.1" value={Number(element.outlineWidth) || 0} target={element.id} onCommit={(v, id) => set('outlineWidth', v, id)} /></label>
+                <LabelColorField label="Outline color" value={element.outlineColor} fallback="#000000" onChange={(v) => set('outlineColor', v)} />
+              </div>
+            </div>
+          </details>
+        </LabelSection>
+      ) : null}
+
+      {SHAPE_INSPECTED.includes(element.type) ? (
+        <LabelSection title="Shape style">
+          {!isLineType(element.type) ? (
+            <>
+              <div className="ld-check-row">
+                <label className="ld-check"><input type="checkbox" checked={!!element.brandAccent} onChange={(e) => set('brandAccent', e.target.checked)} /> Use brand accent color &amp; strip rule</label>
+              </div>
+              {element.brandAccent ? (
+                <label>
+                  Show for brand setting
+                  <Select value={element.brandAccentPosition || 'any'} onChange={(e) => set('brandAccentPosition', e.target.value)}>
+                    <option value="any">When top or bottom strip is enabled</option>
+                    <option value="top">Top strip brands only</option>
+                    <option value="bottom">Bottom strip brands only</option>
+                  </Select>
+                </label>
+              ) : null}
+              <LabelColorField label="Fill color" value={shapeProps(element).fill} fallback="#eef2ff" onChange={(v) => set('fill', v)} showSwatches />
+              <SliderField
+                label="Fill opacity"
+                value={Math.round(shapeProps(element).fillOpacity * 100)}
+                min={0}
+                max={100}
+                suffix="%"
+                onChange={(v) => set('fillOpacity', Math.max(0, Math.min(1, v / 100)))}
+              />
+            </>
+          ) : null}
+          <div className="inspector-grid">
+            <LabelColorField label="Line color" value={shapeProps(element).strokeColor} fallback="#111827" onChange={(v) => set('strokeColor', v)} />
+            <label>Line thickness<NumberField min={0} max={20} step="0.5" value={shapeProps(element).strokeWidth} target={element.id} onCommit={(v, id) => set('strokeWidth', v, id)} /></label>
+          </div>
+          {element.type === 'rect' || element.type === 'colorbar' ? (
+            <label>Corner radius<NumberField min={0} max={40} step="1" value={Number(element.radius) || 0} target={element.id} onCommit={(v, id) => set('radius', v, id)} /></label>
+          ) : null}
+        </LabelSection>
+      ) : null}
+
+      {element.type === 'barcode' ? (
+        <LabelSection title="Barcode options">
+          <label>Format<Select value={element.format || 'code128'} onChange={(e) => set('format', e.target.value)}><option value="code128">Code 128</option><option value="ean13">EAN-13</option><option value="upca">UPC-A</option><option value="code39">Code 39</option></Select></label>
+          <div className="ld-check-row">
+            <label className="ld-check"><input type="checkbox" checked={element.showText !== false} onChange={(e) => set('showText', e.target.checked)} /> Show number below barcode</label>
+          </div>
+          {element.showText !== false ? (
+            <div className="inspector-grid">
+              <label>Number size<NumberField min={4} max={40} step="1" placeholder="Auto" value={element.barcodeTextSize ?? ''} target={element.id} onCommit={(v, id) => set('barcodeTextSize', v, id)} /></label>
+              <label>Number position<Select value={element.barcodeTextAlign || 'center'} onChange={(e) => set('barcodeTextAlign', e.target.value)}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></Select></label>
+            </div>
+          ) : null}
+          <label>Quiet zone (px)<NumberField min={0} max={60} step="1" value={Number(element.quietZone) || 0} target={element.id} onCommit={(v, id) => set('quietZone', v, id)} /></label>
+        </LabelSection>
+      ) : null}
+
+      {element.type === 'qr' ? (
+        <LabelSection title="QR code options">
+          <div className="inspector-grid">
+            <label>Error correction<Select value={element.qrEclevel || 'M'} onChange={(e) => set('qrEclevel', e.target.value)}><option value="L">L — 7%</option><option value="M">M — 15%</option><option value="Q">Q — 25%</option><option value="H">H — 30%</option></Select></label>
+            <label>Module size<NumberField min={1} max={20} step="1" value={Number(element.qrScale) || 4} target={element.id} onCommit={(v, id) => set('qrScale', v, id)} /></label>
+          </div>
+          <label>Margin (px)<NumberField min={0} max={60} step="1" value={Number(element.quietZone) || 0} target={element.id} onCommit={(v, id) => set('quietZone', v, id)} /></label>
+        </LabelSection>
+      ) : null}
+
+      {CONTENT_TYPES.includes(element.type) ? (
+        <details className="ld-adv-section">
+          <summary>Conditional visibility</summary>
+          <div className="ld-adv-section__body">
+            <div className="ld-check-row">
+              <label className="ld-check"><input type="checkbox" checked={!!element.hideWhenEmpty} onChange={(e) => set('hideWhenEmpty', e.target.checked)} /> Hide when empty</label>
+            </div>
+            <div className="inspector-grid">
+              <label>Show only when<Select value={element.showIfField || ''} onChange={(e) => set('showIfField', e.target.value)}><option value="">Always</option>{fieldOptions(priceGroups).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+              <label>Condition<Select value={element.showIfWhen || 'present'} onChange={(e) => set('showIfWhen', e.target.value)} disabled={!element.showIfField}><option value="present">Has a value</option><option value="empty">Is empty</option></Select></label>
+            </div>
+          </div>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
 export function LabelTemplates() {
   const companyId = useAppStore((s) => s.activeCompanyId); const addToast = useAppStore((s) => s.addToast);
-  // The whole company, not the Library's filtered view (`?? s.products` only
-  // for component tests that stub the old field).
   const products = useAppStore((s) => s.allProducts ?? s.products);
   const refreshAllProducts = useAppStore((s) => s.refreshAllProducts);
+  const rawBrands = useAppStore((s) => s.brands);
+  const brands = useMemo(() => (Array.isArray(rawBrands) ? rawBrands : []), [rawBrands]);
+  const refreshBrands = useAppStore((s) => s.refreshBrands);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
   const companySwitching = useAppStore((s) => s.companySwitching);
-  // Which layer's name is being edited inline in the Layers list.
   const [renamingId, setRenamingId] = useState(null);
   const [items, setItems] = useState([]); const [editing, setEditing] = useState(null); const [draft, setDraft] = useState(null); const [selectedIds, setSelectedIds] = useState([]);
-  const [saveState, setSaveState] = useState('saved'); const [savedAt, setSavedAt] = useState(null); const [newOpen, setNewOpen] = useState(false); const [newName, setNewName] = useState('');
+  const [saveState, setSaveState] = useState('saved'); const [savedAt, setSavedAt] = useState(null);
+  const [newOpen, setNewOpen] = useState(false); const [newName, setNewName] = useState(''); const [newPresetId, setNewPresetId] = useState('70x50'); const [newBrandId, setNewBrandId] = useState('');
+  const [starterOpen, setStarterOpen] = useState(false); const [starters, setStarters] = useState([]); const [starterBrandId, setStarterBrandId] = useState('');
+  const [brandFilter, setBrandFilter] = useState('');
+  const pendingLabelTemplateId = useAppStore((s) => s.pendingLabelTemplateId);
+  const clearPendingLabelTemplate = useAppStore((s) => s.clearPendingLabelTemplate);
   const timer = useRef(null);
-  // v0.1.64: designer state — zoom, snapping, and undo/redo history.
   const [zoom, setZoom] = useState('fit');
-  // Which product the canvas and its real render preview with. Empty = the
-  // first product, as before; a deleted product falls back the same way.
   const [sampleId, setSampleId] = useState('');
   const [snap, setSnap] = useState(true);
-  const [shapeMenu, setShapeMenu] = useState(null);   // {x,y} of the Shapes menu
   const history = useDesignerHistory();
   const productList = Array.isArray(products) ? products : [];
   const sample = productList.find((p) => p.id === sampleId) || productList[0];
+  const sampleBrand = (Array.isArray(brands) ? brands : []).find((b) => b.id === sample?.brandId) || null;
   const selected = selectedIds.length === 1 ? (draft?.elements?.find((x) => x.id === selectedIds[0]) || null) : null;
-  // v0.1.79: this company's price groups, so a label can print one of them.
   const companies = useAppStore((s) => s.companies);
   const priceGroups = useMemo(
     () => (companies ?? []).find((c) => c.id === companyId)?.priceGroups ?? [],
@@ -339,7 +814,7 @@ export function LabelTemplates() {
   );
   useEffect(() => {
     if (companyId && !(Array.isArray(products) && products.length)) refreshAllProducts?.();
-    // Once per company — an empty company must not refetch on every render.
+    if (companyId && !(Array.isArray(brands) && brands.length)) refreshBrands?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId]);
   const requestSeq = useRef(0); const remoteSeq = useRef(0); const editorGeneration = useRef(0); const latest = useRef(null); const dirty = useRef(false); const saveQueue = useRef(null); const saveRef = useRef(null); const acknowledgedRevision = useRef(null);
@@ -647,7 +1122,43 @@ export function LabelTemplates() {
   }
 
   async function pickElementImage() { try { const source = await window.api.files.pickImageFile(); if (!source) return; const imported = await window.api.labels.importAsset(source, draft.name); history.push(draft.elements); changeElement(selected.id, { src: imported.relativePath }); } catch (e) { addToast(e.message, 'error'); } }
-  async function createTemplate() { try { const row = await window.api.labels.createTemplate({ companyId, name: newName || 'Untitled label', widthMm: 60, heightMm: 40, backgroundColor: '#ffffff', elements: [] }); editorGeneration.current += 1; saveQueue.current = null; latest.current = row; acknowledgedRevision.current = row.updatedAt; dirty.current = false; setItems((x) => [row, ...x]); setDraft(row); setEditing(row.id); setSelectedIds([]); history.reset(); setNewOpen(false); setNewName(''); } catch (e) { addToast(e.message, 'error'); } }
+  async function createTemplate() {
+    try {
+      const preset = LABEL_SIZE_PRESETS.find((p) => p.id === newPresetId) || { widthMm: 70, heightMm: 50 };
+      const row = await window.api.labels.createTemplate({
+        companyId,
+        brandId: newBrandId || null,
+        name: newName || 'Untitled label',
+        widthMm: preset.widthMm,
+        heightMm: preset.heightMm,
+        backgroundColor: '#ffffff',
+        elements: [],
+      });
+      editorGeneration.current += 1; saveQueue.current = null; latest.current = row; acknowledgedRevision.current = row.updatedAt; dirty.current = false;
+      setItems((x) => [row, ...x]); setDraft(row); setEditing(row.id); setSelectedIds([]); history.reset();
+      setNewOpen(false); setNewName(''); setNewBrandId('');
+    } catch (e) { addToast(e.message, 'error'); }
+  }
+  async function openStarterGallery() {
+    setStarterOpen(true);
+    try {
+      const list = await window.api.labels.listStarters();
+      setStarters(Array.isArray(list) ? list : []);
+    } catch (e) { addToast(e.message, 'error'); }
+  }
+  async function addFromStarter(starterId) {
+    try {
+      const created = await window.api.labels.createFromStarter(companyId, starterId, starterBrandId || null);
+      await load();
+      setStarterOpen(false);
+      if (Array.isArray(created)) {
+        addToast(created.length ? `Added ${created.length} built-in starter template${created.length === 1 ? '' : 's'}.` : 'All 5 starter sizes already exist in this company.', 'success');
+      } else if (created?.id) {
+        addToast(`Added "${created.name}"`, 'success');
+        void open(created);
+      }
+    } catch (e) { addToast(e.message, 'error'); }
+  }
   /* v0.1.27: fetch BEFORE switching which template the editor shows.
    * `setEditing(item.id)` used to run first, so if the fetch failed the editor
    * stayed open on the PREVIOUS template's content while its header said the
@@ -676,6 +1187,16 @@ export function LabelTemplates() {
       addToast(`Couldn't open "${item.name}": ${e.message}`, 'error');
     }
   }
+  const openRef = useRef(null);
+  openRef.current = open;
+  useEffect(() => {
+    if (!pendingLabelTemplateId || !items.length) return;
+    const target = items.find((row) => row.id === pendingLabelTemplateId);
+    if (!target) return;
+    clearPendingLabelTemplate?.();
+    void openRef.current?.(target);
+  }, [pendingLabelTemplateId, items, clearPendingLabelTemplate]);
+
   /* v0.1.64: the keyboard set the original designer had. Skipped while a form
    * control has focus, so typing "10" in the X box is not an arrow nudge. */
   useEffect(() => {
@@ -719,7 +1240,15 @@ export function LabelTemplates() {
       if (parseConflictError(error)) addToast('This label changed elsewhere. Use Save to review it before leaving.', 'error');
     }
   }
+  const brandsById = useMemo(() => new Map(brands.map((b) => [b.id, b])), [brands]);
+  const visibleTemplates = useMemo(() => {
+    if (!brandFilter) return items;
+    if (brandFilter === '__shared') return items.filter((t) => !t.brandId);
+    return items.filter((t) => t.brandId === brandFilter || !t.brandId);
+  }, [items, brandFilter]);
   if (editing && draft) {
+    const matchedPreset = LABEL_SIZE_PRESETS.find((p) => p.widthMm === Number(draft.widthMm) && p.heightMm === Number(draft.heightMm))?.id || '';
+    const hasSelection = selectedIds.length > 0;
     return (
       <section className="page label-designer-page">
         <PageHeader
@@ -732,7 +1261,6 @@ export function LabelTemplates() {
               {productList.length ? (
                 <div className="ld-sample-picker" title="The product the canvas and preview are drawn with">
                   <span>Preview with</span>
-                  {/* Searchable — a native select of ~2,500 products is not. */}
                   <ProductCombobox
                     products={productList}
                     value={sample?.id || ''}
@@ -742,175 +1270,189 @@ export function LabelTemplates() {
                   />
                 </div>
               ) : null}
-              <div className="ld-history" role="group" aria-label="History">
-                <Button size="sm" onClick={undo} disabled={!history.canUndo} title="Undo (⌘Z)"><UndoIcon />Undo</Button>
-                <Button size="sm" onClick={redo} disabled={!history.canRedo} title="Redo (⇧⌘Z)"><UndoIcon redo />Redo</Button>
-              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={async () => {
+                  if (await saveNow()) setActiveModule('labelgenerate');
+                }}
+              >
+                Print labels →
+              </Button>
             </>
           )}
         />
 
-        <div className="designer-toolbar">
-          <div className="designer-toolbar__brand">
+        <div className="ld-subbar">
+          <div className="ld-subbar__name">
             <Input aria-label="Template name" value={draft.name} onChange={(e) => change({ name: e.target.value })} />
           </div>
-          <div className="designer-toolbar__tools">
-            {TYPES.map(([type, label]) => (type === 'shape' ? (
-              <button
-                type="button"
-                key="shape"
-                className={shapeMenu ? 'is-open' : undefined}
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setShapeMenu({ x: r.left, y: r.bottom + 4 });
-                }}
-                title="Add a shape — rectangle, ellipse, line, divider or colour bar"
-              >
-                <span>+</span>{label}
-              </button>
-            ) : (
-              <button
-                type="button"
-                key={type}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-mskh-label-element', type);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-                onClick={() => addElementAt(type)}
-                title={`Click to add, or drag onto the label to place it — ${label}`}
-              >
-                <span>+</span>{label}
-              </button>
-            )))}
-          </div>
-          <div className="designer-toolbar__size">
+          <div className="ld-subbar__dims">
+            <Select
+              aria-label="Label size preset"
+              value={matchedPreset}
+              onChange={(e) => {
+                const found = LABEL_SIZE_PRESETS.find((p) => p.id === e.target.value);
+                if (found) change({ widthMm: found.widthMm, heightMm: found.heightMm });
+              }}
+            >
+              <option value="">Custom</option>
+              {LABEL_SIZE_PRESETS.map((p) => <option key={p.id} value={p.id}>{`${p.widthMm}×${p.heightMm} mm`}</option>)}
+            </Select>
             <NumberField aria-label="Label width (mm)" min={5} max={500} step="0.5" value={draft.widthMm} onCommit={(v) => change({ widthMm: v })} />
             <span>×</span>
             <NumberField aria-label="Label height (mm)" min={5} max={500} step="0.5" value={draft.heightMm} onCommit={(v) => change({ heightMm: v })} />
             <span>mm</span>
-            <Input type="color" aria-label="Label background colour" title="Label background colour" value={draft.backgroundColor} onChange={(e) => change({ backgroundColor: e.target.value })} />
+            {brands.length ? (
+              <Select aria-label="Template brand scope" value={draft.brandId || ''} onChange={(e) => change({ brandId: e.target.value || null })} title="Restrict this layout to one brand, or leave on All brands so it adapts automatically">
+                <option value="">All brands</option>
+                {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </Select>
+            ) : null}
+            <Input type="color" aria-label="Label background colour" title="Label background colour" value={normalizeHexColor(draft.backgroundColor, '#ffffff')} onChange={(e) => change({ backgroundColor: e.target.value })} />
+          </div>
+          <div className="ld-subbar__right">
+            <label className="ld-subbar__grid" title="Grid spacing — dragging and arrow keys snap to this step">
+              <span>Grid</span>
+              <Select aria-label="Grid step" value={String(Number(draft.canvas?.gridMm) || 1)} onChange={(e) => changeCanvas({ gridMm: Number(e.target.value) })}>
+                <option value="0.5">0.5 mm</option>
+                <option value="1">1 mm</option>
+                <option value="2">2 mm</option>
+                <option value="5">5 mm</option>
+                <option value="10">10 mm</option>
+              </Select>
+            </label>
+            {(draft.canvas?.guides || []).length ? (
+              <Button size="sm" variant="ghost" onClick={() => changeCanvas({ guides: [] })} title="Remove all ruler guides">Clear guides</Button>
+            ) : null}
           </div>
         </div>
 
-        {/* Canvas workspace settings — the grid step, bleed and safe area, and
-            the one-line reminder of how the rulers work. */}
-        <div className="ld-canvas-settings">
-          <label className="ld-canvas-setting" title="Grid spacing — dragging and arrow keys snap to the same step">
-            Grid
-            <Select aria-label="Grid step" value={String(Number(draft.canvas?.gridMm) || 1)} onChange={(e) => changeCanvas({ gridMm: Number(e.target.value) })}>
-              <option value="0.5">0.5 mm</option>
-              <option value="1">1 mm</option>
-              <option value="2">2 mm</option>
-              <option value="5">5 mm</option>
-              <option value="10">10 mm</option>
-            </Select>
-          </label>
-          <label className="ld-canvas-setting" title="Extra area beyond the cut edge, drawn as a dashed outline. 0 is off.">
-            Bleed
-            <NumberField aria-label="Bleed (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.bleedMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ bleedMm: v })} />
-          </label>
-          <label className="ld-canvas-setting" title="Keep text and codes this far inside the edge, drawn as a dashed outline. 0 is off.">
-            Safe area
-            <NumberField aria-label="Safe area (mm)" min={0} max={20} step="0.5" value={Number(draft.canvas?.safeAreaMm) || ''} placeholder="Off" onCommit={(v) => changeCanvas({ safeAreaMm: v })} />
-          </label>
-          <span className="ld-canvas-settings__hint">Drag from a ruler to place a guide; double-click one to remove it. Alt+arrow nudges 10 mm.</span>
-        </div>
+        <div className="ld-studio-body">
+          <aside className="ld-left-panel">
+            <div className="ovl-panel__header">
+              {hasSelection ? (
+                <button type="button" className="ovl-panel__back-btn" onClick={() => setSelectedIds([])}>
+                  ‹ Canvas &amp; Add
+                </button>
+              ) : (
+                <span className="ovl-panel__title">Canvas &amp; Add</span>
+              )}
+              <div className="ld-panel-tools" role="group" aria-label="History and actions">
+                <button type="button" className="ws-icon-btn" onClick={undo} disabled={!history.canUndo} title="Undo (⌘Z)" aria-label="Undo">
+                  <UndoIcon />
+                </button>
+                <button type="button" className="ws-icon-btn" onClick={redo} disabled={!history.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">
+                  <UndoIcon redo />
+                </button>
+                <button type="button" className="ws-icon-btn" onClick={() => duplicateElement()} disabled={!hasSelection} title="Duplicate selected (⌘D)" aria-label="Duplicate selected">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.2" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+                  </svg>
+                </button>
+              </div>
+            </div>
 
-        {/* v0.1.64: align/distribute — the original designer's AlignmentToolbar.
-            Align works inside the selection; shift-click "in label" aligns to
-            the label edges instead. */}
-        <div className="ld-align">
-          <span className="ld-align__label">
-            {selectedIds.length ? `${selectedIds.length} selected` : 'Align'}
-          </span>
-          {ALIGN_MODES.map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              disabled={!selectedIds.length}
-              onClick={(e) => alignSelection(mode, e.shiftKey)}
-              title={`Align ${label.toLowerCase()} — hold Shift to align to the label edges`}
-            >
-              {label}
-            </button>
-          ))}
-          <span className="ld-align__sep" />
-          <button type="button" disabled={selectedIds.length < 3} onClick={() => distributeSelection('x')} title="Space the selected elements evenly across">Spread horizontally</button>
-          <button type="button" disabled={selectedIds.length < 3} onClick={() => distributeSelection('y')} title="Space the selected elements evenly down">Spread vertically</button>
-          <span className="ld-align__sep" />
-          <button type="button" disabled={!selectedIds.length} onClick={() => duplicateElement()}>Duplicate</button>
-          <button type="button" className="ld-align__delete" disabled={!selectedIds.length} onClick={() => removeElements()}>Delete</button>
-          <span className="ld-align__sep" />
-          <button type="button" disabled={selectedIds.length < 2} onClick={groupSelection} title="Move and rotate these as one">Group</button>
-          <button type="button" disabled={!selectedIds.some((id) => draft.elements.find((el) => el.id === id)?.groupId)} onClick={ungroupSelection} title="Let these move separately again">Ungroup</button>
-          <button type="button" disabled={!selectedIds.length} onClick={() => rotateSelectionBy(90)} title="Turn the selection a quarter turn clockwise about its centre">Rotate 90°</button>
-          <span className="ld-align__sep" />
-          <button type="button" disabled={!(draft.canvas?.guides || []).length} onClick={() => changeCanvas({ guides: [] })} title="Remove every guide you have pulled from the rulers">Clear guides</button>
-        </div>
+            {hasSelection ? (
+              <div className="ovl-panel__quick-add">
+                <Select
+                  aria-label="Add element"
+                  value=""
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    if (val.startsWith('shape:')) {
+                      const idx = Number(val.slice(6));
+                      const [t, , preset] = SHAPES[idx] || [];
+                      if (t) addElementAt(t, undefined, undefined, preset);
+                    } else {
+                      addElementAt(val);
+                    }
+                  }}
+                >
+                  <option value="">+ Add element…</option>
+                  <optgroup label="Fields &amp; Text">
+                    <option value="text">+ Text</option>
+                    <option value="sku">+ SKU</option>
+                    <option value="price">+ Price</option>
+                    <option value="date">+ Date</option>
+                    <option value="country">+ Country</option>
+                  </optgroup>
+                  <optgroup label="Media &amp; Codes">
+                    <option value="logo">+ Brand logo</option>
+                    <option value="image">+ Custom image</option>
+                    <option value="productImage">+ Product photo</option>
+                    <option value="cert">+ Cert badge</option>
+                    <option value="barcode">+ Barcode</option>
+                    <option value="qr">+ QR code</option>
+                  </optgroup>
+                  <optgroup label="Shapes">
+                    {SHAPES.map(([, label], idx) => (
+                      <option key={label} value={`shape:${idx}`}>{`+ ${label}`}</option>
+                    ))}
+                  </optgroup>
+                </Select>
+              </div>
+            ) : null}
 
-        <div className="designer-shell designer-shell--v2">
-          <div className="ld-main">
-            <DesignerCanvas
-              template={draft}
-              elements={draft.elements}
-              selectedIds={selectedIds}
-              setElements={setElements}
-              commit={commit}
-              onSelect={setSelectedIds}
-              zoom={zoom}
-              onZoomChange={setZoom}
-              snap={snap}
-              onSnapChange={setSnap}
-              sample={sample}
-              onAction={handleCanvasAction}
-              onCanvasChange={changeCanvas}
-            />
-            <DesignerLayers
-              elements={draft.elements}
-              selectedIds={selectedIds}
-              onSelect={setSelectedIds}
-              onAction={handleCanvasAction}
-              renamingId={renamingId}
-              onRename={finishRename}
-            />
-          </div>
-          <Inspector
-            element={selected}
-            selectionCount={selectedIds.length}
-            selectionElements={selectedIds.length > 1 ? draft.elements.filter((el) => selectedIds.includes(el.id)) : []}
-            priceGroups={priceGroups}
+            {!hasSelection ? (
+              <CanvasOverviewPanel
+                draft={draft}
+                brands={brands}
+                change={change}
+                changeCanvas={changeCanvas}
+                onAddElement={addElementAt}
+              />
+            ) : (
+              <Inspector
+                element={selected}
+                selectionCount={selectedIds.length}
+                selectionElements={selectedIds.length > 1 ? draft.elements.filter((el) => selectedIds.includes(el.id)) : []}
+                priceGroups={priceGroups}
+                sample={sample}
+                sampleBrand={sampleBrand}
+                onChange={changeFromInspector}
+                onChangeShared={changeSelection}
+                onFieldFocus={() => { inspectorEditKey.current = null; }}
+                onRemove={() => removeElements()}
+                onPickImage={pickElementImage}
+                onDuplicate={() => duplicateElement()}
+                onLayer={(direction) => reorderElement(selectedIds[0], direction)}
+                onGroup={groupSelection}
+                onUngroup={ungroupSelection}
+                onRotate={rotateSelectionBy}
+                onAlign={alignSelection}
+                onDistribute={distributeSelection}
+              />
+            )}
+          </aside>
+
+          <DesignerCanvas
+            template={draft}
+            elements={draft.elements}
+            selectedIds={selectedIds}
+            setElements={setElements}
+            commit={commit}
+            onSelect={setSelectedIds}
+            zoom={zoom}
+            onZoomChange={setZoom}
+            snap={snap}
+            onSnapChange={setSnap}
             sample={sample}
-            onChange={changeFromInspector}
-            onChangeShared={changeSelection}
-            onFieldFocus={() => { inspectorEditKey.current = null; }}
-            onRemove={() => removeElements()}
-            onPickImage={pickElementImage}
-            onDuplicate={() => duplicateElement()}
-            onLayer={(direction) => reorderElement(selectedIds[0], direction)}
-            onGroup={groupSelection}
-            onUngroup={ungroupSelection}
-            onRotate={rotateSelectionBy}
+            sampleBrand={sampleBrand}
+            onAction={handleCanvasAction}
+            onCanvasChange={changeCanvas}
+          />
+
+          <DesignerLayers
+            elements={draft.elements}
+            selectedIds={selectedIds}
+            onSelect={setSelectedIds}
+            onAction={handleCanvasAction}
+            renamingId={renamingId}
+            onRename={finishRename}
           />
         </div>
-
-        {shapeMenu ? (
-          <>
-            <div className="ld-menu" style={{ left: shapeMenu.x, top: shapeMenu.y }}>
-              {SHAPES.map(([type, label, preset]) => (
-                <button
-                  key={label}
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => { addElementAt(type, undefined, undefined, preset); setShapeMenu(null); }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="ld-menu-scrim" onPointerDown={() => setShapeMenu(null)} />
-          </>
-        ) : null}
       </section>
     );
   }
@@ -918,12 +1460,110 @@ export function LabelTemplates() {
   const remove = async (item) => { if (!(await confirm({ title: `Delete “${item.name}”?`, message: 'This cannot be undone.', danger: true }))) return; try { await window.api.labels.deleteTemplate(item.id); load(); } catch (e) { addToast(e.message, 'error'); } };
   /* UI pass, 2026-10: the "Print-ready labels" intro banner and its "Autosave
    * on" chip are gone; what they said lives in the subtitle. */
-  return <section className="page"><PageHeader title="Label Templates" subtitle="Design once with live product fields, then generate and print from the Product Library. Changes save automatically." actions={<Button variant="primary" onClick={() => setNewOpen(true)}>+ New template</Button>} />
-    {items.length ? (
+  return <section className="page">
+    <PageHeader
+      title="Label Templates"
+      subtitle="Design once with live product and brand fields, then generate or print from Product Library. Changes save automatically."
+      actions={(
+        <>
+          {brands.length ? (
+            <Select aria-label="Filter templates by brand" value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)}>
+              <option value="">All templates</option>
+              <option value="__shared">Shared (all brands)</option>
+              {brands.map((b) => <option key={b.id} value={b.id}>{b.name} + shared</option>)}
+            </Select>
+          ) : null}
+          <Button onClick={openStarterGallery}>+ Built-in sizes</Button>
+          <Button variant="primary" onClick={() => setNewOpen(true)}>+ New template</Button>
+        </>
+      )}
+    />
+    {visibleTemplates.length ? (
       <div className="card-grid card-grid--compact label-template-grid">
-        {items.map((item) => <TemplateCard key={item.id} item={item} onOpen={() => open(item)} onDuplicate={() => duplicate(item)} onDelete={() => remove(item)} />)}
+        {visibleTemplates.map((item) => (
+          <TemplateCard
+            key={item.id}
+            item={item}
+            brand={item.brandId ? brandsById.get(item.brandId) : null}
+            onOpen={() => open(item)}
+            onDuplicate={() => duplicate(item)}
+            onDelete={() => remove(item)}
+          />
+        ))}
       </div>
-    ) : <EmptyState title="No label templates yet" body="Create your first one to start printing labels." action={<Button variant="primary" onClick={() => setNewOpen(true)}>+ New template</Button>} />}
-    <Modal open={newOpen} onClose={() => setNewOpen(false)} title="New label template" footer={<><Button onClick={() => setNewOpen(false)}>Cancel</Button><Button variant="primary" onClick={createTemplate}>Create template</Button></>}><label className="field"><span className="field__label">Template name</span><Input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent?.isComposing) { e.preventDefault(); void createTemplate(); } }} placeholder="e.g. Retail price label" /></label></Modal>
+    ) : <EmptyState title="No label templates yet" body="Add a built-in packaging size or create a blank template to start printing labels." action={<><Button onClick={openStarterGallery}>+ Built-in sizes</Button><Button variant="primary" onClick={() => setNewOpen(true)}>+ New template</Button></>} />}
+
+    <Modal open={newOpen} onClose={() => setNewOpen(false)} title="New label template" footer={<><Button onClick={() => setNewOpen(false)}>Cancel</Button><Button variant="primary" onClick={createTemplate}>Create template</Button></>}>
+      <div className="form-grid">
+        <label className="field field--full"><span className="field__label">Template name</span><Input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent?.isComposing) { e.preventDefault(); void createTemplate(); } }} placeholder="e.g. Packaging sticker (70×50 mm)" /></label>
+        <label className="field">
+          <span className="field__label">Label size</span>
+          <Select value={newPresetId} onChange={(e) => setNewPresetId(e.target.value)}>
+            {LABEL_SIZE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </Select>
+        </label>
+        {brands.length ? (
+          <label className="field">
+            <span className="field__label">Brand scope</span>
+            <Select value={newBrandId} onChange={(e) => setNewBrandId(e.target.value)}>
+              <option value="">All brands (brand-aware)</option>
+              {brands.map((b) => <option key={b.id} value={b.id}>{b.name} only</option>)}
+            </Select>
+          </label>
+        ) : null}
+      </div>
+    </Modal>
+
+    <Modal
+      open={starterOpen}
+      onClose={() => setStarterOpen(false)}
+      size="lg"
+      title="Built-in packaging label templates"
+      footer={(
+        <>
+          <Button onClick={() => addFromStarter('all')}>Add any missing sizes</Button>
+          <div style={{ flex: 1 }} />
+          <Button onClick={() => setStarterOpen(false)}>Close</Button>
+        </>
+      )}
+    >
+      <div className="starter-modal">
+        <div className="starter-modal__bar">
+          <p className="muted">All 5 sizes adapt automatically to each product&apos;s brand logo, tagline, website QR, distributor footer, and accent strip — or assign a copy to one brand below.</p>
+          {brands.length ? (
+            <label className="starter-modal__brand">
+              <span>Assign to brand</span>
+              <Select value={starterBrandId} onChange={(e) => setStarterBrandId(e.target.value)}>
+                <option value="">All brands (brand-aware)</option>
+                {brands.map((b) => <option key={b.id} value={b.id}>{b.name} only</option>)}
+              </Select>
+            </label>
+          ) : null}
+        </div>
+        <div className="starter-grid">
+          {starters.map((s) => (
+            <div key={s.starterId} className="starter-card">
+              <div className="starter-card__top">
+                <div className="starter-card__preview">
+                  <span className="label-miniature" style={{ '--ratio': s.widthMm / s.heightMm, background: s.backgroundColor || '#fff' }}>
+                    {(s.elements || []).slice(0, 8).map((el) => (
+                      <span key={el.id} style={{ left: `${el.x / s.widthMm * 100}%`, top: `${el.y / s.heightMm * 100}%`, width: `${el.width / s.widthMm * 100}%`, height: `${el.height / s.heightMm * 100}%` }} />
+                    ))}
+                  </span>
+                </div>
+                <div className="starter-card__info">
+                  <strong>{s.name}</strong>
+                  <span className="muted">{s.widthMm} × {s.heightMm} mm · {(s.elements || []).length} elements</span>
+                  <p>{s.description}</p>
+                </div>
+              </div>
+              <div className="starter-card__actions">
+                <Button variant="primary" size="sm" onClick={() => addFromStarter(s.starterId)}>Add template</Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Modal>
   </section>;
 }

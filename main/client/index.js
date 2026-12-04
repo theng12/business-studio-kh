@@ -1021,6 +1021,7 @@ const PROXIED_CHANNELS = [
   'companies:setActive',
   'products:list',
   'products:get',
+  'products:getBundleItems',
   'images:listByProduct',
   'brands:list',
   'brands:get',
@@ -1041,6 +1042,9 @@ const PROXIED_CHANNELS = [
   'exports:getProductsWorkbook',
   'samples:getProductSheet',
   'ai:listModels',
+  'ai:refreshModels',
+  'ai:listAllModels',
+  'ai:listProviders',
   'ai:estimateCost',
   'ai:listPrompts',
   'ai:listTasks',
@@ -1049,7 +1053,7 @@ const PROXIED_CHANNELS = [
   'templates:list',
   'templates:get',
   'templates:listRuns',
-  'labels:listTemplates','labels:getTemplate','labels:preview','labels:previewDraft','labels:barcodePreview','labels:listRuns',
+  'labels:listTemplates','labels:listStarters','labels:createFromStarter','labels:getTemplate','labels:preview','labels:previewDraft','labels:barcodePreview','labels:listRuns','labels:listForProduct','labels:countsByProduct','labels:sendToTelegram',
   'catalogStudio:list','catalogStudio:get','catalogStudio:preview',
   // v0.27.0: eyedropper — server holds the image bytes, so proxy it.
   'templates:sampleBgColor',
@@ -1062,6 +1066,7 @@ const PROXIED_CHANNELS = [
   'products:duplicate',
   'products:bulkUpdate',
   'products:bulkRemove',
+  'products:saveBundleItems',
   // v0.18.2: global search palette.
   'search:global',
   // v0.22.6: audit log feed (history modal in the side panel).
@@ -1071,7 +1076,7 @@ const PROXIED_CHANNELS = [
   // v0.33.0: history retention — stats + clear run on the server's log.
   'audit:historyStats', 'audit:clearHistory',
   'brands:create',    'brands:update',    'brands:remove',
-  'categories:create','categories:update','categories:remove',
+  'categories:create','categories:update','categories:remove','categories:setParent','categories:bulkSetParent',
   'productOptions:create','productOptions:remove',
   // v0.49.46: OPERATIONS — suppliers CRUD. Pure DB operations on the
   // server, no local filesystem access needed, so straight RPC works.
@@ -1175,16 +1180,17 @@ const PROXIED_CHANNELS = [
   // registerOverlayApplyBridges). Leaving them here as well would register
   // ipcMain.handle twice for the same channel, which Electron rejects at boot.
   'labels:createTemplate','labels:updateTemplate','labels:deleteTemplate','labels:duplicateTemplate','labels:deleteRun',
-  'catalogStudio:create','catalogStudio:update','catalogStudio:delete','catalogStudio:duplicate',
+  'catalogStudio:create','catalogStudio:update','catalogStudio:delete','catalogStudio:duplicate','catalogStudio:sendToTelegram',
   // v0.1.25: Social Grid's preset CRUD + resolve + preview all run on the
   // server — the products, their stock counts and their image files live
   // there. Only the EXPORT is local (below), because the finished PNGs have to
   // land on this Mac's disk; the server renders them and ships the bytes.
   'socialGrid:list','socialGrid:get','socialGrid:create','socialGrid:update',
   'socialGrid:delete','socialGrid:duplicate','socialGrid:preview',
-  'socialGrid:markExported',
+  'socialGrid:markExported','socialGrid:sendToTelegram',
   // 0.1.95: Cancel for an export runs where the render runs — on the server.
   'socialGrid:cancelExport',
+  'ecommerce:khqrPreview','ecommerce:sendTelegramPhoto','ecommerce:sendTelegramDocument',
   // v0.1.62: the templates and the pre-flight count live with the data, so a
   // client Mac asks the server for them like any other social-grid call.
   // v0.1.63: catalog templates live with the data too.
@@ -1194,6 +1200,31 @@ const PROXIED_CHANNELS = [
   'socialGrid:listTemplates','socialGrid:getTemplate','socialGrid:saveTemplate',
   'socialGrid:updateTemplate','socialGrid:deleteTemplate','socialGrid:duplicateTemplate',
   'socialGrid:plan',
+  // ERP & Commerce modules (accounting, inventory, purchasingOps, customers, sales, costCalc, ecommerce, reports, people:overview).
+  'customers:save','customers:getLoyaltySettings','customers:list','customers:listLoyaltyLedger',
+  'customers:saveLoyaltySettings','customers:adjustLoyalty','customers:overview','customers:listGroups',
+  'customers:delete','customers:saveGroup','customers:deleteGroup','customers:statements','customers:ledger',
+  'accounting:listAccounts','accounting:createAccount','accounting:listJournals','accounting:postJournal',
+  'accounting:reverseJournal','accounting:statements','accounting:vatReturn',
+  'costCalc:list','costCalc:save','costCalc:markApplied','costCalc:get','costCalc:duplicate','costCalc:delete',
+  'ecommerce:listLayoutPresets','ecommerce:saveLayout','ecommerce:saveLayoutPreset',
+  'ecommerce:setDefaultLayoutPreset','ecommerce:deleteLayoutPreset','ecommerce:getSettings',
+  'ecommerce:listOrders','ecommerce:saveSettings','ecommerce:createOrder',
+  'ecommerce:convertOrderToInvoice','ecommerce:updateOrderStatus','ecommerce:sendTelegramTest',
+  'inventory:listAdjustments','inventory:getAdjustment','inventory:updateAdjustment',
+  'inventory:createAdjustment','inventory:transitionAdjustment','inventory:deleteAdjustment',
+  'inventory:listTransfers','inventory:getTransfer','inventory:updateTransfer',
+  'inventory:createTransfer','inventory:transitionTransfer','inventory:deleteTransfer',
+  'inventory:overview','inventory:listStock','inventory:listMovements',
+  'inventory:expiryReport','inventory:salesOverview','inventory:productOverview',
+  'purchasingOps:summary','purchasingOps:supplierStatements','purchasingOps:listReceipts',
+  'purchasingOps:createReceipt','purchasingOps:listReturns','purchasingOps:createReturn',
+  'purchasingOps:supplierLedger','purchasingOps:recordSupplierPayment',
+  'sales:getDoc','sales:updateDoc','sales:listPromotions','sales:createDoc',
+  'sales:savePromotion','sales:deletePromotion','sales:listPriceRules','sales:savePriceRule',
+  'sales:deletePriceRule','sales:listDocs','sales:listPayments','sales:recordPayment',
+  'sales:convertDoc','sales:deleteDoc',
+  'reports:executive','people:overview',
   // v0.1.71: named bulk-table column sets live with the data too — a client
   // Mac asks the server for the company's saved views.
   'bulkColumns:list','bulkColumns:create','bulkColumns:update','bulkColumns:remove',
@@ -1247,7 +1278,7 @@ const PROXIED_CHANNELS = [
   'exports:runForClient',
   // v0.1.89: Cancel reaches the run where it happens — on the server.
   'exports:cancel',
-  'workspace:processImage','workspace:saveSettings',
+  'workspace:processImage','workspace:saveSettings','workspace:revertImage',
   // v0.15.3 — attribution + presence.
   'users:listForAttribution',
   'users:presence',
@@ -1290,6 +1321,7 @@ const NOT_YET_PORTABLE = [
   // Provider keys live in the client's local config (per-Mac), so
   // these reads must stay local.
   'ai:testOpenai',
+  'ai:testProvider',
   // Users / roles / server controls are NOT here: the account and permission
   // channels are proxied to the server (see PROXIED_CHANNELS above, v0.1.22) and
   // the server's capability gate decides who may use them, so a client Mac can
@@ -1874,7 +1906,7 @@ function registerClientFileHandlers() {
     return { outputPath };
   });
 
-  handleLocal('labels:generate', async ({ companyId, templateId, productIds, outputFolder, format = 'pdf', layout = {} } = {}) => {
+  handleLocal('labels:generate', async ({ companyId, templateId, productIds, outputFolder, format = 'pdf', layout = {}, brandAutoMatch = false } = {}) => {
     if (!outputFolder || typeof outputFolder !== 'string') throw new Error('Pick an output folder');
     await fsp.mkdir(outputFolder, { recursive: true });
 
@@ -1892,7 +1924,7 @@ function registerClientFileHandlers() {
         // the document. This Mac writes the file, because this is where the user
         // asked for it. The document is self-contained (artwork inlined), so
         // nothing else has to travel.
-        const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout });
+        const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout, brandAutoMatch });
         templateName = built.templateName;
         events.broadcast('progress:event', { id: opId, kind: 'labels', done: 0, total: built.products.length, phase: 'rendering', label: templateName });
         const { outputBaseName } = require('../util/outputNames');
@@ -1904,7 +1936,7 @@ function registerClientFileHandlers() {
       } else {
         // One file per label. Ask for a document per product in a single call —
         // a batch document is one page and cannot be split back into labels.
-        const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout, perProduct: true });
+        const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout, perProduct: true, brandAutoMatch });
         templateName = built.templateName;
         events.broadcast('progress:event', { id: opId, kind: 'labels', done: 0, total: built.documents.length, phase: 'rendering', label: templateName });
         // Same pixel maths the server uses, so a label rendered here is the same
@@ -1951,8 +1983,8 @@ function registerClientFileHandlers() {
     }
   });
 
-  handleLocal('labels:print', async ({ companyId, templateId, productIds, layout = {}, printOptions = {} } = {}) => {
-    const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout });
+  handleLocal('labels:print', async ({ companyId, templateId, productIds, layout = {}, printOptions = {}, brandAutoMatch = false } = {}) => {
+    const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout, brandAutoMatch });
     // Printing has to happen on the Mac with the printer attached to it.
     const result = await require('../renderWindow').printHtml(built.html, printOptions);
     await rpc('labels:recordRun', {
@@ -1961,11 +1993,41 @@ function registerClientFileHandlers() {
       templateName: built.templateName,
       format: 'print',
       layoutMode: layout.mode || 'single',
-      settings: { layout, printOptions },
+      settings: { layout, printOptions, brandAutoMatch: !!brandAutoMatch },
       originHost: require('node:os').hostname(),
       items: (Array.isArray(productIds) ? productIds : []).map((productId) => ({ productId })),
     });
     return result;
+  });
+
+  handleLocal('labels:savePdf', async ({ companyId, templateId, productIds, layout = {}, defaultFileName } = {}) => {
+    const built = await rpc('labels:buildDocument', { companyId, templateId, productIds, layout });
+    const { dialog } = require('electron');
+    const { slugifyUnicode } = require('../util/slug');
+    const win = BrowserWindow.getFocusedWindow();
+    const firstSku = built.products?.[0]?.sku || 'label';
+    const suggested = defaultFileName || `${slugifyUnicode(firstSku, 'label')}-${slugifyUnicode(built.templateName, 'label')}.pdf`;
+    const dialogOpts = {
+      title: 'Save label as PDF',
+      defaultPath: suggested,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+    };
+    const picked = win ? await dialog.showSaveDialog(win, dialogOpts) : await dialog.showSaveDialog(dialogOpts);
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    const renderer = require('../renderWindow');
+    const target = await renderer.toPdf(built.html, picked.filePath, { orientation: layout.orientation, unique: false });
+    const { run } = await rpc('labels:recordRun', {
+      companyId,
+      templateId,
+      templateName: built.templateName,
+      format: 'pdf',
+      layoutMode: layout.mode || 'single',
+      outputPath: target,
+      settings: layout,
+      originHost: require('node:os').hostname(),
+      items: (built.products || []).map((p) => ({ productId: p.productId, sku: p.sku, filePath: target })),
+    });
+    return { canceled: false, run, outputPath: target };
   });
 
   handleLocal('catalogStudio:print', async ({ id } = {}) => {
@@ -2025,6 +2087,15 @@ function registerClientFileHandlers() {
    * A grid is a SERIES (a brand of 24 products at 3x3 is three images), so
    * unlike the catalog this writes a list of files and reports them all back.
    */
+  handleLocal('socialGrid:exportPage', async ({ config, pageIndex = 0, outputFolder, presetId } = {}) => {
+    if (!outputFolder || typeof outputFolder !== 'string') throw new Error('Pick an output folder');
+    const res = await rpc('socialGrid:exportPageBytes', { config, pageIndex });
+    await fsp.mkdir(outputFolder, { recursive: true });
+    const target = await writeUniqueFile(outputFolder, path.basename(res.fileName || 'social-grid.png'), Buffer.from(res.bytes));
+    if (presetId) await rpc('socialGrid:markExported', { id: presetId });
+    return { path: target, fileName: path.basename(target), pageIndex: res.pageIndex ?? 0, pageCount: res.pageCount ?? 1 };
+  });
+
   handleLocal('socialGrid:export', async ({ config, outputFolder, presetId, runId } = {}) => {
     if (!outputFolder || typeof outputFolder !== 'string') throw new Error('Pick an output folder');
     // 0.1.95: the renderer's run id travels to the server, which registers it

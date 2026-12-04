@@ -7,8 +7,20 @@ import { GenerationExperience } from '../../components/GenerationExperience.jsx'
 import { clearLabelRerun, peekLabelRerun } from './labelRerun.js';
 import { NumberField } from './NumberField.jsx';
 import { availablePrinter, centerPreviewHtml, filterLabelProducts, generateSettingsFor, loadGenerateSettings, saveGenerateSettings, sheetPacking } from './labelGenerateState.js';
+import { BarcodeStudio } from './BarcodeStudio.jsx';
+import { LabelJobs } from './LabelJobs.jsx';
 
-export function LabelGenerate() {
+const LABEL_TABS = [
+  { key: 'generate', label: 'Generate & Print' },
+  { key: 'barcode', label: 'Quick Barcode' },
+  { key: 'history', label: 'History' },
+];
+
+export function LabelGenerate({ initialTab = 'generate' } = {}) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
   const companyId = useAppStore((s) => s.activeCompanyId); const addToast = useAppStore((s) => s.addToast);
   // Every product in the company. `products` mirrors the Library's search and
   // filters, so after a Library search (or a Dashboard attention click) this
@@ -16,7 +28,9 @@ export function LabelGenerate() {
   // `?? s.products` only matters to component tests that stub the old field.
   const products = useAppStore((s) => s.allProducts ?? s.products);
   const refreshAllProducts = useAppStore((s) => s.refreshAllProducts);
-  const brands = useAppStore((s) => s.brands) ?? []; const categories = useAppStore((s) => s.categories) ?? [];
+  const rawBrands = useAppStore((s) => s.brands);
+  const brands = useMemo(() => (Array.isArray(rawBrands) ? rawBrands : []), [rawBrands]);
+  const categories = useAppStore((s) => s.categories) ?? [];
   const refreshBrands = useAppStore((s) => s.refreshBrands); const refreshCategories = useAppStore((s) => s.refreshCategories);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
   const [brandFilter, setBrandFilter] = useState(''); const [categoryFilter, setCategoryFilter] = useState('');
@@ -26,6 +40,7 @@ export function LabelGenerate() {
   const [productPage, setProductPage] = useState(0); const [productPageSize, setProductPageSize] = useState(50);
   const [outputFolder, setOutputFolder] = useState(''); const [format, setFormat] = useState('pdf'); const [mode, setMode] = useState('sheet'); const [pageSize, setPageSize] = useState('A4'); const [orientation, setOrientation] = useState('portrait');
   const [marginMm, setMarginMm] = useState(8); const [gapMm, setGapMm] = useState(2); const [copies, setCopies] = useState(1); const [printers, setPrinters] = useState([]); const [printer, setPrinter] = useState('');
+  const [brandAutoMatch, setBrandAutoMatch] = useState(true);
   // Labels across / down. Empty means "as many as fit the page".
   const [columns, setColumns] = useState(''); const [rows, setRows] = useState('');
   const [working, setWorking] = useState(false); const [progress, setProgress] = useState(0); const [phase, setPhase] = useState(0); const [detail, setDetail] = useState(''); const [previewHtml, setPreviewHtml] = useState('');
@@ -103,8 +118,15 @@ export function LabelGenerate() {
     const ids = known.size ? pendingLabelProducts.ids.filter((id) => known.has(id)) : pendingLabelProducts.ids;
     setSearch(''); setBrandFilter(''); setCategoryFilter(''); setProductPage(0);
     setSelected(ids);
+    if (pendingLabelProducts.templateId) {
+      preferredTemplateRef.current = pendingLabelProducts.templateId;
+      if (templates.some((row) => row.id === pendingLabelProducts.templateId)) {
+        setTemplateId(pendingLabelProducts.templateId);
+      }
+    }
+    setActiveTab('generate');
     addToast(`${ids.length} product${ids.length === 1 ? '' : 's'} from the Library selected — pick a template and generate.`, 'info');
-  }, [pendingLabelProducts, clearPendingLabelProducts, companyId, addToast]);
+  }, [pendingLabelProducts, clearPendingLabelProducts, companyId, addToast, templates]);
   useEffect(() => {
     if (!companyId) return;
     if (!(Array.isArray(productsRef.current) && productsRef.current.length)) refreshAllProducts?.();
@@ -119,6 +141,8 @@ export function LabelGenerate() {
   }, []);
   const productRows = useMemo(() => (Array.isArray(products) ? products : []), [products]);
   const templateRows = useMemo(() => (Array.isArray(templates) ? templates : []), [templates]);
+  const brandsById = useMemo(() => new Map(brands.map((b) => [b.id, b])), [brands]);
+  const hasBrandOverrides = useMemo(() => templateRows.some((t) => !!t.brandId), [templateRows]);
   const printerRows = useMemo(() => (Array.isArray(printers) ? printers : []), [printers]);
   // Every word must match somewhere in SKU, name or barcode ("bf 1611" finds
   // "BF-M1611-CH"), within the chosen brand and category.
@@ -166,21 +190,57 @@ export function LabelGenerate() {
     if (!selected.length) return addToast('Select at least one product', 'error'); if (!outputFolder) return addToast('Pick an output folder', 'error');
     setWorking(true); setProgress(6); setPhase(0); setDetail(`${selected.length} products`); setLastOutput(null);
     rememberSettings();
-    try { setProgress(12); setPhase(1); const res = await window.api.labels.generate({ companyId, templateId, productIds: selected, outputFolder, format, layout }); setProgress(100); setPhase(3); setDetail('Ready'); setLastOutput(res?.outputPath || null); addToast(`Created ${res.files.length} file${res.files.length === 1 ? '' : 's'}`, 'success'); }
+    try { setProgress(12); setPhase(1); const res = await window.api.labels.generate({ companyId, templateId, productIds: selected, outputFolder, format, layout, brandAutoMatch: hasBrandOverrides && brandAutoMatch }); setProgress(100); setPhase(3); setDetail('Ready'); setLastOutput(res?.outputPath || null); addToast(`Created ${res.files.length} file${res.files.length === 1 ? '' : 's'}`, 'success'); }
     catch (e) { addToast(e.message, 'error'); } finally { setWorking(false); }
   }
   async function print() {
     if (!selected.length) return addToast('Select at least one product', 'error'); setWorking(true); setProgress(8); setPhase(0);
     rememberSettings();
-    try { await window.api.labels.print({ companyId, templateId, productIds: selected, layout, printOptions: { silent: !!printer, deviceName: printer, copies: 1 } }); setProgress(100); setPhase(3); addToast('Print job sent', 'success'); } catch (e) { addToast(e.message, 'error'); } finally { setWorking(false); }
+    try { await window.api.labels.print({ companyId, templateId, productIds: selected, layout, brandAutoMatch: hasBrandOverrides && brandAutoMatch, printOptions: { silent: !!printer, deviceName: printer, copies: 1 } }); setProgress(100); setPhase(3); addToast('Print job sent', 'success'); } catch (e) { addToast(e.message, 'error'); } finally { setWorking(false); }
   }
+  const segment = (active) => `segment${active ? ' is-active' : ''}`;
+  const tabBar = (
+    <div className="segments" role="tablist" aria-label="Label printing modes">
+      {LABEL_TABS.map((t) => (
+        <button
+          key={t.key}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === t.key}
+          className={segment(activeTab === t.key)}
+          onClick={() => setActiveTab(t.key)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (activeTab === 'barcode') {
+    return (
+      <section className="page">
+        <PageHeader title="Generate & Print" subtitle="Create a scannable barcode or QR code without building a label template." actions={tabBar} />
+        <BarcodeStudio embedded />
+      </section>
+    );
+  }
+
+  if (activeTab === 'history') {
+    return (
+      <section className="page">
+        <PageHeader title="Generate & Print" subtitle="Open generated files and repeat production with confidence." actions={tabBar} />
+        <LabelJobs embedded onOpenGenerate={() => setActiveTab('generate')} />
+      </section>
+    );
+  }
+
   if (!companyId) {
-    return <section className="page"><PageHeader title="Generate & Print" /><NoCompanyState purpose="make labels from its products" /></section>;
+    return <section className="page"><PageHeader title="Generate & Print" actions={tabBar} /><NoCompanyState purpose="make labels from its products" /></section>;
   }
   if (!productRows.length) {
     return (
       <section className="page">
-        <PageHeader title="Generate & Print" subtitle="Create labels from Product Library data." />
+        <PageHeader title="Generate & Print" subtitle="Create labels from Product Library data." actions={tabBar} />
         <EmptyState
           title="No products yet"
           body="Add products to the Product Library, then come back to make their labels."
@@ -189,12 +249,11 @@ export function LabelGenerate() {
       </section>
     );
   }
-  const segment = (active) => `segment${active ? ' is-active' : ''}`;
   // Why the two run buttons are greyed out, for their tooltips (§18).
   const blockedReason = working ? 'A run is already in progress' : !selected.length ? 'Select at least one product first' : undefined;
-  return <section className="page"><PageHeader title="Generate & Print" subtitle="Turn selected products into print-ready labels." actions={<div className="selection-count">{selected.length} selected</div>} />
+  return <section className="page"><PageHeader title="Generate & Print" subtitle="Turn selected products into print-ready labels." actions={<><div className="selection-count">{selected.length} selected</div>{tabBar}</>} />
     <div className="production-layout"><div className="production-panel">
-      <div className="production-step"><h2 className="section-title">1. Choose a template</h2><div className="production-step__body"><Select aria-label="Label template" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>{templateRows.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.widthMm}×{t.heightMm}mm</option>)}</Select></div></div>
+      <div className="production-step"><h2 className="section-title">1. Choose a template</h2><div className="production-step__body"><Select aria-label="Label template" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>{templateRows.map((t) => { const bn = t.brandId ? brandsById.get(t.brandId)?.name : ''; return <option key={t.id} value={t.id}>{t.name} · {t.widthMm}×{t.heightMm}mm{bn ? ` (${bn})` : ''}</option>; })}</Select>{hasBrandOverrides ? <label className="ld-check" style={{ marginTop: 8 }}><input type="checkbox" checked={brandAutoMatch} onChange={(e) => setBrandAutoMatch(e.target.checked)} /> Auto-match brand-specific template of the same size during batch</label> : null}</div></div>
       <div className="production-step"><h2 className="section-title">2. Select products</h2><div className="production-step__body">
         <Input type="search" aria-label="Search products" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search SKU, name or barcode" />
         <div className="product-pick-filters">

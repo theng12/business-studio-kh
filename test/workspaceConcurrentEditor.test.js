@@ -126,7 +126,7 @@ async function loadWorkspace(api, hook) {
     format: 'cjs',
     platform: 'node',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react-dom/client', 'zustand', '@imgly/background-removal'],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'zustand', '@imgly/background-removal'],
     plugins: [{
       name: 'company-switch-test-shim',
       setup(build) {
@@ -174,6 +174,7 @@ async function loadWorkspace(api, hook) {
   new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
     if (id === 'react') return hook.React;
     if (id === 'react/jsx-runtime') return hook.jsxRuntime;
+    if (id === 'react-dom') return { createPortal: (node) => node };
     if (id === 'react-dom/client') return { createRoot: () => ({ render() {}, unmount() {} }) };
     if (id === 'zustand') return zustand;
     return req(id);
@@ -315,7 +316,7 @@ test('crop requires the latest authoritative preview and shares the process/flip
     assert.equal(settingsPanel(hook).props.cropLocked, true);
     await settingsPanel(hook).props.onApplyThis();
     await settingsPanel(hook).props.onApplyAll();
-    await findNode(hook.getOutput(), (node) => node.props?.['aria-label'] === 'Flip horizontally').props.onClick();
+    await canvasView(hook).props.onFlip('h');
     await canvasView(hook).props.onApplyCrop('newImage');
     assert.deepEqual([crops, processes, flips], [1, 0, 0]);
     pendingCrop.reject(new Error('Synthetic failed crop'));
@@ -905,7 +906,7 @@ test('review: a source flip must not leave an unreachable dirty context blocking
     await hook.settle(Component);
     settingsPanel(hook).props.onChange({ ...settingsPanel(hook).props.settings, brightness: 9 });
     await hook.settle(Component);
-    await findNode(hook.getOutput(), (node) => node.props?.['aria-label'] === 'Flip horizontally').props.onClick();
+    await canvasView(hook).props.onFlip('h');
     await hook.settle(Component);
     await delay(0);
     assert.equal(brightnessBeforeFlip, 9, 'the original dirty draft must be acknowledged before flipping its source');

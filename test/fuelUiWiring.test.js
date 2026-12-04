@@ -22,10 +22,10 @@ const SCREEN_DIRS = ['renderer/modules/Fuel', 'renderer/modules/Staff'];
 const screenFiles = () => SCREEN_DIRS.flatMap((d) => fs.readdirSync(path.join(ROOT, d))
   .filter((f) => /\.(jsx?|mjs)$/.test(f)).map((f) => `${d}/${f}`));
 
-test('the registry has a Fuel module and a People module, gated by the fuel capabilities', () => {
-  // 2026-10-08: the nav moved from Sidebar.jsx to the module registry.
+test('the registry has a Fleet & Fuel section inside People, gated by the fuel capabilities', () => {
+  // 2026-10-08: the nav moved from Sidebar.jsx to the module registry; ERP consolidation placed Fleet & Fuel under People.
   const src = read('renderer/lib/modules.js');
-  assert.match(src, /name: 'Fuel',/);
+  assert.match(src, /label: 'Fleet & Fuel',/);
   assert.match(src, /name: 'People',/);
   const item = (id) => {
     const m = src.match(new RegExp(`\\{ id: '${id}',[^}]*\\}`));
@@ -61,13 +61,11 @@ test('every new page is routed and allowed by the navigation slice', () => {
   assert.match(nav, /openFuel\(module, intent = null/);
 });
 
-test('Settings has a Fuel tab, offered on a client Mac only with fuel.manage', () => {
-  const src = read('renderer/modules/Settings/index.jsx');
-  const tabs = read('renderer/modules/Settings/settingsTabs.js');
-  assert.match(tabs, /\{ key: 'fuel',\s+label: 'Fuel' \}/);
-  assert.match(tabs, /if \(t\.key === 'fuel'\) return hasCap\(caps, 'fuel\.manage'\);/);
-  assert.match(src, /tab === 'fuel' && \(!isClient \|\| hasCap\(caps, 'fuel\.manage'\)\)/);
-  assert.match(src, /lazy\(\(\) => import\('\.\.\/Fuel\/FuelSettingsPanel\.jsx'\)/);
+test('Fuel Setup page is routed lazily and gated to fuel.manage', () => {
+  const app = read('renderer/App.jsx');
+  const mod = read('renderer/lib/modules.js');
+  assert.match(mod, /id: 'fuelsettings', name: 'Fuel Setup', icon: 'settings', caps: \['fuel\.manage'\]/);
+  assert.match(app, /lazy\(\(\) => import\('\.\/modules\/Fuel\/FuelSettingsPanel\.jsx'\)/);
 });
 
 test('every window.api call the fuel and staff screens make exists in preload', () => {

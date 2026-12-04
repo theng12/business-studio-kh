@@ -24,6 +24,16 @@ function register({ expose, emitCatalogChange, assertEntityInActiveCompany }) {
   expose('products:get', (id) => {
     return assertEntityInActiveCompany(products.get(id), 'Product');
   });
+  expose('products:getBundleItems', (productId) => {
+    assertEntityInActiveCompany(products.get(productId), 'Product');
+    return products.getBundleItems(productId);
+  });
+  expose('products:saveBundleItems', ({ productId, items } = {}) => {
+    assertEntityInActiveCompany(products.get(productId), 'Product');
+    const r = products.saveBundleItems(productId, items);
+    emitCatalogChange('product', 'update', productId);
+    return r;
+  });
 
   // v0.15.0: product mutations exposed to clients.
   // v0.15.1: emit catalog change events after each successful write.

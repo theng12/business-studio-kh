@@ -55,20 +55,20 @@ test('update states use the shared contract and Settings holds connection detail
 
 test('Settings is a rail item, and its column and the page share one tab state', () => {
   const mod = loadSettings();
-  // The owner's list, including the new Support page.
+  // Clean 7 grouped global App Settings tabs (module-specific setup lives inside its own module).
   assert.deepEqual(mod.SETTINGS_TABS.map((t) => t.key), [
-    'general', 'this-mac', 'library', 'categories', 'ai', 'backups', 'deleted', 'multi-mac',
-    'fuel', 'people', 'payroll', 'assets', 'branches', 'roles', 'support', 'about',
+    'general', 'company', 'studio',
+    'data', 'network', 'roles', 'about',
   ]);
   // The page's tab strip and the sidebar column are built from the same filter.
   const host = { isClient: false, caps: ['*'], canManagePayroll: true, canManageUsers: true, canManageSystem: true };
   assert.deepEqual(mod.settingsTabsFor(host).map((t) => t.key), mod.SETTINGS_TABS.map((t) => t.key));
   const client = { isClient: true, caps: [], canManagePayroll: false, canManageUsers: false, canManageSystem: false };
   const clientKeys = mod.settingsTabsFor(client).map((t) => t.key);
-  for (const hidden of ['roles', 'backups', 'deleted', 'fuel', 'assets', 'branches', 'people', 'payroll']) {
-    assert.ok(!clientKeys.includes(hidden), `${hidden} needs its capability on a client Mac`);
+  for (const hidden of ['roles', 'data']) {
+    assert.ok(!clientKeys.includes(hidden), `${hidden} needs its capability on a client`);
   }
-  assert.ok(clientKeys.includes('general') && clientKeys.includes('support'), 'General and Support are ungated');
+  assert.ok(clientKeys.includes('general') && clientKeys.includes('about'), 'General and About are ungated');
 
   // Both views read the key through useSettingsTab and write through
   // selectSettingsTab — one state, restored from Settings.activeTab.
@@ -76,19 +76,19 @@ test('Settings is a rail item, and its column and the page share one tab state',
   assert.match(settings, /settingsTabsFor\(\{ isClient, caps, canManagePayroll, canManageUsers, canManageSystem \}\)/);
   assert.match(sidebar, /const \[settingsTab, selectSettingsTab\] = useSettingsTab\(\);/);
   assert.match(sidebar, /settingsTabsFor\(\{/);
-  assert.match(sidebar, /settingsTab === t\.key \? ' is-active'/);
-  assert.match(settingsTabs, /function selectSettingsTab\(key\)[\s\S]{0,160}saveActiveTab\(key\);[\s\S]{0,120}for \(const fn of tabListeners\) fn\(key\);/);
+  assert.match(sidebar, /settingsTab === tabItem\.key \? ' is-active'/);
+  assert.match(settingsTabs, /function selectSettingsTab\(key[\s\S]{0,450}saveActiveTab\(normalized\);[\s\S]{0,120}for \(const fn of tabListeners\) fn\(normalized\);/);
   assert.match(settingsTabs, /const saved = localStorage\.getItem\(SETTINGS_TAB_STORAGE_KEY\);/);
   // The rail has its own Settings button at the bottom, separated from modules.
-  assert.match(sidebar, /<div className="rail__footer">[\s\S]*?aria-label="Settings"/);
+  assert.match(sidebar, /<div className="rail__footer">[\s\S]*?aria-label=\{t\('Settings'\)\}/);
   assert.match(css, /\.rail__footer \{[^}]*margin-top: auto;/);
   // The pinned Settings row stays in Classic only.
   assert.match(sidebar, /\{!rail && currentModule\?\.id !== 'system' \? \(/);
 });
 
-test('Support is reachable as a Settings tab and its page route still exists', () => {
+test('Support is reachable inside Settings and its page route still exists', () => {
   assert.match(settings, /import \{ SupportBody \} from '\.\.\/Support\/index\.jsx';/);
-  assert.match(settings, /\{tab === 'support' && \([\s\S]*?<SupportBody \/>/);
+  assert.match(settings, /aboutSub === 'support' && \([\s\S]*?<SupportBody \/>/);
   assert.match(support, /export function SupportBody\(\)/);
   assert.match(support, /export function Support\(\)/);
   assert.match(read('renderer/App.jsx'), /support:\s+Support,/);
@@ -106,7 +106,7 @@ test('the rail column owns the Settings tabs; the page repeats no strip', () => 
   assert.match(css, /\.settings-shell--one \{ grid-template-columns: 1fr; \}/);
   // The sidebar's collapse change notifies Settings through the same event.
   assert.match(sidebar, /function saveSidebarCollapsed\(v\)[\s\S]{0,220}SIDEBAR_PREFS_EVENT/);
-  // History stays reachable: the System rail item still lists its pages.
   const reg = loadSettings();
-  assert.ok(reg.SETTINGS_TABS.some((t) => t.key === 'support'));
+  assert.ok(reg.SETTINGS_TABS.some((t) => t.key === 'about'));
+  assert.match(settingsTabs, /support:\s*'about'/);
 });

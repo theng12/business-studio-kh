@@ -1,9 +1,23 @@
-import { useState } from 'react';
-import { Button, Input, SliderField } from '../../components/ui.jsx';
+import { useEffect, useState } from 'react';
+import { Button, Input, Select, SliderField } from '../../components/ui.jsx';
 import { useAppStore } from '../../store/index.js';
-import { Section } from '../../components/Section.jsx';
 import { FILL_SWATCHES, MARKETPLACE_PRESETS, WATERMARK_CORNERS, getPreset } from '../../lib/presets.js';
-import { processingRecipe } from './processingRecipe.js';
+import { defaultSettings } from '../../lib/workspaceSettings.js';
+import {
+  BUILTIN_WORKSPACE_PRESETS,
+  applyPresetPatch,
+  copyWorkspaceSettings,
+  createWorkspacePreset,
+  deleteWorkspacePreset,
+  getCopiedWorkspaceSettings,
+  loadCustomWorkspacePresets,
+} from '../../lib/workspacePresets.js';
+
+function clampDim(raw, fallback) {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || raw === '' || raw == null) return fallback;
+  return Math.max(64, Math.min(8192, n));
+}
 
 export function SettingsPanel({
   settings,
@@ -18,58 +32,39 @@ export function SettingsPanel({
   onUploadWatermark,
   fillPreview,
   onToggleFillPreview,
-  // v0.49.20: callback fired after the watermark→template bridge saves.
   onWatermarkSavedAsTemplate,
+  companyId = null,
+  isProcessed = false,
+  onRevert,
+  canUndo = false,
+  onUndo,
 }) {
-  // v0.49.33: removed the local/remove.bg engine selector — the paid
-  // remove.bg engine was dropped. Bg removal is now always the bundled
-  // local @imgly engine; the picker, the API-key hint, and the store
-  // wiring are gone with it.
-  const wm = settings.watermark;
+  const wm = settings.watermark || { enabled: false, relativePath: null, corner: 'br', opacity: 0.7 };
   const addToast = useAppStore((s) => s.addToast);
-  // 0.1.94: the watermark → Overlay template name (null = field closed).
   const [templateName, setTemplateName] = useState(null);
   const [savingTemplate, setSavingTemplate] = useState(false);
 
-  async function saveWatermarkAsTemplate() {
-    const name = (templateName ?? '').trim();
-    if (!name || !wm?.relativePath) return;
-    // Map Workspace corner ('tl' / 'tr' / 'bl' / 'br') to template (x, y,
-    // anchor). Margin matches the pipeline's 3% of canvas; width matches the
-    // 18% rendered size.
-    const MARGIN = 0.03;
-    const cornerMap = {
-      tl: { x: MARGIN,     y: MARGIN,     anchor: 'tl' },
-      tr: { x: 1 - MARGIN, y: MARGIN,     anchor: 'tr' },
-      bl: { x: MARGIN,     y: 1 - MARGIN, anchor: 'bl' },
-      br: { x: 1 - MARGIN, y: 1 - MARGIN, anchor: 'br' },
-    };
-    const pos = cornerMap[wm.corner] || cornerMap.br;
-    const tpl = {
-      name,
-      canvasWidth:  settings.canvasWidth || 2000,
-      canvasHeight: settings.canvasHeight || 2000,
-      elements: [{
-        id: 'wm-1',
-        type: 'image',
-        source: `asset:${wm.relativePath}`,
-        width: 0.18,
-        opacity: wm.opacity ?? 0.7,
-        ...pos,
-      }],
-      tags: 'watermark',
-    };
-    setSavingTemplate(true);
-    try {
-      await window.api.templates.create(tpl);
-      setTemplateName(null);
-      if (typeof onWatermarkSavedAsTemplate === 'function') onWatermarkSavedAsTemplate(tpl.name);
-    } catch (err) {
-      addToast(`Couldn't save the template: ${err.message}`, 'error');
-    } finally {
-      setSavingTemplate(false);
-    }
-  }
+  const [customRecipes, setCustomRecipes] = useState(() => loadCustomWorkspacePresets(companyId));
+  const [selectedRecipeId, setSelectedRecipeId] = useState('');
+  const [recipeDraft, setRecipeDraft] = useState(null);
+  const [hasCopied, setHasCopied] = useState(() => !!getCopiedWorkspaceSettings());
+
+  const [widthDraft, setWidthDraft] = useState(String(settings.canvasWidth ?? 2000));
+  const [heightDraft, setHeightDraft] = useState(String(settings.canvasHeight ?? 2000));
+
+  useEffect(() => {
+    setCustomRecipes(loadCustomWorkspacePresets(companyId));
+    setSelectedRecipeId('');
+    setRecipeDraft(null);
+  }, [companyId]);
+
+  useEffect(() => {
+    setWidthDraft(String(settings.canvasWidth ?? 2000));
+  }, [settings.canvasWidth]);
+
+  useEffect(() => {
+    setHeightDraft(String(settings.canvasHeight ?? 2000));
+  }, [settings.canvasHeight]);
 
   function patch(part) {
     onChange({ ...settings, ...part });
@@ -90,320 +85,647 @@ export function SettingsPanel({
     });
   }
 
+  function commitDimension(field, draft, setDraft) {
+    const current = field === 'canvasWidth' ? settings.canvasWidth : settings.canvasHeight;
+    const trimmed = String(draft ?? '').trim();
+    if (!trimmed) {
+      setDraft(String(current));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDraft(String(current));
+      return;
+    }
+    const clamped = clampDim(parsed, current);
+    setDraft(String(clamped));
+    if (clamped !== current) {
+      patch({ [field]: clamped, presetId: 'custom' });
+    }
+  }
+
+  function handleResetDefaults() {
+    const base = defaultSettings();
+    onChange({
+      ...base,
+      watermark: {
+        ...base.watermark,
+        relativePath: wm?.relativePath ?? null,
+        enabled: false,
+      },
+    });
+    addToast?.('Settings reset to defaults', 'info');
+  }
+
+  function handleCopySettings() {
+    copyWorkspaceSettings(settings);
+    setHasCopied(true);
+    addToast?.('Settings copied — select any image or product and click Paste', 'success');
+  }
+
+  function handlePasteSettings() {
+    const copied = getCopiedWorkspaceSettings();
+    if (!copied) return;
+    onChange(applyPresetPatch(settings, copied));
+    addToast?.('Pasted copied settings', 'success');
+  }
+
+  function handleApplyRecipe(recipe) {
+    if (!recipe) return;
+    onChange(applyPresetPatch(settings, recipe.patch));
+    setSelectedRecipeId(recipe.id);
+    addToast?.(`Applied "${recipe.name}"`, 'success');
+  }
+
+  function handleSaveRecipe(e) {
+    e.preventDefault();
+    const name = String(recipeDraft ?? '').trim();
+    if (!name) return;
+    const next = createWorkspacePreset(companyId, name, settings);
+    setCustomRecipes(next);
+    const created = next[next.length - 1];
+    if (created?.id) setSelectedRecipeId(created.id);
+    setRecipeDraft(null);
+    addToast?.(`Saved recipe "${name}"`, 'success');
+  }
+
+  function handleDeleteRecipe(id, name) {
+    setCustomRecipes(deleteWorkspacePreset(companyId, id));
+    if (selectedRecipeId === id) setSelectedRecipeId('');
+    addToast?.(`Removed recipe "${name}"`, 'info');
+  }
+
+  async function saveWatermarkAsTemplate() {
+    const name = (templateName ?? '').trim();
+    if (!name || !wm?.relativePath) return;
+    const MARGIN = 0.03;
+    const cornerMap = {
+      tl: { x: MARGIN, y: MARGIN, anchor: 'tl' },
+      tr: { x: 1 - MARGIN, y: MARGIN, anchor: 'tr' },
+      bl: { x: MARGIN, y: 1 - MARGIN, anchor: 'bl' },
+      br: { x: 1 - MARGIN, y: 1 - MARGIN, anchor: 'br' },
+    };
+    const pos = cornerMap[wm.corner] || cornerMap.br;
+    const tpl = {
+      name,
+      canvasWidth: settings.canvasWidth || 2000,
+      canvasHeight: settings.canvasHeight || 2000,
+      elements: [{
+        id: 'wm-1',
+        type: 'image',
+        source: `asset:${wm.relativePath}`,
+        width: 0.18,
+        opacity: wm.opacity ?? 0.7,
+        ...pos,
+      }],
+      tags: 'watermark',
+    };
+    setSavingTemplate(true);
+    try {
+      await window.api.templates.create(tpl);
+      setTemplateName(null);
+      if (typeof onWatermarkSavedAsTemplate === 'function') onWatermarkSavedAsTemplate(tpl.name);
+    } catch (err) {
+      addToast?.(`Couldn't save the template: ${err.message}`, 'error');
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
+
+  const bgRaw = String(settings.backgroundColor || '#FFFFFF');
+  const bgHex = bgRaw.toLowerCase() === 'transparent' ? 'TRANSPARENT' : bgRaw.toUpperCase();
+  const transparentBg = bgHex === 'TRANSPARENT' && !!settings.removeBackground;
+  const outputFormat = String(settings.outputFormat || 'png').toLowerCase();
+  const activeFmt = outputFormat === 'jpg' || outputFormat === 'jpeg' ? 'jpg' : (outputFormat === 'webp' ? 'webp' : 'png');
+  const allRecipes = [...BUILTIN_WORKSPACE_PRESETS, ...customRecipes];
+  const selectedCustom = customRecipes.find((r) => r.id === selectedRecipeId) || null;
+  const activeCanvasPresetId = MARKETPLACE_PRESETS.some((p) => p.id === settings.presetId)
+    ? settings.presetId
+    : 'custom';
+
   return (
     <aside className="ws-panel" aria-label="Processing settings">
+      <div className="ws-panel__header">
+        <span className="ws-panel__title">Adjustments</span>
+        <div className="ws-panel__header-actions">
+          {onUndo ? (
+            <button
+              type="button"
+              className="ws-icon-btn"
+              onClick={onUndo}
+              disabled={!canUndo || cropLocked || processing || !hasImage}
+              title="Undo last adjustment (Cmd/Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M6.5 4L4 6.5L6.5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ws-icon-btn"
+            onClick={handleCopySettings}
+            disabled={cropLocked || processing || !hasImage}
+            title="Copy current settings to apply onto another photo or product"
+            aria-label="Copy settings"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M10.5 3.5H4.5A1.5 1.5 0 0 0 3 5v6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ws-icon-btn"
+            onClick={handlePasteSettings}
+            disabled={!hasCopied || cropLocked || processing || !hasImage}
+            title={hasCopied ? 'Paste copied settings' : 'Copy settings from an image first'}
+            aria-label="Paste settings"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="4" y="3.5" width="8" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M6.2 3.5a1.8 1.8 0 0 1 3.6 0" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <path d="M6.5 8h3M6.5 10.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ws-icon-btn"
+            onClick={handleResetDefaults}
+            disabled={cropLocked || processing || !hasImage}
+            title="Reset adjustments to defaults"
+            aria-label="Reset adjustments"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 6A5 5 0 1 1 4 11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <path d="M3.5 3.2V6.3H6.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
       <div className="ws-panel__scroll">
         <fieldset disabled={cropLocked} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-        <Section title="Background">
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={settings.removeBackground}
-              onChange={(e) => patch({ removeBackground: e.target.checked })}
-            />
-            <span>Remove background</span>
-          </label>
-
-          {/* v0.49.33: when bg removal is on, surface a one-line hint
-              about the local engine + where to pre-download the model.
-              The "Local vs remove.bg" picker is gone — there's only one
-              engine now. */}
-          {settings.removeBackground ? (
-            <p className="ws-bg-engine__hint">
-              Uses the bundled local @imgly model. First run downloads ~80 MB,
-              then it works offline. Pre-download from Settings to skip the wait.
-            </p>
-          ) : null}
-
-          <div className="swatch-row">
-            {FILL_SWATCHES.map((s) => (
-              <button
-                key={s.value}
-                type="button"
-                className={`swatch${settings.backgroundColor === s.value ? ' is-active' : ''}`}
-                style={{ background: s.value }}
-                onClick={() => patch({ backgroundColor: s.value })}
-                title={s.label}
-                aria-label={s.label}
-              />
-            ))}
-            <label className="swatch swatch--custom" title="Custom color">
-              <input
-                type="color"
-                value={settings.backgroundColor}
-                onChange={(e) => patch({ backgroundColor: e.target.value })}
-                aria-label="Custom background color"
-              />
-            </label>
+          {/* 0. Quick Recipes */}
+          <div className="ws-inspector-section">
+            <div className="ws-inspector-section__title">Quick Recipes</div>
+            <div className="ws-inspector-section__body">
+              <div className="ws-recipe-bar">
+                <Select
+                  aria-label="Quick recipes"
+                  value={selectedRecipeId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (!id) {
+                      setSelectedRecipeId('');
+                      return;
+                    }
+                    const recipe = allRecipes.find((r) => r.id === id);
+                    if (recipe) handleApplyRecipe(recipe);
+                  }}
+                >
+                  <option value="">Quick recipes…</option>
+                  <optgroup label="Built-in">
+                    {BUILTIN_WORKSPACE_PRESETS.map((r) => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </optgroup>
+                  {customRecipes.length > 0 ? (
+                    <optgroup label="Saved recipes">
+                      {customRecipes.map((r) => (
+                        <option key={r.id} value={r.id}>{r.name}</option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                </Select>
+                <button
+                  type="button"
+                  className="ws-icon-btn"
+                  onClick={() => setRecipeDraft((d) => (d == null ? '' : null))}
+                  disabled={!hasImage}
+                  title="Save current settings as a reusable recipe"
+                  aria-label="Save recipe"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+                {selectedCustom ? (
+                  <button
+                    type="button"
+                    className="ws-icon-btn ws-icon-btn--danger"
+                    onClick={() => handleDeleteRecipe(selectedCustom.id, selectedCustom.name)}
+                    title={`Delete "${selectedCustom.name}"`}
+                    aria-label={`Delete recipe ${selectedCustom.name}`}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                ) : null}
+              </div>
+              {recipeDraft != null ? (
+                <form className="ws-recipe-save-form" onSubmit={handleSaveRecipe}>
+                  <Input
+                    autoFocus
+                    placeholder="Recipe name…"
+                    aria-label="Recipe name"
+                    value={recipeDraft}
+                    onChange={(e) => setRecipeDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRecipeDraft(null); }
+                    }}
+                  />
+                  <Button size="sm" type="submit" variant="primary" disabled={!recipeDraft.trim()}>Save</Button>
+                  <Button size="sm" type="button" onClick={() => setRecipeDraft(null)}>Cancel</Button>
+                </form>
+              ) : null}
+            </div>
           </div>
 
-          <label className="toggle toggle--inline">
-            <input
-              type="checkbox"
-              checked={fillPreview}
-              onChange={(e) => onToggleFillPreview(e.target.checked)}
-            />
-            <span>Fill preview on canvas</span>
-          </label>
-          <p className="ws-hint">Toggle to see the fill color behind the product.</p>
-        </Section>
-
-        <Section title="Canvas &amp; Size">
-          <div className="preset-row">
-            {MARKETPLACE_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`preset-chip${settings.presetId === p.id ? ' is-active' : ''}`}
-                onClick={() => applyPreset(p.id)}
+          {/* 1. Background */}
+          <div className="ws-inspector-section">
+            <div className="ws-inspector-section__title">Background</div>
+            <div className="ws-inspector-section__body">
+              <label
+                className="toggle"
+                title="Cuts out the subject locally on this device (works offline after first download)."
               >
-                {p.name}
-              </button>
-            ))}
-          </div>
+                <input
+                  type="checkbox"
+                  checked={!!settings.removeBackground}
+                  onChange={(e) => {
+                    const nextRemove = e.target.checked;
+                    const patchObj = { removeBackground: nextRemove };
+                    if (!nextRemove && bgHex === 'TRANSPARENT') {
+                      patchObj.backgroundColor = '#FFFFFF';
+                    }
+                    patch(patchObj);
+                  }}
+                />
+                <span>Remove background</span>
+              </label>
 
-          <div className="grid-2">
-            <label className="micro-field">
-              <span>Width</span>
-              <Input
-                type="number"
-                value={settings.canvasWidth}
-                onChange={(e) => patch({ canvasWidth: Number(e.target.value) || 0, presetId: 'custom' })}
-                min="64"
-                max="8192"
-              />
-            </label>
-            <label className="micro-field">
-              <span>Height</span>
-              <Input
-                type="number"
-                value={settings.canvasHeight}
-                onChange={(e) => patch({ canvasHeight: Number(e.target.value) || 0, presetId: 'custom' })}
-                min="64"
-                max="8192"
-              />
-            </label>
-          </div>
-
-          <SliderField
-            label="Product fill"
-            value={settings.productFillPct}
-            min={50}
-            max={100}
-            suffix="%"
-            onChange={(v) => patch({ productFillPct: v })}
-          />
-        </Section>
-
-        {/* v0.49.17: the "Orient" section (90° rotate left/right/reset) moved
-            to the canvas tools row alongside Crop, so all framing & orient
-            controls live together. Settings panel keeps only durable per-
-            session knobs (canvas size, background, watermark, enhance). */}
-
-        <Section title="Enhance">
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={settings.autoAdjust}
-              onChange={(e) => patch({ autoAdjust: e.target.checked })}
-            />
-            <span>Auto-adjust</span>
-          </label>
-
-          <SliderField
-            label="Brightness"
-            value={settings.brightness}
-            min={-100}
-            max={100}
-            onChange={(v) => patch({ brightness: v })}
-          />
-          <SliderField
-            label="Contrast"
-            value={settings.contrast}
-            min={-100}
-            max={100}
-            onChange={(v) => patch({ contrast: v })}
-          />
-
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={settings.shadow}
-              onChange={(e) => patch({ shadow: e.target.checked })}
-            />
-            <span>Add shadow</span>
-          </label>
-          <p className="ws-hint">Shadow only renders when background removal is on.</p>
-        </Section>
-
-        {/* v0.49.18: Tone panel. Currently just Exposure — a true stop scale
-            applied via sharp.linear(2^(exposure/100), 0). Highlights /
-            Shadows / Whites / Blacks would need a proper LUT pass; coming
-            in a follow-up patch when we add the curve plumbing. */}
-        <Section title="Tone" defaultOpen={false}>
-          <SliderField
-            label="Exposure"
-            value={settings.tone?.exposure ?? 0}
-            min={-100}
-            max={100}
-            onChange={(v) => patch({ tone: { ...(settings.tone || {}), exposure: v } })}
-          />
-          <p className="ws-hint">±100 = ±1 stop. Multiplicative (Lightroom-style), not additive.</p>
-        </Section>
-
-        {/* v0.49.18: Detail panel — sharpen + denoise via sharp\'s built-in
-            unsharp-mask and median filter. Both are no-ops at 0 so they
-            don\'t cost time on processed images that don\'t need them. */}
-        <Section title="Detail" defaultOpen={false}>
-          <SliderField
-            label="Sharpen"
-            value={settings.detail?.sharpen ?? 0}
-            min={0}
-            max={100}
-            onChange={(v) => patch({ detail: { ...(settings.detail || {}), sharpen: v } })}
-          />
-          <SliderField
-            label="Noise reduction"
-            value={settings.detail?.denoise ?? 0}
-            min={0}
-            max={100}
-            onChange={(v) => patch({ detail: { ...(settings.detail || {}), denoise: v } })}
-          />
-          <p className="ws-hint">Strong noise reduction (≥ 70) noticeably softens fine detail.</p>
-        </Section>
-
-        <Section title="Watermark" defaultOpen={false}>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={wm.enabled}
-              onChange={(e) => patchWatermark({ enabled: e.target.checked })}
-            />
-            <span>Show watermark</span>
-          </label>
-
-          {wm.enabled ? (
-            <>
-              <div className="watermark-upload">
-                {watermarkSrc ? (
-                  <div className="watermark-preview">
-                    <img src={watermarkSrc} alt="Watermark preview" />
-                  </div>
-                ) : (
-                  <div className="watermark-preview is-empty">No logo yet</div>
-                )}
-                <Button onClick={onUploadWatermark}>
-                  {wm.relativePath ? 'Replace logo…' : 'Choose logo…'}
-                </Button>
+              <div className="swatch-row">
+                <button
+                  type="button"
+                  className={`swatch swatch--transparent${transparentBg ? ' is-active' : ''}`}
+                  disabled={!settings.removeBackground}
+                  onClick={() => patch({
+                    backgroundColor: 'transparent',
+                    ...(activeFmt === 'jpg' ? { outputFormat: 'png' } : {}),
+                  })}
+                  title={settings.removeBackground ? 'Transparent PNG/WebP background' : 'Enable Remove background to use transparent output'}
+                  aria-label="Transparent background"
+                />
+                {FILL_SWATCHES.map((s) => (
+                  <button
+                    key={s.value}
+                    type="button"
+                    className={`swatch${bgHex === s.value.toUpperCase() ? ' is-active' : ''}`}
+                    style={{ background: s.value }}
+                    onClick={() => patch({ backgroundColor: s.value })}
+                    title={s.label}
+                    aria-label={s.label}
+                  />
+                ))}
+                <label className="swatch swatch--custom" title="Custom color">
+                  <input
+                    type="color"
+                    value={bgHex === 'TRANSPARENT' ? '#FFFFFF' : bgRaw}
+                    onChange={(e) => patch({ backgroundColor: e.target.value })}
+                    aria-label="Custom background color"
+                  />
+                </label>
+                <span className="ws-swatch-hex">{bgHex}</span>
               </div>
 
+              <label className="toggle toggle--inline">
+                <input
+                  type="checkbox"
+                  checked={!!fillPreview}
+                  onChange={(e) => onToggleFillPreview(e.target.checked)}
+                />
+                <span>Show fill on canvas</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 2. Canvas & Size */}
+          <div className="ws-inspector-section">
+            <div className="ws-inspector-section__title">Canvas &amp; Size</div>
+            <div className="ws-inspector-section__body">
               <div className="micro-field">
-                <span>Corner</span>
-                <div className="corner-picker">
-                  {WATERMARK_CORNERS.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      className={`corner-btn corner-btn--${c.value}${wm.corner === c.value ? ' is-active' : ''}`}
-                      onClick={() => patchWatermark({ corner: c.value })}
-                      title={c.label}
-                      aria-label={c.label}
-                    />
+                <span>Size preset</span>
+                <Select
+                  aria-label="Canvas size preset"
+                  value={activeCanvasPresetId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (id === 'custom') patch({ presetId: 'custom' });
+                    else applyPreset(id);
+                  }}
+                >
+                  {MARKETPLACE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {p.width} × {p.height}
+                    </option>
                   ))}
-                </div>
+                  <option value="custom">Custom size</option>
+                </Select>
+              </div>
+
+              <div className="grid-2">
+                <label className="micro-field">
+                  <span>Width (px)</span>
+                  <Input
+                    type="number"
+                    value={widthDraft}
+                    onChange={(e) => setWidthDraft(e.target.value)}
+                    onBlur={() => commitDimension('canvasWidth', widthDraft, setWidthDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitDimension('canvasWidth', widthDraft, setWidthDraft);
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        setWidthDraft(String(settings.canvasWidth ?? 2000));
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    min="64"
+                    max="8192"
+                  />
+                </label>
+                <label className="micro-field">
+                  <span>Height (px)</span>
+                  <Input
+                    type="number"
+                    value={heightDraft}
+                    onChange={(e) => setHeightDraft(e.target.value)}
+                    onBlur={() => commitDimension('canvasHeight', heightDraft, setHeightDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitDimension('canvasHeight', heightDraft, setHeightDraft);
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        setHeightDraft(String(settings.canvasHeight ?? 2000));
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    min="64"
+                    max="8192"
+                  />
+                </label>
               </div>
 
               <SliderField
-                label="Opacity"
-                value={Math.round(wm.opacity * 100)}
-                min={10}
+                label="Product fill"
+                value={settings.productFillPct ?? 85}
+                min={50}
                 max={100}
                 suffix="%"
-                onChange={(v) => patchWatermark({ opacity: v / 100 })}
+                onChange={(v) => patch({ productFillPct: v })}
               />
 
-              {/* v0.49.20: bridge from Workspace watermark → Overlay templates.
-                  Pre-v0.49.20 the two systems were parallel: this watermark
-                  applied only to the active product, Overlay templates were
-                  a separate concept. Now you can promote the current
-                  watermark config into a reusable Overlay template — then
-                  bulk-apply it to N products via Library\'s bulk overlay flow. */}
-              {wm.relativePath ? (
-                <div className="ws-watermark-bridge">
-                  {/* 0.1.94: an inline name field. This used window.prompt,
-                      which Electron does not implement — the button did
-                      nothing at all. */}
-                  {templateName == null ? (
-                    <Button onClick={() => setTemplateName(`Watermark · ${new Date().toISOString().slice(0, 10)}`)}>
-                      Save as Overlay template…
-                    </Button>
-                  ) : (
-                    <form
-                      className="ws-watermark-bridge__form"
-                      onSubmit={(e) => { e.preventDefault(); saveWatermarkAsTemplate(); }}
-                    >
-                      <Input
-                        autoFocus
-                        aria-label="Overlay template name"
-                        value={templateName}
-                        disabled={savingTemplate}
-                        onChange={(e) => setTemplateName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setTemplateName(null); }
-                        }}
-                      />
-                      <Button type="submit" disabled={savingTemplate || !templateName.trim()}>
-                        {savingTemplate ? 'Saving…' : 'Save template'}
-                      </Button>
-                      <Button type="button" onClick={() => setTemplateName(null)} disabled={savingTemplate}>Cancel</Button>
-                    </form>
-                  )}
-                  <p className="ws-hint">
-                    Lets you apply this watermark to many products at once via Library → bulk overlay.
-                  </p>
-                </div>
+              <div className="micro-field">
+                <span>Output format</span>
+                <Select
+                  aria-label="Output format"
+                  value={activeFmt}
+                  onChange={(e) => patch({ outputFormat: e.target.value })}
+                >
+                  <option value="png">PNG — Lossless (transparent)</option>
+                  <option value="jpg" disabled={transparentBg}>
+                    {transparentBg ? 'JPEG — Requires solid background' : 'JPEG — Smaller file'}
+                  </option>
+                  <option value="webp">WebP — Compact (transparent)</option>
+                </Select>
+              </div>
+
+              {activeFmt === 'jpg' || activeFmt === 'webp' ? (
+                <SliderField
+                  label="Quality"
+                  value={settings.outputQuality ?? 92}
+                  min={60}
+                  max={100}
+                  suffix="%"
+                  onChange={(v) => patch({ outputQuality: v })}
+                />
               ) : null}
-            </>
-          ) : null}
-        </Section>
+            </div>
+          </div>
+
+          {/* 3. Light & Color */}
+          <div className="ws-inspector-section">
+            <div className="ws-inspector-section__title">Light &amp; Color</div>
+            <div className="ws-inspector-section__body">
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={!!settings.autoAdjust}
+                  onChange={(e) => patch({ autoAdjust: e.target.checked })}
+                />
+                <span>Auto-adjust</span>
+              </label>
+
+              <SliderField
+                label="Exposure"
+                value={settings.tone?.exposure ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => patch({ tone: { ...(settings.tone || {}), exposure: v } })}
+              />
+              <SliderField
+                label="Warmth"
+                value={settings.tone?.warmth ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => patch({ tone: { ...(settings.tone || {}), warmth: v } })}
+              />
+              <SliderField
+                label="Saturation"
+                value={settings.tone?.saturation ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => patch({ tone: { ...(settings.tone || {}), saturation: v } })}
+              />
+              <SliderField
+                label="Brightness"
+                value={settings.brightness ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => patch({ brightness: v })}
+              />
+              <SliderField
+                label="Contrast"
+                value={settings.contrast ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => patch({ contrast: v })}
+              />
+
+              <label
+                className="toggle"
+                style={!settings.removeBackground ? { opacity: 0.65 } : undefined}
+                title="Requires Remove background to be enabled."
+              >
+                <input
+                  type="checkbox"
+                  checked={!!settings.shadow}
+                  onChange={(e) => patch({ shadow: e.target.checked })}
+                />
+                <span>Add soft shadow</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 4. Detail & Clarity */}
+          <div className="ws-inspector-section">
+            <div className="ws-inspector-section__title">Detail &amp; Clarity</div>
+            <div className="ws-inspector-section__body">
+              <SliderField
+                label="Sharpen"
+                value={settings.detail?.sharpen ?? 0}
+                min={0}
+                max={100}
+                onChange={(v) => patch({ detail: { ...(settings.detail || {}), sharpen: v } })}
+              />
+              <div title="Values above 70 smooth out grain but may soften fine texture.">
+                <SliderField
+                  label="Noise reduction"
+                  value={settings.detail?.denoise ?? 0}
+                  min={0}
+                  max={100}
+                  onChange={(v) => patch({ detail: { ...(settings.detail || {}), denoise: v } })}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 5. Watermark */}
+          <div className="ws-inspector-section">
+            <div className="ws-inspector-section__title">Watermark</div>
+            <div className="ws-inspector-section__body">
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={!!wm.enabled}
+                  onChange={(e) => patchWatermark({ enabled: e.target.checked })}
+                />
+                <span>Show watermark</span>
+              </label>
+
+              {wm.enabled ? (
+                <>
+                  <div className="watermark-upload">
+                    {watermarkSrc ? (
+                      <div className="watermark-preview">
+                        <img src={watermarkSrc} alt="Watermark preview" />
+                      </div>
+                    ) : (
+                      <div className="watermark-preview is-empty">No logo yet</div>
+                    )}
+                    <Button onClick={onUploadWatermark}>
+                      {wm.relativePath ? 'Replace logo…' : 'Choose logo…'}
+                    </Button>
+                  </div>
+
+                  <div className="micro-field">
+                    <span>Corner</span>
+                    <Select
+                      aria-label="Watermark corner"
+                      value={wm.corner || 'br'}
+                      onChange={(e) => patchWatermark({ corner: e.target.value })}
+                    >
+                      {WATERMARK_CORNERS.map((c) => (
+                        <option key={c.value} value={c.value}>{c.label}</option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <SliderField
+                    label="Opacity"
+                    value={Math.round((wm.opacity ?? 0.7) * 100)}
+                    min={10}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) => patchWatermark({ opacity: v / 100 })}
+                  />
+
+                  {wm.relativePath ? (
+                    <div className="ws-watermark-bridge">
+                      {templateName == null ? (
+                        <Button onClick={() => setTemplateName(`Watermark · ${new Date().toISOString().slice(0, 10)}`)}>
+                          Save to Overlay Studio…
+                        </Button>
+                      ) : (
+                        <form
+                          className="ws-watermark-bridge__form"
+                          onSubmit={(e) => { e.preventDefault(); saveWatermarkAsTemplate(); }}
+                        >
+                          <Input
+                            autoFocus
+                            aria-label="Overlay template name"
+                            value={templateName}
+                            disabled={savingTemplate}
+                            onChange={(e) => setTemplateName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setTemplateName(null); }
+                            }}
+                          />
+                          <Button type="submit" disabled={savingTemplate || !templateName.trim()}>
+                            {savingTemplate ? 'Saving…' : 'Save template'}
+                          </Button>
+                          <Button type="button" onClick={() => setTemplateName(null)} disabled={savingTemplate}>Cancel</Button>
+                        </form>
+                      )}
+                      <p className="ws-hint">
+                        Reuse this logo across products in Overlay Studio.
+                      </p>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          </div>
         </fieldset>
       </div>
 
-      {/* UI pass, 2026-10: one primary (Apply), one outlined secondary. The
-          explicit Save moved to the header beside the save status (§6,
-          docs/UI_GUIDE.md); it was a third full-width button here with a
-          left-aligned label, and the same action twice on one screen. */}
       <div className="ws-panel__actions">
-        <p className="ws-processing-recipe" aria-label="Processing recipe">{processingRecipe(settings)}</p>
-        {settings.sourceCropRect ? <p className="ws-hint">Crop area is a draft. Use Apply crop below the canvas first.</p> : null}
-        <Button
-          block
-          onClick={onApplyThis}
-          disabled={!hasImage || processing}
-          variant="primary"
-        >
-          {processing ? 'Processing…' : 'Apply to this image'}
-        </Button>
-        <Button
-          block
-          onClick={onApplyAll}
-          disabled={!hasImage || processing || totalImages < 1}
-        >
-          Apply to all {totalImages} {totalImages === 1 ? 'image' : 'images'}
-        </Button>
-        <p className="ws-hint ws-hint--center">
-          Settings save automatically. Apply processes images using this recipe.
-        </p>
+        <div className="ws-panel__btn-row">
+          <Button
+            onClick={onApplyThis}
+            disabled={!hasImage || processing}
+            variant="primary"
+            title="Apply adjustments to this image"
+          >
+            {processing ? 'Applying…' : 'Apply'}
+          </Button>
+          <Button
+            onClick={onApplyAll}
+            disabled={!hasImage || processing || totalImages < 1}
+            title={`Apply adjustments to all ${totalImages} ${totalImages === 1 ? 'image' : 'images'}`}
+          >
+            Apply all ({totalImages})
+          </Button>
+        </div>
+        {isProcessed && onRevert ? (
+          <Button
+            block
+            size="sm"
+            variant="ghost"
+            onClick={onRevert}
+            disabled={!hasImage || processing}
+            title="Discard the edited render and restore the original photo"
+          >
+            Revert to original
+          </Button>
+        ) : null}
       </div>
     </aside>
   );
 }
-
-// v0.49.17: RotateGlyph moved to CanvasView (it\'s where the rotate buttons
-// now live — alongside Crop, in the canvas tools row).
-
-/* v0.1.58: the LOCAL SliderField that used to live here is gone. It shadowed
- * the shared one from components/ui.jsx, so every slider in this panel —
- * including the watermark Opacity control — kept the old read-only number and
- * never got the typeable value box. Importing the shared component means this
- * panel cannot drift from the rest of the app again. */

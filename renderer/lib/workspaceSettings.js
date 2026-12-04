@@ -10,6 +10,8 @@ export function defaultSettings() {
     productFillPct: 85,
     removeBackground: true,
     backgroundColor: '#FFFFFF',
+    outputFormat: 'png',
+    outputQuality: 92,
     autoAdjust: false,
     brightness: 0,
     contrast: 0,
@@ -41,7 +43,7 @@ export function defaultSettings() {
     // AFTER crop, BEFORE save. All default to 0 (no change). Sharp-native
     // ops: exposure → linear(2^(exposure/100), 0); sharpen → sharpen({sigma});
     // denoise → median(size).
-    tone:   { exposure: 0 },           // -100..+100 (one stop per ±100)
+    tone:   { exposure: 0, warmth: 0, saturation: 0 }, // -100..+100 each
     detail: { sharpen: 0, denoise: 0 }, // 0..100 each
   };
 }
@@ -53,5 +55,7 @@ export function mergeSettings(stored) {
     ...base,
     ...stored,
     watermark: { ...base.watermark, ...(stored.watermark ?? {}) },
+    tone: { ...base.tone, ...(stored.tone ?? {}) },
+    detail: { ...base.detail, ...(stored.detail ?? {}) },
   };
 }

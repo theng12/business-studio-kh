@@ -41,7 +41,11 @@ function harness(options = {}) {
     '../db/productImages': { addFromSource: async (...args) => { attachments.push(args); return options.attach ? options.attach(...args) : { image: { id: 'image', filepath: 'product.png' } }; }, setMainById: (...args) => mainSets.push(args) },
     '../db': { getDataDir: () => options.dataDir || '/synthetic-data' },
     '../util/slug': { slugify: (s) => s.toLowerCase() },
-    './models': { byKey: () => ({ modelId: 'gpt-image-2', supportsSource: false }) },
+    './models': { byKey: () => ({ modelId: 'gpt-image-2', provider: 'openai', supportsSource: false }) },
+    './providers/registry': {
+      getProvider: () => ({ id: 'openai', label: 'OpenAI', generate: (...args) => stubs['./providers/openai'].generate(...args) }),
+      providerConfigFrom: (cfg) => ({ apiKey: cfg?.openaiApiKey || '', configured: Boolean(cfg?.openaiApiKey) }),
+    },
     './providers/openai': { generate: () => { const d = deferred(); calls.push(d); return d.promise; } },
     './costs': { actualForModel: () => ({ usd: 0.25 }) },
     './_fetchTimeouts': { fetchWithTimeout: async () => { throw new Error('download failed (403)'); }, TIMEOUT_DOWNLOAD: 1 },

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/index.js';
 // v0.1.22: shared with Settings — see renderer/lib/capabilities.js.
@@ -9,7 +10,8 @@ import { HOME_PAGE, RAIL_NAMED_MIN_WIDTH, SIDEBAR_COLLAPSED_KEY, SIDEBAR_PREFS_E
 import { IconHome, NavIcon } from './navIcons.jsx';
 // 0.1.128: Settings' tab list and shared tab state — one source for the page's
 // tab strip and the sidebar's Settings column.
-import { settingsTabsFor, useSettingsTab } from '../modules/Settings/settingsTabs.js';
+import { groupSettingsTabs, selectSettingsTab, settingsTabsFor, useSettingsTab } from '../modules/Settings/settingsTabs.js';
+import { LOCALES, useLocale } from '../lib/i18n.js';
 
 /**
  * v0.26.30: collapsible sidebar. When the user runs the app on a
@@ -108,6 +110,26 @@ export function Sidebar({ onSearch }) {
   // collapsed. Persisted via localStorage helpers above.
   const [collapsed, setCollapsedRaw] = useState(loadSidebarCollapsed);
   const setCollapsed = (v) => { setCollapsedRaw(v); saveSidebarCollapsed(v); };
+  const [hoverTip, setHoverTip] = useState(null);
+
+  useEffect(() => {
+    setHoverTip(null);
+  }, [collapsed, activeModule]);
+
+  function showTipFor(target) {
+    const el = target?.closest?.('[data-tip]');
+    const text = el?.getAttribute?.('data-tip');
+    if (!el || !text) {
+      setHoverTip(null);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    setHoverTip({
+      text,
+      top: Math.round(r.top + r.height / 2),
+      left: Math.round(r.right + 10),
+    });
+  }
 
   // v0.45.0: effective role. Local IPC isn't role-gated, so standalone /
   // server-host renderers are admin by definition. In client mode we trust
@@ -187,6 +209,21 @@ export function Sidebar({ onSearch }) {
   // Settings is a rail item of its own; its page column lists the tabs.
   const appMode = useAppStore((s) => s.appMode);
   const [settingsTab, selectSettingsTab] = useSettingsTab();
+  const [locale, setLocale, t] = useLocale();
+  const theme = useAppStore((s) => s.theme);
+  const setTheme = useAppStore((s) => s.setTheme);
+  const effectiveDark = theme === 'dark'
+    || (theme === 'system' && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+
+  function cycleLocale() {
+    const idx = LOCALES.findIndex((l) => l.code === locale);
+    const next = LOCALES[(idx + 1) % LOCALES.length];
+    setLocale(next.code);
+  }
+
+  function toggleTheme() {
+    setTheme(effectiveDark ? 'light' : 'dark');
+  }
   const settingsTabs = settingsTabsFor({
     isClient: appMode === 'client',
     caps,
@@ -211,24 +248,24 @@ export function Sidebar({ onSearch }) {
   function renderPage(item) {
     const active = activeModule === item.id;
     const disabled = !isModuleAvailable(item.id);
+    const tipText = disabled
+      ? lockedReason
+      : item.shortcut
+      ? `${t(item.name)} (${modKey}${item.shortcut})`
+      : t(item.name);
     return (
       <button
         key={item.id}
         type="button"
         className={`sidebar__item${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
         onClick={() => !disabled && setActiveModule(item.id)}
-        title={
-          disabled
-            ? lockedReason
-            : item.shortcut
-            ? `${item.name} (${modKey}${item.shortcut})`
-            : item.name
-        }
+        data-tip={collapsed ? tipText : undefined}
+        title={collapsed ? undefined : tipText}
         aria-current={active ? 'page' : undefined}
         disabled={disabled}
       >
         <NavIcon name={item.icon} className="sidebar__item-icon" />
-        <span>{item.name}</span>
+        <span>{t(item.name)}</span>
         {item.shortcut ? (
           <span className="sidebar__item-shortcut">{modKey}{item.shortcut}</span>
         ) : null}
@@ -240,19 +277,26 @@ export function Sidebar({ onSearch }) {
     // 0.1.128: with Settings open, the page column lists Settings' own tabs —
     // the same list and the same state the page's tab strip uses.
     if (rail && activeModule === 'settings') {
+      const grouped = groupSettingsTabs(settingsTabs);
       return (
         <div className="sidebar__section" data-module="system">
-          <div className="sidebar__section-label sidebar__module-label">Settings</div>
-          {settingsTabs.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              className={`sidebar__item${settingsTab === t.key ? ' is-active' : ''}`}
-              onClick={() => selectSettingsTab(t.key)}
-              aria-current={settingsTab === t.key ? 'page' : undefined}
-            >
-              <span>{t.label}</span>
-            </button>
+          <div className="sidebar__section-label sidebar__module-label">{t('Settings')}</div>
+          {grouped.map((grp) => (
+            <div key={grp.label} className="sidebar__group">
+              <div className="sidebar__sublabel">{t(grp.label)}</div>
+              {grp.tabs.map((tabItem) => (
+                <button
+                  key={tabItem.key}
+                  type="button"
+                  className={`sidebar__item${settingsTab === tabItem.key ? ' is-active' : ''}`}
+                  onClick={() => selectSettingsTab(tabItem.key)}
+                  data-tip={collapsed ? t(tabItem.label) : undefined}
+                  aria-current={settingsTab === tabItem.key ? 'page' : undefined}
+                >
+                  <span>{t(tabItem.label)}</span>
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       );
@@ -260,8 +304,8 @@ export function Sidebar({ onSearch }) {
     if (onHome) {
       return (
         <div className="sidebar__section">
-          <div className="sidebar__section-label">Modules</div>
-          {visibleModules(caps, hidden).map((mod) => {
+          <div className="sidebar__section-label">{t('Modules')}</div>
+          {visibleModules(caps, hidden).filter((mod) => mod.id !== 'system').map((mod) => {
             const disabled = !entryPage(mod, { caps, isAvailable: isModuleAvailable, hidden });
             return (
               <button
@@ -270,11 +314,12 @@ export function Sidebar({ onSearch }) {
                 className={`sidebar__item${disabled ? ' is-disabled' : ''}`}
                 data-module={mod.id}
                 onClick={() => !disabled && openModule(mod.id, caps)}
-                title={disabled ? lockedReason : mod.description}
+                data-tip={collapsed ? (disabled ? lockedReason : t(mod.name)) : undefined}
+                title={collapsed ? undefined : (disabled ? lockedReason : mod.description)}
                 disabled={disabled}
               >
                 <NavIcon name={mod.icon} className="sidebar__item-icon" />
-                <span>{mod.name}</span>
+                <span>{t(mod.name)}</span>
               </button>
             );
           })}
@@ -284,7 +329,7 @@ export function Sidebar({ onSearch }) {
     const sections = visibleSections(currentModule, caps, hidden);
     return (
       <div className="sidebar__section" data-module={currentModule.id}>
-        <div className="sidebar__section-label sidebar__module-label">{currentModule.name}</div>
+        <div className="sidebar__section-label sidebar__module-label">{t(currentModule.name)}</div>
         {sections.map((section, i) => {
           // 0.1.128: a labelled group folds away in the rail layout; the group
           // holding the page on screen always shows. Classic keeps the flat
@@ -343,7 +388,7 @@ export function Sidebar({ onSearch }) {
             className="sidebar__names-btn"
             onClick={toggleRailNames}
             aria-pressed={named}
-            title={named ? 'Hide module names' : viewport >= RAIL_NAMED_MIN_WIDTH ? 'Show module names' : `Show module names (needs a window at least ${RAIL_NAMED_MIN_WIDTH} px wide)`}
+            data-tip={named ? 'Hide module names' : viewport >= RAIL_NAMED_MIN_WIDTH ? 'Show module names' : `Show module names (needs ${RAIL_NAMED_MIN_WIDTH} px width)`}
             aria-label={named ? 'Hide module names' : 'Show module names'}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -361,7 +406,7 @@ export function Sidebar({ onSearch }) {
           type="button"
           className="sidebar__collapse-btn"
           onClick={() => setCollapsed(!collapsed)}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          data-tip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-pressed={collapsed}
         >
@@ -377,21 +422,38 @@ export function Sidebar({ onSearch }) {
   }
 
   function renderRail() {
+    const showRailTips = !named || collapsed;
+    const langLabel = LOCALES.find((l) => l.code === locale)?.label || 'English';
     return (
       <nav className={`rail${named ? ' is-named' : ''}`} aria-label="Modules">
         <button
           type="button"
+          className="rail__btn rail__search"
+          onClick={onSearch}
+          data-tip={showRailTips ? `Search (${modKey}K)` : undefined}
+          title={showRailTips ? undefined : `Search (${modKey}K)`}
+          aria-label={`Search (${modKey}K)`}
+        >
+          <svg className="rail__icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <circle cx="7.5" cy="7.5" r="5" stroke="currentColor" strokeWidth="1.5" />
+            <path d="m11.5 11.5 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          <span className="rail__name">Search</span>
+        </button>
+        <button
+          type="button"
           className={`rail__btn${onHome ? ' is-active' : ''}`}
           onClick={() => setActiveModule(HOME_PAGE)}
-          title={`Home — all modules (${homeKeys})`}
-          aria-label="Home — all modules"
+          data-tip={showRailTips ? `Home (${homeKeys})` : undefined}
+          title={showRailTips ? undefined : `Home — business overview (${homeKeys})`}
+          aria-label="Home — business overview"
           aria-current={onHome ? 'page' : undefined}
         >
           <IconHome className="rail__icon" />
           <span className="rail__name">Home</span>
         </button>
         <div className="rail__list">
-          {visibleModules(caps, hidden).map((mod) => {
+          {visibleModules(caps, hidden).filter((mod) => mod.id !== 'system').map((mod) => {
             const disabled = !entryPage(mod, { caps, isAvailable: isModuleAvailable, hidden });
             const active = currentModule?.id === mod.id && activeModule !== 'settings';
             return (
@@ -401,30 +463,103 @@ export function Sidebar({ onSearch }) {
                 data-module={mod.id}
                 className={`rail__btn${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
                 onClick={() => openRailModule(mod)}
-                title={disabled ? lockedReason : mod.name}
+                data-tip={showRailTips ? (disabled ? lockedReason : t(mod.name)) : undefined}
+                title={showRailTips ? undefined : (disabled ? lockedReason : mod.name)}
                 aria-label={mod.name}
                 aria-current={active ? 'page' : undefined}
                 disabled={disabled}
               >
                 <NavIcon name={mod.icon} className="rail__icon" />
-                <span className="rail__name">{mod.name}</span>
+                <span className="rail__name">{t(mod.name)}</span>
               </button>
             );
           })}
         </div>
-        {/* 0.1.128: Settings is part of the rail, set apart at the bottom. */}
+        {/* 0.1.128: Settings is part of the rail, set apart at the bottom,
+            with one-click Light/Dark theme and Language flag toggles directly above it. */}
         <div className="rail__footer">
+          <button
+            type="button"
+            className="rail__btn"
+            onClick={toggleTheme}
+            data-tip={showRailTips ? (effectiveDark ? 'Switch to Light mode' : 'Switch to Dark mode') : undefined}
+            aria-label={effectiveDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
+          >
+            {effectiveDark ? (
+              <svg className="rail__icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <circle cx="9" cy="9" r="3.4" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M9 2v1.6M9 14.4V16M2 9h1.6M14.4 9H16M4.1 4.1l1.1 1.1M12.8 12.8l1.1 1.1M13.9 4.1l-1.1 1.1M5.2 12.8l-1.1 1.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg className="rail__icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M14.4 10.6A5.8 5.8 0 0 1 7.4 3.6a5.8 5.8 0 1 0 7 7z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              </svg>
+            )}
+            <span className="rail__name">{effectiveDark ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="rail__btn"
+            onClick={cycleLocale}
+            data-tip={showRailTips ? `Language: ${langLabel} (click to switch)` : undefined}
+            aria-label={`Language: ${langLabel}`}
+          >
+            <LocaleFlag code={locale} className="rail__icon" />
+            <span className="rail__name">{langLabel}</span>
+          </button>
+
           <button
             type="button"
             className={`rail__btn${activeModule === 'settings' ? ' is-active' : ''}`}
             onClick={() => setActiveModule('settings')}
-            title="Settings"
-            aria-label="Settings"
+            data-tip={showRailTips ? t('Settings') : undefined}
+            aria-label={t('Settings')}
             aria-current={activeModule === 'settings' ? 'page' : undefined}
           >
             <NavIcon name="settings" className="rail__icon" />
-            <span className="rail__name">Settings</span>
+            <span className="rail__name">{t('Settings')}</span>
           </button>
+
+          <div
+            className="rail__meta"
+            role="status"
+            aria-live="polite"
+            title={update.state === 'failed' ? (update.reason || 'Unknown error') : updateLine}
+          >
+            <button
+              type="button"
+              className="rail__version-btn"
+              onClick={openWhatsNew}
+              aria-label={`Business Studio KH ${version || 'version unknown'} — What's new`}
+              data-tip={`Business Studio KH v${version || '?'} · ${updateLine} — What's new`}
+            >
+              <span className="rail__version-text">v{version || '?'}</span>
+              {whatsNewUnseen ? <i className="sidebar__new-dot" aria-hidden="true" /> : null}
+            </button>
+            <div className="rail__meta-actions">
+              <button
+                type="button"
+                className="rail__mini-btn"
+                onClick={checkUpdates}
+                disabled={update.state === 'checking'}
+                data-tip={`Check for updates (${updateLine})`}
+                aria-label="Check for updates"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.8" /><path d="M13.4 2.4v2.9h-2.9" /></svg>
+              </button>
+              <button
+                type="button"
+                className={`rail__mini-btn${update.state === 'available' ? ' is-update-available' : ''}`}
+                onClick={update.state === 'available' ? openUpdater : checkUpdates}
+                disabled={update.state === 'checking'}
+                data-tip={update.state === 'available' ? `Update to ${update.version}` : 'Updates — click to check'}
+                aria-label={update.state === 'available' ? `Update to ${update.version}` : 'Update app'}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6v6.2M5.2 6.2 8 9l2.8-2.8M2.8 11.4v1.6h10.4v-1.6" /></svg>
+              </button>
+            </div>
+          </div>
         </div>
       </nav>
     );
@@ -432,7 +567,14 @@ export function Sidebar({ onSearch }) {
 
   return (
     <>
-      <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}${rail ? ' sidebar--rail' : ''}${named ? ' sidebar--rail-named' : ''}`}>
+      <aside
+        className={`sidebar${collapsed ? ' is-collapsed' : ''}${rail ? ' sidebar--rail' : ''}${named ? ' sidebar--rail-named' : ''}`}
+        onMouseOver={(e) => showTipFor(e.target)}
+        onMouseLeave={() => setHoverTip(null)}
+        onFocus={(e) => showTipFor(e.target)}
+        onBlur={() => setHoverTip(null)}
+        onClick={() => setHoverTip(null)}
+      >
         {/* 0.1.128: in the rail layout the brand, the app name, the company
             dropdown and the collapse control sit in one header block that
             spans the rail and the page column together. Classic keeps them
@@ -440,32 +582,37 @@ export function Sidebar({ onSearch }) {
         {rail ? (
           <div className="sidebar__header">
             {renderBrand()}
-            <CompanySwitcher />
+            <CompanySwitcher collapsed={collapsed} />
           </div>
         ) : null}
         {rail ? renderRail() : null}
         <div className="sidebar__panel">
         {rail ? null : renderBrand()}
-        {rail ? null : <CompanySwitcher />}
-        <button type="button" className="sidebar__item sidebar__search"
-          onClick={onSearch} title={`Search (${modKey}K)`} aria-label={`Search (${modKey}K)`}>
-          <svg className="sidebar__item-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-            <circle cx="7.5" cy="7.5" r="5" stroke="currentColor" strokeWidth="1.5" />
-            <path d="m11.5 11.5 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          <span>Search</span><span className="sidebar__item-shortcut">{modKey}K</span>
-        </button>
+        {rail ? null : <CompanySwitcher collapsed={collapsed} />}
+        {rail ? null : (
+          <>
+            <button type="button" className="sidebar__item sidebar__search"
+              onClick={onSearch} data-tip={collapsed ? `Search (${modKey}K)` : undefined} title={collapsed ? undefined : `Search (${modKey}K)`} aria-label={`Search (${modKey}K)`}>
+              <svg className="sidebar__item-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <circle cx="7.5" cy="7.5" r="5" stroke="currentColor" strokeWidth="1.5" />
+                <path d="m11.5 11.5 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+              <span>Search</span><span className="sidebar__item-shortcut">{modKey}K</span>
+            </button>
 
-        <button
-          type="button"
-          className={`sidebar__item sidebar__home${onHome ? ' is-active' : ''}`}
-          onClick={() => setActiveModule(HOME_PAGE)}
-          title={`Home — all modules (${homeKeys})`}
-          aria-current={onHome ? 'page' : undefined}
-        >
-          <IconHome className="sidebar__item-icon" />
-          <span>Home</span><span className="sidebar__item-shortcut">{homeKeys}</span>
-        </button>
+            <button
+              type="button"
+              className={`sidebar__item sidebar__home${onHome ? ' is-active' : ''}`}
+              onClick={() => setActiveModule(HOME_PAGE)}
+              data-tip={collapsed ? `Home (${homeKeys})` : undefined}
+              title={collapsed ? undefined : `Home — all modules (${homeKeys})`}
+              aria-current={onHome ? 'page' : undefined}
+            >
+              <IconHome className="sidebar__item-icon" />
+              <span>Home</span><span className="sidebar__item-shortcut">{homeKeys}</span>
+            </button>
+          </>
+        )}
 
         <nav ref={navRef} className={`sidebar__nav${navHasMore ? ' sidebar__nav--more' : ''}`} aria-label={onHome ? 'Modules' : `${currentModule.name} pages`}>
           {renderModuleNav()}
@@ -482,9 +629,10 @@ export function Sidebar({ onSearch }) {
           </nav>
         ) : null}
 
+        {!rail ? (
         <div className="sidebar__footer">
-          {/* 0.1.128: Support moved into Settings → Support (§4); the footer
-              keeps the version + update line. */}
+          {/* Classic layout keeps version + update controls at the bottom of the single column;
+              in Rail layout they live directly below Settings inside .rail__footer. */}
           <div className="sidebar__update-group">
             <div className="sidebar__update-controls">
               <button type="button" className="sidebar__version-pill" onClick={openWhatsNew}
@@ -507,15 +655,66 @@ export function Sidebar({ onSearch }) {
             </div>
           </div>
         </div>
+        ) : null}
         </div>{/* /.sidebar__panel */}
       </aside>
 
       <WhatsNewModal open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
+
+      {hoverTip ? createPortal(
+        <div className="sidebar-tooltip" role="tooltip" style={{ top: hoverTip.top, left: hoverTip.left }}>
+          {hoverTip.text}
+        </div>,
+        document.body,
+      ) : null}
     </>
   );
 }
 
-function CompanySwitcher() {
+function LocaleFlag({ code, className }) {
+  if (code === 'km') {
+    // Cambodia flag (blue-red-blue horizontal bands with simplified white Angkor silhouette)
+    return (
+      <svg className={className} width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <rect x="1.5" y="3.5" width="15" height="11" rx="2" fill="#032EA1" />
+        <rect x="1.5" y="6.2" width="15" height="5.6" fill="#E00025" />
+        <path d="M6.3 10.6h5.4v-.9h-.8V8.4l-.8-.8-.5.5V7.1L9 6.6l-.6.5v1l-.5-.5-.8.8v1.3h-.8z" fill="#FFFFFF" />
+      </svg>
+    );
+  }
+  if (code === 'zh') {
+    // China flag (red with gold stars)
+    return (
+      <svg className={className} width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <rect x="1.5" y="3.5" width="15" height="11" rx="2" fill="#DE2910" />
+        <circle cx="5.2" cy="6.8" r="1.4" fill="#FFDE00" />
+        <circle cx="7.9" cy="5.4" r="0.55" fill="#FFDE00" />
+        <circle cx="8.7" cy="6.5" r="0.55" fill="#FFDE00" />
+        <circle cx="8.5" cy="7.9" r="0.55" fill="#FFDE00" />
+        <circle cx="7.5" cy="8.8" r="0.55" fill="#FFDE00" />
+      </svg>
+    );
+  }
+  // English (clean UK Union Jack geometric SVG)
+  return (
+    <svg className={className} width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <rect x="1.5" y="3.5" width="15" height="11" rx="2" fill="#012169" />
+      <path d="M1.5 3.5l15 11M16.5 3.5l-15 11" stroke="#FFFFFF" strokeWidth="2.1" />
+      <path d="M1.5 3.5l15 11M16.5 3.5l-15 11" stroke="#C8102E" strokeWidth="1" />
+      <path d="M9 3.5v11M1.5 9h15" stroke="#FFFFFF" strokeWidth="3" />
+      <path d="M9 3.5v11M1.5 9h15" stroke="#C8102E" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+function companyInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '—';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function CompanySwitcher({ collapsed = false }) {
   const companies = useAppStore((s) => s.companies);
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const setActiveCompany = useAppStore((s) => s.setActiveCompany);
@@ -546,7 +745,8 @@ function CompanySwitcher() {
 
   function handleNew() {
     setOpen(false);
-    setActiveModule('company');
+    selectSettingsTab('companies');
+    setActiveModule('settings');
   }
 
   return (
@@ -557,19 +757,24 @@ function CompanySwitcher() {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
+        data-tip={collapsed && !open ? (active ? `${active.name} — Switch company` : 'Select company') : undefined}
+        title={collapsed ? undefined : (active ? `${active.name} — Switch company` : 'Select company')}
       >
         {active ? (
           <>
             <span
               className="company-switcher__swatch"
               style={{ background: active.color || '#1c1c1f' }}
-            />
+            >{companyInitials(active.name)}</span>
             <span className="company-switcher__name">{active.name}</span>
           </>
         ) : (
-          <span className="company-switcher__name company-switcher__name--empty">
-            No company yet
-          </span>
+          <>
+            <span className="company-switcher__swatch company-switcher__swatch--empty">?</span>
+            <span className="company-switcher__name company-switcher__name--empty">
+              No company yet
+            </span>
+          </>
         )}
         <svg className="company-switcher__chevron" width="10" height="6" viewBox="0 0 10 6">
           <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -578,6 +783,7 @@ function CompanySwitcher() {
 
       {open ? (
         <div className="company-switcher__menu" role="listbox">
+          <div className="company-switcher__header">Companies</div>
           {companies.length === 0 ? (
             <div className="company-switcher__empty">No companies yet.</div>
           ) : (
@@ -590,7 +796,9 @@ function CompanySwitcher() {
                 role="option"
                 aria-selected={c.id === activeCompanyId}
               >
-                <span className="company-switcher__swatch" style={{ background: c.color || '#1c1c1f' }} />
+                <span className="company-switcher__swatch" style={{ background: c.color || '#1c1c1f' }}>
+                  {companyInitials(c.name)}
+                </span>
                 <span className="company-switcher__option-name">{c.name}</span>
                 {c.id === activeCompanyId ? <IconCheck className="company-switcher__check" /> : null}
               </button>

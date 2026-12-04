@@ -9,6 +9,10 @@ import { BulkSourcePanel } from './BulkSourcePanel.jsx';
 import { BulkGallery } from './BulkGallery.jsx';
 import { PromptLibraryModal } from './PromptLibraryModal.jsx';
 import { ProductCombobox } from './ProductCombobox.jsx';
+import { selectSettingsTab } from '../Settings/settingsTabs.js';
+import { AiModelPicker, formatRatioLabel, formatPerImageCost } from '../../components/AiModelPicker.jsx';
+import { AiProviderIcon } from '../../components/AiProviderIcon.jsx';
+import { PROMPT_LIBRARY, loadPresetPrefs, matchPresetForPrompt } from '../../lib/promptLibrary.js';
 
 const MODE_STORAGE_KEY = 'AIStudio.mode';
 const BULK_EXPORT_DIR_STORAGE_KEY = 'AIStudio.bulkExportDir';
@@ -35,6 +39,14 @@ const STATUS_TONE = {
 };
 
 const VARIABLE_TOKENS = ['{sku}', '{name}', '{brand}', '{color}', '{category}', '{description}'];
+
+const QUICK_MODIFIERS = [
+  { label: '+ Pure white bg', text: 'pure white seamless studio background' },
+  { label: '+ Soft shadow', text: 'subtle natural contact shadow underneath' },
+  { label: '+ Keep label sharp', text: 'keep all logos, text, and product details sharp and unchanged' },
+  { label: '+ Studio daylight', text: 'soft diffused studio daylight, true-to-life colors' },
+  { label: '+ Modern showroom', text: 'tasteful modern architectural showroom setting' },
+];
 
 function fillTemplate(body, ctx) {
   if (!body) return '';
@@ -88,6 +100,10 @@ export function AIStudio() {
   // into Image Workspace for the selected product — mirrors the Library's
   // table row "Process →" action so users don't have to navigate back.
   const openProductInWorkspace = useAppStore((s) => s.openProductInWorkspace);
+  const openLibraryProduct = useAppStore((s) => s.openLibraryProduct);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
+
+  const [providersInfo, setProvidersInfo] = useState(null);
 
   const [sourceImages, setSourceImages] = useState([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -100,6 +116,11 @@ export function AIStudio() {
   // tokens in the cost estimate (see main/ai/pricing.js).
   const [sourceDims, setSourceDims] = useState(null);
   const [previewingPath, setPreviewingPath] = useState(null);
+  const [previewItem, setPreviewItem] = useState(null); // { entry, initialMode }
+  const [presetPrefs, setPresetPrefs] = useState(() => loadPresetPrefs(activeCompanyId));
+  useEffect(() => {
+    setPresetPrefs(loadPresetPrefs(activeCompanyId));
+  }, [activeCompanyId]);
   const [queuePage, setQueuePage] = useState(0);
 
   // v0.11.0: bulk mode. `mode` toggles between the existing per-product
@@ -108,6 +129,7 @@ export function AIStudio() {
   // `bulkRefreshKey` bumps after a successful enqueue so BulkGallery
   // re-fetches once the runner finishes the new tasks.
   const [mode, setMode] = useState(loadMode);
+  const [stageTab, setStageTab] = useState('gallery'); // 'gallery' | 'queue'
   const [bulkFiles, setBulkFiles] = useState([]);
   const [bulkRefreshKey, setBulkRefreshKey] = useState(0);
   // v0.11.5: optional external export folder. When set, the runner copies
@@ -142,6 +164,11 @@ export function AIStudio() {
     if (products.length === 0) useAppStore.getState().refreshAllProducts();
     refreshAiTasks();
     refreshAiPrompts();
+    if (window.api?.ai?.listProviders) {
+      window.api.ai.listProviders()
+        .then((list) => setProvidersInfo(Array.isArray(list) ? list : []))
+        .catch(() => {});
+    }
     // v0.26.41 (audit pass): `[]` is intentional. We want a single
     // mount-time kickoff of the AI page's data. The conditional
     // `models.length === 0` guards inside the effect mean adding
@@ -188,7 +215,8 @@ export function AIStudio() {
   const noCompanySelected = !activeCompanyId;
 
   const selectedModel = models.find((m) => m.key === selectedModelKey) ?? models[0];
-  const requiresSource = selectedModel?.supportsSource;
+  const supportsSource = Boolean(selectedModel?.supportsSource);
+  const usingSource = supportsSource && Boolean(sourceImagePath);
   const sourceImg = sourceImages.find((i) => i.filepath === sourceImagePath);
   // Memoize a products-by-id Map so the queue row loop below doesn't do
   // products.find() (O(N) per row → O(N×M) per render — really bites at
@@ -263,14 +291,14 @@ export function AIStudio() {
    * is the cheapest way to learn its real size without a main-process read;
    * the estimate turns that into image input tokens. */
   useEffect(() => {
-    if (!requiresSource || !sourceImagePath) { setSourceDims(null); return undefined; }
+    if (!usingSource) { setSourceDims(null); return undefined; }
     let cancelled = false;
     const img = new Image();
     img.onload = () => { if (!cancelled) setSourceDims({ width: img.naturalWidth, height: img.naturalHeight }); };
     img.onerror = () => { if (!cancelled) setSourceDims(null); };
     img.src = appImageSrc(sourceImagePath, sourceImg?.contentHash);
     return () => { cancelled = true; img.onload = null; img.onerror = null; };
-  }, [requiresSource, sourceImagePath, sourceImg?.contentHash]);
+  }, [usingSource, sourceImagePath, sourceImg?.contentHash]);
 
   /* Pre-flight cost estimate — text input + image input + image output
    * tokens, priced with OpenAI's published rates (main/ai/pricing.js). The
@@ -284,15 +312,15 @@ export function AIStudio() {
         quality: aiOptions.quality,
         size: aiOptions.size,
         prompt: filledPrompt,
-        sourceWidth: requiresSource ? sourceDims?.width : undefined,
-        sourceHeight: requiresSource ? sourceDims?.height : undefined,
+        sourceWidth: usingSource ? sourceDims?.width : undefined,
+        sourceHeight: usingSource ? sourceDims?.height : undefined,
       })
       .then((est) => { if (!cancelled) setCostEstimate(est); })
       .catch(() => { if (!cancelled) setCostEstimate(null); });
     return () => { cancelled = true; };
   }, [
     selectedModelKey, aiOptions.numImages, aiOptions.nVariants, aiOptions.quality,
-    aiOptions.size, filledPrompt, requiresSource, sourceDims,
+    aiOptions.size, filledPrompt, usingSource, sourceDims,
   ]);
 
   function handleApplyTemplate(tpl) {
@@ -304,8 +332,6 @@ export function AIStudio() {
     if (!filledPrompt) { addToast('Prompt is empty', 'error'); return; }
     if (mode === 'bulk') {
       if (bulkFiles.length === 0) { addToast('Pick at least one image first', 'error'); return; }
-    } else if (requiresSource && !sourceImagePath) {
-      addToast('Pick a source image', 'error'); return;
     }
     setConfirmOpen(true);
   }
@@ -316,7 +342,7 @@ export function AIStudio() {
       const opts = { ...aiOptions };
       // Attach the source image's pixel size so the stored cost estimate
       // prices image input tokens (the runner re-reads the file anyway).
-      if (requiresSource && sourceDims) {
+      if (usingSource && sourceDims) {
         opts.sourceWidth = sourceDims.width;
         opts.sourceHeight = sourceDims.height;
       }
@@ -349,7 +375,7 @@ export function AIStudio() {
         const count = opts.numImages ?? opts.nVariants ?? 1;
         await queueAiTask({
           productId: sourceProductId,
-          sourceImagePath: requiresSource ? sourceImagePath : null,
+          sourceImagePath: usingSource ? sourceImagePath : null,
           provider: selectedModel.provider,
           model: selectedModel.key,
           prompt: filledPrompt,
@@ -468,6 +494,71 @@ export function AIStudio() {
 
   const queueLen = tasks.filter((t) => t.status === 'queued' || t.status === 'running').length;
 
+  const enabledPresets = useMemo(() => {
+    const disabledCustom = new Set(presetPrefs?.disabledCustomIds || []);
+    const enabledBuiltin = new Set(presetPrefs?.enabledBuiltinIds || []);
+    const enabledCustom = (prompts || [])
+      .filter((p) => !disabledCustom.has(p.id))
+      .map((p) => ({
+        id: p.id,
+        source: 'custom',
+        name: p.name,
+        body: p.body,
+        swatch: null,
+        raw: p,
+      }));
+    const enabledBuiltins = PROMPT_LIBRARY
+      .filter((b) => enabledBuiltin.has(b.id))
+      .map((b) => ({
+        id: b.id,
+        source: 'builtin',
+        name: b.label,
+        body: b.body,
+        swatch: b.swatch,
+        effect: b.effect,
+        raw: b,
+      }));
+    return [...enabledCustom, ...enabledBuiltins];
+  }, [prompts, presetPrefs]);
+
+  const recentProducts = useMemo(() => {
+    const out = [];
+    const byPid = new Map();
+    for (const t of (tasks || [])) {
+      if (!t?.productId) continue;
+      const p = productsById.get(t.productId);
+      if (!p) continue;
+      let entry = byPid.get(p.id);
+      if (!entry) {
+        if (out.length >= 6) continue;
+        entry = { product: p, runCount: 0, lastStatus: t.status };
+        byPid.set(p.id, entry);
+        out.push(entry);
+      }
+      entry.runCount += 1;
+    }
+    return out;
+  }, [tasks, productsById]);
+
+  const quickStartProducts = useMemo(() => {
+    if (recentProducts.length > 0) return recentProducts;
+    return (products || [])
+      .filter((p) => p?.mainImagePath && (p.imageCount ?? 0) > 0)
+      .slice(0, 6)
+      .map((p) => ({ product: p, runCount: 0, lastStatus: null }));
+  }, [recentProducts, products]);
+
+  function appendModifier(snippet) {
+    const cur = String(promptText || '').trim();
+    if (!cur) {
+      setAiPrompt(snippet);
+      return;
+    }
+    if (cur.toLowerCase().includes(snippet.toLowerCase())) return;
+    const sep = cur.endsWith(',') || cur.endsWith('.') ? ' ' : ', ';
+    setAiPrompt(`${cur}${sep}${snippet}`);
+  }
+
   // Queue pagination — newest first (the store already returns tasks in DESC order).
   const queuePager = useMemo(
     () => paginate(tasks.length, queuePage, queuePageSize),
@@ -490,9 +581,10 @@ export function AIStudio() {
     <div className="page page--ai">
       <PageHeader
         title="AI Studio"
+        backTo={sourceProductId ? { module: 'library', label: 'Product Library' } : undefined}
         subtitle={mode === 'bulk'
           ? 'Bulk mode — pick a folder or drop images to run them through any model.'
-          : 'Edit product photos or generate new images with OpenAI.'}
+          : 'Edit product photos or generate new images across connected AI providers.'}
         actions={
           <>
             <div className="segments" role="tablist" aria-label="AI Studio mode">
@@ -517,564 +609,818 @@ export function AIStudio() {
         }
       />
 
-      <p className="ai-retention-note">
-        Results appear in the gallery after they are saved. <strong>Repair</strong>
-        {' '}and <strong>Queue fresh</strong> submit a new paid generation. Cancel
-        stops accepting further results; it cannot undo provider charges or earlier saves.
-      </p>
+      {Array.isArray(providersInfo) && providersInfo.every((p) => !p.configured) ? (
+        <div
+          role="note"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: 12,
+            borderRadius: 8,
+            background: 'var(--c-surface)',
+            border: '1px solid var(--c-border)',
+          }}
+        >
+          <span style={{ fontSize: 13 }}>
+            <strong>No AI provider connected yet</strong> — add a Google Gemini, OpenAI, Together AI, fal.ai, or custom API key to generate images.
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              selectSettingsTab('studio', 'ai');
+              setActiveModule('settings');
+            }}
+          >
+            Open AI Settings →
+          </Button>
+        </div>
+      ) : null}
 
-      <div className="ai-layout">
-        {/* ─── Source picker ─── */}
-        {mode === 'bulk' ? (
-          <section className="ai-card">
-            <h2 className="section-title">1. Source</h2>
-            <BulkSourcePanel
-              files={bulkFiles}
-              onFilesChange={setBulkFiles}
-              onError={(msg) => addToast(msg, 'error')}
-              exportDir={bulkExportDir}
-              isClient={isClientMode}
-              onExportDirChange={setBulkExportDir}
-            />
-          </section>
-        ) : (
-        <section className="ai-card">
-          <div className="section-head">
-            <h2 className="section-title">1. Source</h2>
-            {sourceProductId ? (
-              <div className="section-head__actions">
-                <Button
-                  size="sm"
-                  onClick={() => openProductInWorkspace(sourceProductId)}
-                  title="Open this product in the Image Workspace (crop, watermark, bg removal, etc.)"
-                >Open in Workspace</Button>
+      <div className="ai-studio-split">
+        {/* ─── LEFT PANE: Compact Composer ─── */}
+        <aside className="ai-composer">
+          <div className="ai-composer__body">
+            {/* 1. Source */}
+            {mode === 'bulk' ? (
+              <div className="ai-composer__section">
+                <div className="ai-composer__head">
+                  <span className="ai-composer__title">1. Source images</span>
+                </div>
+                <BulkSourcePanel
+                  files={bulkFiles}
+                  onFilesChange={setBulkFiles}
+                  onError={(msg) => addToast(msg, 'error')}
+                  exportDir={bulkExportDir}
+                  isClient={isClientMode}
+                  onExportDirChange={setBulkExportDir}
+                />
               </div>
-            ) : null}
-          </div>
-          <Field label="Product" hint="Generated images attach to this product's gallery.">
-            {({ id }) => (
-              <ProductCombobox
-                id={id}
-                products={products}
-                value={sourceProductId}
-                onChange={setAiSourceProduct}
-              />
-            )}
-          </Field>
-
-          {sourceProductId ? (
-            <>
-              <div className="ai-source-thumbs">
-                {sourceImages.length === 0 ? (
-                  <p className="muted">This product has no images yet. Add some in the Product Library or use a text-to-image model.</p>
-                ) : (
-                  sourceImages.map((img) => {
-                    const src = appImageSrc(img.filepath, img.contentHash);
-                    const active = sourceImagePath === img.filepath;
-                    return (
-                      <button
-                        key={img.filepath}
-                        type="button"
-                        className={`ai-thumb${active ? ' is-active' : ''}`}
-                        onClick={() => setAiSourceImage(img.filepath)}
-                        title={img.filename}
-                      >
-                        <img src={src} alt="" loading="lazy" />
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Large preview of the currently-selected source image. Click to
-                  open the lightbox (shared with gallery previews) for a full-res look. */}
-              {sourceImagePath ? (
-                <button
-                  type="button"
-                  className="ai-source-preview"
-                  onClick={() => setPreviewingPath(sourceImagePath)}
-                  title="Click for full-size preview"
-                >
-                  <img
-                    src={appImageSrc(sourceImagePath, sourceImg?.contentHash)}
-                    alt="Source preview"
-                  />
-                  <span className="ai-source-preview__hint">
-                    {sourceImages.find((i) => i.filepath === sourceImagePath)?.filename ?? 'Selected source'}
-                    <span className="ai-source-preview__expand" aria-hidden>⤢ Click to zoom</span>
-                  </span>
-                </button>
-              ) : sourceImages.length > 0 ? (
-                <p className="muted ai-source-preview__pick">Pick a thumbnail above to preview the source.</p>
-              ) : null}
-            </>
-          ) : null}
-        </section>
-        )}
-
-        {/* ─── Prompt builder ─── */}
-        <section className="ai-card">
-          <h2 className="section-title">2. Prompt</h2>
-
-          <div className="ai-prompt-templates">
-            <div className="section-head ai-prompt-templates__head">
-              <h3 className="section-title">Templates</h3>
-              <div className="section-head__actions">
-                <Button variant="ghost" size="sm" onClick={() => setPromptLibraryOpen(true)}>Browse library</Button>
-                <Button variant="ghost" size="sm" onClick={openNewPrompt}>+ New template</Button>
-              </div>
-            </div>
-            {prompts.length === 0 ? (
-              <p className="muted setting-row__inline-empty">No templates yet. Save your favorite prompts as templates and pick them with one click.</p>
             ) : (
-              <ul className="ai-templates">
-                {prompts.map((p) => (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      className="ai-template-row"
-                      onClick={() => handleApplyTemplate(p)}
-                      title={p.body}
-                    >
-                      <span className="ai-template-row__name">{p.name}</span>
-                      <span className="ai-template-row__preview">{p.body.slice(0, 80)}{p.body.length > 80 ? '…' : ''}</span>
-                    </button>
-                    <Button variant="ghost" size="sm" onClick={() => openEditPrompt(p)}>Edit</Button>
-                    <Button variant="ghost" size="sm" aria-label={`Delete template ${p.name}`} title="Delete template" onClick={() => handleDeletePrompt(p.id)}>×</Button>
-                  </li>
-                ))}
-              </ul>
+              <div className="ai-composer__section">
+                <div className="ai-composer__head">
+                  <span className="ai-composer__title">1. Source product</span>
+                  {sourceProductId ? (
+                    <div className="ai-composer__head-actions">
+                      <Button
+                        size="sm"
+                        onClick={() => openLibraryProduct(sourceProductId)}
+                        title="Open this product record in Product Library"
+                      >Edit</Button>
+                      <Button
+                        size="sm"
+                        onClick={() => openProductInWorkspace(sourceProductId)}
+                        title="Open this product in Image Workspace (crop, watermark, bg removal)"
+                      >Workspace</Button>
+                    </div>
+                  ) : null}
+                </div>
+                <ProductCombobox
+                  products={products}
+                  value={sourceProductId}
+                  onChange={setAiSourceProduct}
+                  ariaLabel="Source product"
+                />
+                {!sourceProductId && recentProducts.length > 0 ? (
+                  <div className="ai-recent-pills" aria-label="Recent products">
+                    <span className="ai-recent-pills__label muted">Recent</span>
+                    {recentProducts.slice(0, 5).map(({ product: p }) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="ai-recent-pill"
+                        onClick={() => setAiSourceProduct(p.id)}
+                        title={p.name ? `${p.sku} · ${p.name}` : p.sku}
+                      >
+                        {p.sku}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {sourceProductId ? (
+                  sourceImages.length === 0 ? (
+                    <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                      No photos on this product yet — generating will create a fresh image from text.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="ai-source-thumbs">
+                        {sourceImages.map((img) => {
+                          const src = appImageSrc(img.filepath, img.contentHash);
+                          const active = sourceImagePath === img.filepath;
+                          return (
+                            <button
+                              key={img.filepath}
+                              type="button"
+                              className={`ai-thumb${active ? ' is-active' : ''}`}
+                              onClick={() => setAiSourceImage(active ? null : img.filepath)}
+                              title={active ? `Unselect ${img.filename} (switch to text-to-image)` : `Use ${img.filename} as reference`}
+                            >
+                              <img src={src} alt="" loading="lazy" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="ai-composer__hint-row">
+                        <span className="muted ai-selected-ref" style={{ fontSize: 11.5 }}>
+                          {sourceImagePath
+                            ? `Reference: ${sourceImg?.filename ?? 'Selected photo'}`
+                            : 'Click a photo to edit it, or leave empty for text-to-image'}
+                        </span>
+                        {sourceImagePath ? (
+                          <button
+                            type="button"
+                            className="ai-link-btn"
+                            onClick={() => setAiSourceImage(null)}
+                          >Clear</button>
+                        ) : null}
+                      </div>
+                    </>
+                  )
+                ) : null}
+              </div>
             )}
-          </div>
 
-          <Field label="Prompt" hint="Use placeholders like {sku}, {name}, {color}, {brand}, {category} — they'll be filled from the selected product.">
-            {({ id }) => (
+            {/* 2. Prompt & Compact Preset Pills */}
+            <div className="ai-composer__section ai-composer__section--prompt">
+              <div className="ai-composer__head">
+                <span className="ai-composer__title">2. Prompt</span>
+                <div className="ai-composer__head-actions">
+                  <Button size="sm" onClick={() => setPromptLibraryOpen(true)}>
+                    Library ({enabledPresets.length})
+                  </Button>
+                  <Button size="sm" onClick={openNewPrompt}>+ Preset</Button>
+                </div>
+              </div>
+
+              {(() => {
+                const activeMatch = matchPresetForPrompt(promptText, prompts, productCtx);
+
+                return enabledPresets.length > 0 ? (
+                  <div className="ai-preset-chips" role="list" aria-label="Prompt presets">
+                    {enabledPresets.map((p) => {
+                      const isActive = activeMatch && activeMatch.id === p.id && activeMatch.source === p.source;
+                      return (
+                        <div key={`${p.source}:${p.id}`} className={`ai-preset-chip${isActive ? ' is-active' : ''}`} role="listitem">
+                          <button
+                            type="button"
+                            className="ai-preset-chip__btn"
+                            onClick={() => handleApplyTemplate({ name: p.name, body: p.body })}
+                            title={`${p.effect ? `${p.effect} — ` : ''}${p.body}`}
+                          >
+                            {p.swatch ? (
+                              <span className="ai-preset-chip__dot" style={{ background: p.swatch }} aria-hidden="true" />
+                            ) : null}
+                            <span>{p.name}</span>
+                          </button>
+                          {p.source === 'custom' ? (
+                            <span className="ai-preset-chip__actions">
+                              <button
+                                type="button"
+                                className="ai-preset-chip__icon"
+                                onClick={() => openEditPrompt(p.raw)}
+                                title={`Edit "${p.name}"`}
+                                aria-label={`Edit preset ${p.name}`}
+                              >✎</button>
+                              <button
+                                type="button"
+                                className="ai-preset-chip__icon ai-preset-chip__icon--danger"
+                                onClick={() => handleDeletePrompt(p.id)}
+                                title={`Delete "${p.name}"`}
+                                aria-label={`Delete preset ${p.name}`}
+                              >×</button>
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    No quick presets enabled — click Library above to enable or create one.
+                  </span>
+                );
+              })()}
+
+              <div className="ai-prompt-subhead">
+                <span className="muted" style={{ fontSize: 11.5 }}>Instructions</span>
+                {promptText.trim() ? (
+                  <button
+                    type="button"
+                    className="ai-link-btn"
+                    onClick={() => setAiPrompt('')}
+                  >Clear prompt</button>
+                ) : null}
+              </div>
+
               <Textarea
-                id={id}
-                rows={4}
+                className="ai-prompt-textarea"
+                rows={5}
                 value={promptText}
                 onChange={(e) => setAiPrompt(e.target.value)}
                 placeholder="Studio photo of the product on a clean white background, soft daylight, no shadows…"
+                aria-label="Prompt"
               />
-            )}
-          </Field>
 
-          {sourceProduct && /\{(sku|name|brand|color|category|description)\}/i.test(promptText) ? (
-            <div className="ai-prompt-preview">
-              <span className="section-hint">After filling</span>
-              <div className="ai-prompt-preview__body">{filledPrompt}</div>
-            </div>
-          ) : null}
+              {sourceProduct && /\{(sku|name|brand|color|category|description)\}/i.test(promptText) ? (
+                <div className="ai-prompt-preview">
+                  <span className="section-hint">After filling</span>
+                  <div className="ai-prompt-preview__body">{filledPrompt}</div>
+                </div>
+              ) : null}
 
-          <div className="ai-token-row">
-            {VARIABLE_TOKENS.map((tok) => (
-              <button
-                key={tok}
-                type="button"
-                className="token-chip"
-                onClick={() => setAiPrompt(promptText ? `${promptText} ${tok}` : tok)}
-              >{tok}</button>
-            ))}
-          </div>
-        </section>
-
-        {/* ─── Model + options ─── */}
-        <section className="ai-card">
-          <h2 className="section-title">3. Model</h2>
-          <Field label="Model">
-            {({ id }) => (
-              <Select id={id} value={selectedModelKey ?? ''} onChange={(e) => setAiSelectedModel(e.target.value)}>
-                {models.map((m) => (
-                  <option key={m.key} value={m.key}>{m.displayName}</option>
+              <div className="ai-token-row">
+                {VARIABLE_TOKENS.map((tok) => (
+                  <button
+                    key={tok}
+                    type="button"
+                    className="token-chip"
+                    onClick={() => setAiPrompt(promptText ? `${promptText} ${tok}` : tok)}
+                    title={`Insert ${tok} placeholder`}
+                  >{tok}</button>
                 ))}
-              </Select>
-            )}
-          </Field>
-          {selectedModel ? (
-            <p className="setting-row__hint">{selectedModel.description}</p>
-          ) : null}
-
-          {/* Aspect ratio / size. The capability list comes from the model
-              (main/ai/providers/openai.js `capabilitiesFor`), so dall-e-3
-              shows its own 1:1 / 7:4 / 4:7 set while gpt-image-* shows
-              auto / 1:1 / 3:2 / 2:3. */}
-          {selectedModel?.sizes?.length ? (
-            <Field label="Aspect ratio / size">
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={selectedModel.sizes.includes(aiOptions.size) ? aiOptions.size : selectedModel.sizes[0]}
-                  onChange={(e) => setAiOptions({ size: e.target.value })}
-                >
-                  {selectedModel.sizes.map((s) => <option key={s} value={s}>{s}</option>)}
-                </Select>
-              )}
-            </Field>
-          ) : null}
-
-          {/* Quality. Cost varies several-fold between low and high on the
-              same size, so exposing this is a real lever. "auto" defers to
-              the model. */}
-          {selectedModel?.qualities?.length ? (
-            <Field label="Quality" hint="auto: model picks. low: cheap & fast. medium: balanced. high: best fidelity.">
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={selectedModel.qualities.includes(aiOptions.quality) ? aiOptions.quality : selectedModel.qualities[0]}
-                  onChange={(e) => setAiOptions({ quality: e.target.value })}
-                >
-                  {selectedModel.qualities.map((q) => <option key={q} value={q}>{q}</option>)}
-                </Select>
-              )}
-            </Field>
-          ) : null}
-
-          {/* Count. Driven by the model's `nMax` capability — 1 for
-              dall-e-3, up to 10 for gpt-image-*. */}
-          {selectedModel?.nMax > 1 ? (
-            <Field label="Number of images" hint={`1–${selectedModel.nMax}`}>
-              {({ id }) => (
-                <Input
-                  id={id} type="number" min="1" max={selectedModel.nMax}
-                  value={Math.min(aiOptions.numImages ?? 1, selectedModel.nMax)}
-                  onChange={(e) => setAiOptions({ numImages: Math.max(1, Math.min(selectedModel.nMax, Number(e.target.value) || 1)) })}
-                />
-              )}
-            </Field>
-          ) : null}
-
-          {/* v0.26.22: post-generation attach options. Per-product
-              mode only — bulk-from-folder doesn't have a target
-              product to attach to, and bulk-from-Library has its own
-              modal with the same controls (BulkProductsAIRunModal).
-              Two checkboxes with a dependency: promote-as-main
-              implies add-to-product (you can't promote without
-              adding first). Toggling promote on auto-enables add;
-              toggling add off auto-disables promote.
-              Hidden when no product is picked — the toggles would
-              have no target. */}
-          {mode === 'product' && sourceProductId ? (
-            <div className="ai-attach-options">
-              <label className="ai-attach-options__row">
-                <input
-                  type="checkbox"
-                  checked={!!aiOptions.autoAddToProduct || !!aiOptions.autoPromoteAsMain}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setAiOptions({
-                      autoAddToProduct: next,
-                      // If you turn OFF add, promote can't stay on.
-                      autoPromoteAsMain: next ? !!aiOptions.autoPromoteAsMain : false,
-                    });
-                  }}
-                />
-                <span>
-                  <strong>Auto-add generated image to product.</strong>
-                  <span className="muted"> When the task finishes, append the first successful variant as a new image on the product. Other variants stay in the gallery as alternates.</span>
-                </span>
-              </label>
-              <label className="ai-attach-options__row ai-attach-options__row--child">
-                <input
-                  type="checkbox"
-                  checked={!!aiOptions.autoPromoteAsMain}
-                  disabled={!aiOptions.autoAddToProduct && !aiOptions.autoPromoteAsMain ? false : false /* always interactive; sibling logic syncs add */}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setAiOptions({
-                      autoPromoteAsMain: next,
-                      // Promote implies add — enable both together so
-                      // the user doesn't have to tick the parent first.
-                      autoAddToProduct: next || !!aiOptions.autoAddToProduct,
-                    });
-                  }}
-                />
-                <span>
-                  <strong>Promote as main image.</strong>
-                  <span className="muted"> Move the added image to position 0. Current main demotes to position 1 (kept as alternate, not deleted).</span>
-                </span>
-              </label>
+              </div>
+              <div className="ai-modifier-row" aria-label="Quick modifiers">
+                {QUICK_MODIFIERS.map((m) => (
+                  <button
+                    key={m.label}
+                    type="button"
+                    className="ai-modifier-chip"
+                    onClick={() => appendModifier(m.text)}
+                    title={`Append "${m.text}"`}
+                  >{m.label}</button>
+                ))}
+              </div>
             </div>
-          ) : null}
 
-          <div className="ai-cost-line">
-            <span>{queueLen > 0 ? `${queueLen} task${queueLen === 1 ? '' : 's'} in queue` : 'Queue is idle'}</span>
-            {costEstimate?.usd != null ? (
-              <span className="ai-cost-line__money">Est. ${costEstimate.usd.toFixed(4)} / task</span>
-            ) : null}
+            {/* 3. Model & Compact Options */}
+            <div className="ai-composer__section">
+              <div className="ai-composer__head">
+                <span className="ai-composer__title">3. Model &amp; Output</span>
+                <div className="ai-composer__head-actions">
+                  {selectedModel?.providerLabel ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--c-text-muted)' }}>
+                      <AiProviderIcon provider={selectedModel.provider} size={14} />
+                      <span>{selectedModel.providerLabel}</span>
+                    </span>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      await useAppStore.getState().refreshAiModels({ forceRefresh: true });
+                      addToast('Refreshed live models from configured providers', 'success');
+                    }}
+                    title="Fetch latest live models from configured AI providers"
+                  >
+                    ↻ Refresh
+                  </Button>
+                </div>
+              </div>
+
+              {models.length === 0 ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 10px', border: '1px dashed var(--c-border)', borderRadius: 6 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>All models disabled.</span>
+                  <Button
+                    size="sm"
+                    onClick={() => { selectSettingsTab('studio', 'ai'); setActiveModule('settings'); }}
+                  >Enable models →</Button>
+                </div>
+              ) : (
+                <AiModelPicker
+                  models={models}
+                  value={selectedModelKey ?? ''}
+                  onChange={(k) => setAiSelectedModel(k)}
+                />
+              )}
+
+              <div className="ai-options-grid">
+                {selectedModel?.sizes?.length ? (
+                  <Field label="Ratio / size">
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={selectedModel.sizes.includes(aiOptions.size) ? aiOptions.size : selectedModel.sizes[0]}
+                        onChange={(e) => setAiOptions({ size: e.target.value })}
+                      >
+                        {selectedModel.sizes.map((s) => (
+                          <option key={s} value={s}>{formatRatioLabel(s)}</option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                ) : null}
+
+                {selectedModel?.qualities?.length ? (
+                  <Field label="Quality">
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={selectedModel.qualities.includes(aiOptions.quality) ? aiOptions.quality : selectedModel.qualities[0]}
+                        onChange={(e) => setAiOptions({ quality: e.target.value })}
+                      >
+                        {selectedModel.qualities.map((q) => <option key={q} value={q}>{q}</option>)}
+                      </Select>
+                    )}
+                  </Field>
+                ) : null}
+
+                {selectedModel?.nMax > 1 ? (
+                  <Field label="Count">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min="1"
+                        max={selectedModel.nMax}
+                        value={Math.min(aiOptions.numImages ?? 1, selectedModel.nMax)}
+                        onChange={(e) => setAiOptions({ numImages: Math.max(1, Math.min(selectedModel.nMax, Number(e.target.value) || 1)) })}
+                        title={`Number of images (1–${selectedModel.nMax})`}
+                      />
+                    )}
+                  </Field>
+                ) : null}
+              </div>
+
+              {mode === 'product' && sourceProductId ? (
+                <div className="ai-attach-compact">
+                  <label
+                    className="ai-attach-compact__item"
+                    title="When the task finishes, append the first successful image onto this product automatically."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={!!aiOptions.autoAddToProduct || !!aiOptions.autoPromoteAsMain}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setAiOptions({
+                          autoAddToProduct: next,
+                          autoPromoteAsMain: next ? !!aiOptions.autoPromoteAsMain : false,
+                        });
+                      }}
+                    />
+                    <span>Auto-add to product</span>
+                  </label>
+                  <label
+                    className="ai-attach-compact__item"
+                    title="Also set the added generation as the product's main photo (position 0)."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={!!aiOptions.autoPromoteAsMain}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setAiOptions({
+                          autoPromoteAsMain: next,
+                          autoAddToProduct: next || !!aiOptions.autoAddToProduct,
+                        });
+                      }}
+                    />
+                    <span>Set as main image</span>
+                  </label>
+                </div>
+              ) : null}
+
+              {selectedModel ? (
+                <div className="ai-model-status muted">
+                  <span>{selectedModel.supportsSource ? 'Photo edit & text' : 'Text-to-image only'}</span>
+                  <span aria-hidden>·</span>
+                  <span>
+                    {aiOptions.autoPromoteAsMain
+                      ? 'Auto-add as main'
+                      : aiOptions.autoAddToProduct
+                        ? 'Auto-add to product'
+                        : 'Gallery only'}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span>{queueLen > 0 ? `${queueLen} running` : 'Queue idle'}</span>
+                </div>
+              ) : null}
+            </div>
           </div>
 
-          <Button
-            variant="primary"
-            onClick={openConfirm}
-            disabled={
-              !selectedModel ||
-              (mode === 'product' && !sourceProductId) ||
-              (mode === 'bulk' && bulkFiles.length === 0)
-            }
-            title={!selectedModel
-              ? 'Pick a model first'
-              : mode === 'product' && !sourceProductId
-                ? 'Pick a product in 1. Source first'
-                : mode === 'bulk' && bulkFiles.length === 0
-                  ? 'Add source images in 1. Source first'
-                  : undefined}
-          >
-            {mode === 'bulk'
-              ? `Review & queue ${bulkFiles.length || ''} task${bulkFiles.length === 1 ? '' : 's'} →`
-              : 'Review & generate →'}
-          </Button>
-        </section>
+          <footer className="ai-composer__footer">
+            <div className="ai-composer__est">
+              {costEstimate?.usd != null ? (
+                <span className="ai-cost-line__money">
+                  Est. {costEstimate.billingMode === 'approx' ? '~' : ''}${costEstimate.usd.toFixed(4)}
+                  {costEstimate.perImageUsd != null ? ` (${formatPerImageCost(costEstimate.perImageUsd) || ''})` : ''}
+                </span>
+              ) : selectedModel?.estimatedPerImageUsd != null ? (
+                <span className="ai-cost-line__money">{formatPerImageCost(selectedModel.estimatedPerImageUsd)}</span>
+              ) : (
+                <span className="muted">{queueLen > 0 ? `${queueLen} running` : 'Ready'}</span>
+              )}
+            </div>
+            <Button
+              variant="primary"
+              onClick={openConfirm}
+              disabled={
+                !selectedModel ||
+                (mode === 'product' && !sourceProductId) ||
+                (mode === 'bulk' && bulkFiles.length === 0)
+              }
+              title={!selectedModel
+                ? 'Pick a model first'
+                : mode === 'product' && !sourceProductId
+                  ? 'Pick a product first'
+                  : mode === 'bulk' && bulkFiles.length === 0
+                    ? 'Add source images first'
+                    : undefined}
+            >
+              {mode === 'bulk'
+                ? `Review & queue ${bulkFiles.length || ''} →`
+                : 'Review & generate →'}
+            </Button>
+          </footer>
+        </aside>
 
-        {/* ─── Gallery (above queue) ───
-            Gallery sits between the controls and the queue so that newly-
-            queued tasks pushing the queue list longer doesn't shove the
-            gallery preview off-screen. This was the layout v0.5 had
-            inverted — corrected in v0.9.2. */}
-        {mode === 'bulk' ? (
-          <BulkGallery
-            refreshKey={bulkRefreshKey}
-            addToast={addToast}
-          />
-        ) : sourceProductId ? (
-          <section className="ai-card ai-card--gallery">
-            <div className="section-head">
-              <h2 className="section-title">
-                Gallery {sourceProduct ? `· ${sourceProduct.sku}` : ''}
-              </h2>
-              <p className="section-hint">{gallery.length} generation{gallery.length === 1 ? '' : 's'}</p>
-              <div className="section-head__actions">
+        {/* ─── RIGHT PANE: Live Results Stage & Queue ─── */}
+        <section className="ai-stage">
+          <div className="ai-stage__head">
+            <div className="segments" role="tablist" aria-label="Studio output view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageTab === 'gallery'}
+                className={`segment${stageTab === 'gallery' ? ' is-active' : ''}`}
+                onClick={() => setStageTab('gallery')}
+              >
+                {mode === 'bulk' ? 'Bulk Results' : `Results Gallery${sourceProductId ? ` (${gallery.length})` : ''}`}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageTab === 'queue'}
+                className={`segment${stageTab === 'queue' ? ' is-active' : ''}`}
+                onClick={() => setStageTab('queue')}
+              >
+                Queue ({queueLen > 0 ? `${queueLen} active` : tasks.length})
+              </button>
+            </div>
+            <div className="section-head__actions">
+              {stageTab === 'gallery' && mode === 'product' && sourceProductId ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => refreshAiGalleryFor(sourceProductId)}
                   title="Refresh gallery"
-                >Refresh</Button>
-              </div>
+                >↻ Refresh</Button>
+              ) : stageTab === 'queue' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => refreshAiTasks()}
+                  title="Refresh queue"
+                >↻ Refresh</Button>
+              ) : null}
             </div>
-            {gallery.length === 0 ? (
-              <p className="section-hint">No generations for this product yet.</p>
-            ) : (
-              <div className="ai-gallery">
-                {gallery.map((g) => {
-                  // Stamped by the gallery row id (a path is never reused across
-                  // rows, but the stamp keeps that a guarantee) and asked for
-                  // as a thumbnail — the tile is small; the preview is not.
-                  const src = appImageSrc(g.filepath, g.id, { w: 320 });
-                  return (
-                    <div key={g.id} className={`ai-gallery__tile${g.isFavorite ? ' is-fav' : ''}${g.promotedToProduct ? ' is-promoted' : ''}`}>
+          </div>
+
+          <div className="ai-stage__body">
+            {stageTab === 'gallery' ? (
+              mode === 'bulk' ? (
+                <BulkGallery
+                  refreshKey={bulkRefreshKey}
+                  addToast={addToast}
+                />
+              ) : !sourceProductId ? (
+                <div className="ai-stage__welcome">
+                  <div className="ai-stage__welcome-head">
+                    <h3 className="ai-stage__welcome-title">
+                      {recentProducts.length > 0 ? 'Recent AI studio products' : 'Quick start — pick a product'}
+                    </h3>
+                    <p className="muted ai-stage__welcome-sub">
+                      {recentProducts.length > 0
+                        ? 'Jump back into a product gallery or search for any SKU on the left.'
+                        : 'Select one of your products below or search by SKU on the left to start generating.'}
+                    </p>
+                  </div>
+                  {quickStartProducts.length > 0 ? (
+                    <div className="ai-recent-grid">
+                      {quickStartProducts.map(({ product: p, runCount }) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="ai-recent-card"
+                          onClick={() => setAiSourceProduct(p.id)}
+                          title={p.name ? `${p.sku} · ${p.name}` : p.sku}
+                        >
+                          <div className="ai-recent-card__thumb">
+                            {p.mainImagePath ? (
+                              <img
+                                src={appImageSrc(p.mainImagePath, p.contentHash || p.updatedAt, { w: 160 })}
+                                alt=""
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span className="muted" style={{ fontSize: 12 }}>No photo</span>
+                            )}
+                          </div>
+                          <div className="ai-recent-card__body">
+                            <span className="ai-recent-card__sku">{p.sku}</span>
+                            {p.name ? <span className="ai-recent-card__name muted">{p.name}</span> : null}
+                            <span className="ai-recent-card__meta">
+                              {runCount > 0
+                                ? `${runCount} AI run${runCount === 1 ? '' : 's'}`
+                                : `${p.imageCount ?? 0} photo${(p.imageCount ?? 0) === 1 ? '' : 's'}`}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {sourceImagePath ? (
+                    <div className="ai-ref-banner">
                       <button
                         type="button"
-                        className="ai-gallery__open"
-                        onClick={() => setPreviewingPath(g.filepath)}
-                        title="Click to preview at full size"
+                        className="ai-ref-banner__thumb"
+                        onClick={() => setPreviewingPath(sourceImagePath)}
+                        title="Click for full-size preview"
                       >
-                        <img src={src} alt="" loading="lazy" />
+                        <img
+                          src={appImageSrc(sourceImagePath, sourceImg?.contentHash)}
+                          alt="Reference source"
+                        />
                       </button>
-                      <div className="ai-gallery__caption" title={g.prompt}>
-                        {g.prompt ? g.prompt.slice(0, 60) : '(no prompt)'}{g.prompt && g.prompt.length > 60 ? '…' : ''}
+                      <div className="ai-ref-banner__info">
+                        <span className="ai-ref-banner__kicker">Reference photo</span>
+                        <strong className="ai-ref-banner__name">
+                          {sourceImages.find((i) => i.filepath === sourceImagePath)?.filename ?? 'Selected source'}
+                        </strong>
                       </div>
-                      <div className="ai-gallery__actions">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={g.isFavorite ? 'Unfavorite' : 'Favorite'}
-                          title={g.isFavorite ? 'Unfavorite' : 'Favorite'}
-                          onClick={() => handleFavoriteGallery(g.id, !g.isFavorite)}
-                        >{g.isFavorite ? '★' : '☆'}</Button>
-                        {!g.promotedToProduct ? (
-                          <>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              title="Add to product images AND set as the main image (position 0)"
-                              onClick={() => handlePromoteGallery(g.id, { asMain: true })}
-                            >Set as main</Button>
-                            <Button
-                              size="sm"
-                              title="Add to product images (appended to the end)"
-                              onClick={() => handlePromoteGallery(g.id)}
-                            >Promote</Button>
-                          </>
-                        ) : (
-                          <>
-                            <span className="muted">In product</span>
-                            <Button
-                              size="sm"
-                              title="Re-import and set as the main image (handy if the product already has this generation but you want it on top)"
-                              onClick={() => handlePromoteGallery(g.id, { asMain: true })}
-                            >Set as main</Button>
-                          </>
-                        )}
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          aria-label="Delete generation"
-                          title="Delete"
-                          onClick={() => handleRemoveGallery(g.id)}
-                        >×</Button>
+                      <div className="ai-ref-banner__actions">
+                        <Button size="sm" variant="ghost" onClick={() => setPreviewingPath(sourceImagePath)}>Zoom</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setAiSourceImage(null)}>Clear</Button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                  ) : null}
+
+                  {gallery.length === 0 ? (
+                    <div className="ai-stage__empty">
+                      <p className="muted">No generations for {sourceProduct?.sku || 'this product'} yet. Pick a preset or write a prompt and click Review &amp; generate.</p>
+                    </div>
+                  ) : (
+                    <div className="ai-gallery">
+                      {gallery.map((g) => {
+                        const src = appImageSrc(g.filepath, g.id, { w: 420 });
+                        const srcImgObj = g.sourceImagePath ? sourceImages.find((i) => i.filepath === g.sourceImagePath) : null;
+                        const beforeSrc = g.sourceImagePath ? appImageSrc(g.sourceImagePath, srcImgObj?.contentHash, { w: 120 }) : null;
+                        const matchedPreset = matchPresetForPrompt(g.prompt, prompts, productCtx);
+                        const modelEntry = models.find((m) => m.key === `${g.provider}:${g.model}` || m.modelId === g.model);
+                        const modelShort = modelEntry?.displayName || g.model;
+                        return (
+                          <div key={g.id} className={`ai-gallery__tile${g.isFavorite ? ' is-fav' : ''}${g.promotedToProduct ? ' is-promoted' : ''}`}>
+                            <div className="ai-gallery__thumb-wrap">
+                              <button
+                                type="button"
+                                className="ai-gallery__open"
+                                onClick={() => setPreviewItem({ entry: g, initialMode: g.sourceImagePath ? 'slider' : 'result' })}
+                                title={g.sourceImagePath ? 'Click to compare Before vs After' : 'Click to inspect full size'}
+                              >
+                                <img src={src} alt="" loading="lazy" />
+                              </button>
+                              {beforeSrc ? (
+                                <button
+                                  type="button"
+                                  className="ai-gallery__before-pip"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreviewItem({ entry: g, initialMode: 'slider' });
+                                  }}
+                                  title="Original source photo — click to compare Before vs After"
+                                >
+                                  <img src={beforeSrc} alt="Original" loading="lazy" />
+                                  <span className="ai-gallery__before-arrow">→ Fix</span>
+                                </button>
+                              ) : null}
+                              <span className="ai-gallery__model-pill" title={`${g.provider}: ${g.model}`}>
+                                <AiProviderIcon provider={g.provider} size={11} />
+                                <span>{modelShort}</span>
+                              </span>
+                            </div>
+
+                            <div className="ai-gallery__meta">
+                              <div className="ai-gallery__meta-top">
+                                {matchedPreset ? (
+                                  <Badge tone={matchedPreset.source === 'custom' ? 'blue' : 'slate'}>
+                                    {matchedPreset.name}
+                                  </Badge>
+                                ) : (
+                                  <Badge tone="slate">Custom prompt</Badge>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ai-link-btn"
+                                  onClick={() => {
+                                    if (g.prompt) setAiPrompt(g.prompt);
+                                    if (g.sourceImagePath) setAiSourceImage(g.sourceImagePath);
+                                    addToast('Loaded prompt & reference photo into Composer', 'info');
+                                  }}
+                                  title="Load this exact prompt (and source photo) back into the Composer"
+                                >↺ Reuse</button>
+                              </div>
+                              <div className="ai-gallery__caption" title={g.prompt}>
+                                {g.prompt ? g.prompt : '(no prompt)'}
+                              </div>
+                            </div>
+
+                            <div className="ai-gallery__actions">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={g.isFavorite ? 'Unfavorite' : 'Favorite'}
+                                title={g.isFavorite ? 'Unfavorite' : 'Favorite'}
+                                onClick={() => handleFavoriteGallery(g.id, !g.isFavorite)}
+                              >{g.isFavorite ? '★' : '☆'}</Button>
+                              {g.sourceImagePath ? (
+                                <Button
+                                  size="sm"
+                                  onClick={() => setPreviewItem({ entry: g, initialMode: 'sideBySide' })}
+                                  title="Compare Original vs AI Fix side by side"
+                                >Compare</Button>
+                              ) : null}
+                              {!g.promotedToProduct ? (
+                                <>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    title="Add to product images AND set as the main image (position 0)"
+                                    onClick={() => handlePromoteGallery(g.id, { asMain: true })}
+                                  >Set as main</Button>
+                                  <Button
+                                    size="sm"
+                                    title="Add to product images (appended to the end)"
+                                    onClick={() => handlePromoteGallery(g.id)}
+                                  >Add to product</Button>
+                                </>
+                              ) : (
+                                <>
+                                  <Badge tone="emerald">On product</Badge>
+                                  <Button
+                                    size="sm"
+                                    title="Re-import and set as the main image (handy if the product already has this generation but you want it on top)"
+                                    onClick={() => handlePromoteGallery(g.id, { asMain: true })}
+                                  >Set as main</Button>
+                                </>
+                              )}
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                aria-label="Delete generation"
+                                title="Delete"
+                                onClick={() => handleRemoveGallery(g.id)}
+                              >×</Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )
+            ) : (
+              <>
+                {tasks.length === 0 ? (
+                  <p className="section-hint">No tasks yet. Queue your first generation on the left.</p>
+                ) : (
+                  <div className="data-table-wrap">
+                  <table className="data-table ai-queue">
+                    <thead>
+                      <tr>
+                        <th>Product</th>
+                        <th>Prompt</th>
+                        <th>Status</th>
+                        <th>On product</th>
+                        <th className="is-num">Cost</th>
+                        <th className="is-num">Progress</th>
+                        <th className="is-actions" aria-label="Actions" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                    {visibleTasks.map((t) => {
+                      const productResolved = resolveTaskProduct(t);
+                      const product = productResolved && typeof productResolved === 'object' ? productResolved : null;
+                      const isStuckDone = t.status === 'done' && (t.galleryCount ?? 0) === 0;
+                      const needsRecovery = t.status === 'failed' || t.status === 'cancelled';
+                      let status = STATUS_TONE[t.status] ?? STATUS_TONE.queued;
+                      if (isStuckDone) status = { tone: 'amber', label: 'No saved images' };
+                      else if (t.status === 'done' && t.errorMessage) status = { tone: 'amber', label: 'Done · warnings' };
+                      const errorOrPrompt = t.errorMessage
+                        || (isStuckDone ? 'No images are saved in the gallery. Queue fresh submits a new paid generation.' : null);
+                      return (
+                        <tr key={t.id}>
+                          <td className="ai-queue__product">
+                          <div className="ai-queue__col">
+                            {product ? (
+                              <button
+                                type="button"
+                                className="ai-queue__sku-link col-sku"
+                                onClick={() => { jumpToTaskSource(t); setStageTab('gallery'); }}
+                                title={`Open ${product.sku} in Composer`}
+                              >
+                                {product.sku}
+                              </button>
+                            ) : !t.productId ? (
+                              <span className="col-sku muted" title="This task was queued without a source product">(no product)</span>
+                            ) : productResolved === null ? (
+                              <span className="col-sku muted" title={`Product ${t.productId} no longer exists in this company`}>(product removed)</span>
+                            ) : (
+                              <span className="col-sku muted">…</span>
+                            )}
+                            <span className="muted">{t.model}</span>
+                          </div>
+                          </td>
+                          <td className="ai-queue__prompt">
+                          {errorOrPrompt ? (
+                            <span className="ai-queue__error" title={errorOrPrompt}>{errorOrPrompt}</span>
+                          ) : (
+                            <span className="muted" title={t.prompt}>{t.prompt.slice(0, 50)}{t.prompt.length > 50 ? '…' : ''}</span>
+                          )}
+                          </td>
+                          <td><Badge tone={status.tone}>{status.label}</Badge></td>
+                          <td className="ai-queue__promo">
+                            {(t.galleryCount ?? 0) > 0 ? (
+                              <Badge tone={t.promotedCount >= t.galleryCount ? 'emerald'
+                                        : t.promotedCount > 0                ? 'amber'
+                                                                             : 'slate'}>
+                                {t.promotedCount >= t.galleryCount
+                                  ? `★ All ${t.galleryCount} on product`
+                                  : t.promotedCount > 0
+                                    ? `★ ${t.promotedCount}/${t.galleryCount} on product`
+                                    : `${t.galleryCount} awaiting review`}
+                              </Badge>
+                            ) : null}
+                          </td>
+                          <td className="is-num">
+                          {t.costActual != null || t.costEstimate != null ? (
+                            <span
+                              className="ai-queue__cost"
+                              title={t.costActual != null
+                                ? 'Recorded cost from returned token usage across this task’s submissions'
+                                : 'Estimated cost — the actual cost is recorded when the run finishes'}
+                            >
+                              {t.costActual != null
+                                ? `$${Number(t.costActual).toFixed(4)}`
+                                : `≈$${Number(t.costEstimate).toFixed(4)}`}
+                            </span>
+                          ) : null}
+                          </td>
+                          <td className="is-num ai-queue__progress">
+                            {t.status === 'running' ? `${Math.round((t.progress ?? 0) * 100)}%` : null}
+                          </td>
+                          <td className="is-actions">
+                            {needsRecovery || isStuckDone ? (
+                              <>
+                                {needsRecovery ? <Button
+                                  size="sm"
+                                  title="After the request settles, submit this task again (charged again)"
+                                  onClick={() => Promise.resolve(repairAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}
+                                >Repair</Button> : null}
+                                <Button
+                                  size="sm"
+                                  title="Submit a new paid generation with the same parameters"
+                                  onClick={() => Promise.resolve(queueFreshAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}
+                                >Queue fresh</Button>
+                              </>
+                            ) : null}
+                            {t.status === 'running' || t.status === 'queued' ? (
+                              <Button size="sm" title="Stop accepting results; provider charges and earlier saves remain" onClick={() => Promise.resolve(cancelAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}>Cancel</Button>
+                            ) : null}
+                            <Button variant="danger" size="sm" title="Remove from the queue" onClick={() => Promise.resolve(removeAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}>Remove</Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    </tbody>
+                  </table>
+                  </div>
+                )}
+                {tasks.length > queuePageSize ? (
+                  <Pagination
+                    total={tasks.length}
+                    pageStart={queuePager.pageStart}
+                    pageEnd={queuePager.pageEnd}
+                    currentPage={queuePager.currentPage}
+                    maxPage={queuePager.maxPage}
+                    pageSize={queuePageSize}
+                    onPageChange={setQueuePage}
+                    onPageSizeChange={(n) => { setQueuePageSize(n); setQueuePage(0); }}
+                  />
+                ) : null}
+                <p className="muted" style={{ fontSize: 11.5, marginTop: 10 }}>
+                  Results appear in the gallery after they are saved. Repair and Queue fresh submit a new paid generation; Cancel stops accepting further results without reversing prior provider charges.
+                </p>
+              </>
             )}
-          </section>
-        ) : null}
-
-        {/* ─── Queue (below gallery, capped height) ─── */}
-        <section className="ai-card ai-card--queue">
-          <div className="section-head">
-            <h2 className="section-title">Queue</h2>
-            {tasks.length > 0 ? (
-              <p className="section-hint">{queueLen} active · {tasks.length} total</p>
-            ) : null}
           </div>
-          {tasks.length === 0 ? (
-            <p className="section-hint">No tasks yet. Queue your first generation above.</p>
-          ) : (
-            <div className="data-table-wrap">
-            <table className="data-table ai-queue">
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th>Prompt</th>
-                  <th>Status</th>
-                  <th>On product</th>
-                  <th className="is-num">Cost</th>
-                  <th className="is-num">Progress</th>
-                  <th className="is-actions" aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-              {visibleTasks.map((t) => {
-                // Resolver also checks extraProducts (lazy-fetched cache) so
-                // SKUs surface even when the store's products list doesn't
-                // include them — e.g. when the product was deleted (and
-                // ON DELETE SET NULL kicked in for ai_tasks.product_id) or
-                // when products are still loading.
-                const productResolved = resolveTaskProduct(t);
-                const product = productResolved && typeof productResolved === 'object' ? productResolved : null;
-                // Older releases could report Done without any durable output.
-                // Only Queue fresh is appropriate: Done tasks cannot be repaired.
-                const isStuckDone = t.status === 'done' && (t.galleryCount ?? 0) === 0;
-                const needsRecovery = t.status === 'failed' || t.status === 'cancelled';
-                let status = STATUS_TONE[t.status] ?? STATUS_TONE.queued;
-                if (isStuckDone) status = { tone: 'amber', label: 'No saved images' };
-                else if (t.status === 'done' && t.errorMessage) status = { tone: 'amber', label: 'Done · warnings' };
-                const errorOrPrompt = t.errorMessage
-                  || (isStuckDone ? 'No images are saved in the gallery. Queue fresh submits a new paid generation.' : null);
-                return (
-                  <tr key={t.id}>
-                    <td className="ai-queue__product">
-                    <div className="ai-queue__col">
-                      {product ? (
-                        <button
-                          type="button"
-                          className="ai-queue__sku-link col-sku"
-                          onClick={() => jumpToTaskSource(t)}
-                          title={`Open ${product.sku} in Source above`}
-                        >
-                          {product.sku}
-                        </button>
-                      ) : !t.productId ? (
-                        <span className="col-sku muted" title="This task was queued without a source product">(no product)</span>
-                      ) : productResolved === null ? (
-                        <span className="col-sku muted" title={`Product ${t.productId} no longer exists in this company`}>(product removed)</span>
-                      ) : (
-                        // productResolved === undefined → still loading
-                        <span className="col-sku muted">…</span>
-                      )}
-                      <span className="muted">{t.model}</span>
-                    </div>
-                    </td>
-                    <td className="ai-queue__prompt">
-                    {errorOrPrompt ? (
-                      <span className="ai-queue__error" title={errorOrPrompt}>{errorOrPrompt}</span>
-                    ) : (
-                      <span className="muted" title={t.prompt}>{t.prompt.slice(0, 50)}{t.prompt.length > 50 ? '…' : ''}</span>
-                    )}
-                    </td>
-                    <td><Badge tone={status.tone}>{status.label}</Badge></td>
-                    {/* Promotion indicator. Lives in a dedicated grid column
-                        (.ai-queue__promo) so it can't be visually clipped by
-                        the progress column. We always render the wrapper so
-                        column placement stays stable across rows; only the
-                        badge itself is conditional. */}
-                    <td className="ai-queue__promo">
-                      {(t.galleryCount ?? 0) > 0 ? (
-                        <Badge tone={t.promotedCount >= t.galleryCount ? 'emerald'
-                                  : t.promotedCount > 0                ? 'amber'
-                                                                       : 'slate'}>
-                          {t.promotedCount >= t.galleryCount
-                            ? `★ All ${t.galleryCount} on product`
-                            : t.promotedCount > 0
-                              ? `★ ${t.promotedCount}/${t.galleryCount} on product`
-                              : `${t.galleryCount} awaiting review`}
-                        </Badge>
-                      ) : null}
-                    </td>
-                    <td className="is-num">
-                    {t.costActual != null || t.costEstimate != null ? (
-                      <span
-                        className="ai-queue__cost"
-                        title={t.costActual != null
-                          ? 'Recorded cost from returned OpenAI token usage across this task’s submissions'
-                          : 'Estimated cost — the actual cost is recorded when the run finishes'}
-                      >
-                        {t.costActual != null
-                          ? `$${Number(t.costActual).toFixed(4)}`
-                          : `≈$${Number(t.costEstimate).toFixed(4)}`}
-                      </span>
-                    ) : null}
-                    </td>
-                    <td className="is-num ai-queue__progress">
-                      {t.status === 'running' ? `${Math.round((t.progress ?? 0) * 100)}%` : null}
-                    </td>
-                    <td className="is-actions">
-                      {needsRecovery || isStuckDone ? (
-                        <>
-                          {needsRecovery ? <Button
-                            size="sm"
-                            title="After the request settles, submit this task again to OpenAI (charged again)"
-                            onClick={() => Promise.resolve(repairAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}
-                          >Repair</Button> : null}
-                          <Button
-                            size="sm"
-                            title="Submit a new paid generation with the same parameters"
-                            onClick={() => Promise.resolve(queueFreshAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}
-                          >Queue fresh</Button>
-                        </>
-                      ) : null}
-                      {t.status === 'running' || t.status === 'queued' ? (
-                        <Button size="sm" title="Stop accepting results; provider charges and earlier saves remain" onClick={() => Promise.resolve(cancelAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}>Cancel</Button>
-                      ) : null}
-                      {/* v0.1.25: these four were uncaught. The store actions do not
-                          catch either, so a rejection (e.g. "Task belongs to a
-                          different company" after switching company) was completely
-                          silent — the button just did nothing. */}
-                      <Button variant="danger" size="sm" title="Remove from the queue" onClick={() => Promise.resolve(removeAiTask(t.id)).catch((e) => addToast(e.message, 'error'))}>Remove</Button>
-                    </td>
-                  </tr>
-                );
-              })}
-              </tbody>
-            </table>
-            </div>
-          )}
-          {tasks.length > queuePageSize ? (
-            <Pagination
-              total={tasks.length}
-              pageStart={queuePager.pageStart}
-              pageEnd={queuePager.pageEnd}
-              currentPage={queuePager.currentPage}
-              maxPage={queuePager.maxPage}
-              pageSize={queuePageSize}
-              onPageChange={setQueuePage}
-              onPageSizeChange={(n) => { setQueuePageSize(n); setQueuePage(0); }}
-            />
-          ) : null}
         </section>
-
       </div>
 
       {/* Confirmation dialog */}
@@ -1099,21 +1445,48 @@ export function AIStudio() {
         onSave={handleSavePrompt}
       />
 
-      {/* v0.39.0: built-in prompt-library browser */}
+      {/* Preset & Prompt library manager */}
       <PromptLibraryModal
         open={promptLibraryOpen}
         companyId={activeCompanyId}
+        customPrompts={prompts}
+        presetPrefs={presetPrefs}
+        onPresetPrefsChange={setPresetPrefs}
         onClose={() => setPromptLibraryOpen(false)}
         onUse={(body) => setAiPrompt(body)}
         onSaved={() => refreshAiPrompts()}
       />
 
-      {/* Gallery image preview */}
+      {/* Interactive Before -> After Visual Compare Modal */}
+      {previewItem ? (
+        <GalleryCompareModal
+          open={true}
+          entry={previewItem.entry}
+          initialMode={previewItem.initialMode}
+          sourceImages={sourceImages}
+          customPrompts={prompts}
+          productCtx={productCtx}
+          models={models}
+          onReuse={(entry) => {
+            if (entry.prompt) setAiPrompt(entry.prompt);
+            if (entry.sourceImagePath) setAiSourceImage(entry.sourceImagePath);
+            addToast('Loaded prompt & reference photo into Composer', 'info');
+            setPreviewItem(null);
+          }}
+          onPromote={(id, opts) => {
+            handlePromoteGallery(id, opts);
+            setPreviewItem(null);
+          }}
+          onClose={() => setPreviewItem(null)}
+        />
+      ) : null}
+
+      {/* Raw image preview (reference photo zoom) */}
       {previewingPath ? (
         <Modal
           open={true}
           onClose={() => setPreviewingPath(null)}
-          title="Preview"
+          title="Reference Photo"
           size="xl"
         >
           <div className="ai-preview">
@@ -1174,6 +1547,13 @@ function ConfirmDialog({ open, model, product, sourceImg, prompt, options, cost,
             <div className="detail-card__value">{isBulk ? 'Bulk (no product)' : (product?.sku ?? '—')}</div>
           </div>
           <div className="detail-card">
+            <div className="detail-card__label">Provider</div>
+            <div className="detail-card__value" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {model?.provider ? <AiProviderIcon provider={model.provider} size={14} /> : null}
+              <span>{model?.providerLabel || model?.provider || '—'}</span>
+            </div>
+          </div>
+          <div className="detail-card">
             <div className="detail-card__label">Model</div>
             <div className="detail-card__value">{model?.displayName ?? '—'}</div>
           </div>
@@ -1194,7 +1574,10 @@ function ConfirmDialog({ open, model, product, sourceImg, prompt, options, cost,
           {totalCost != null ? (
             <div className="detail-card">
               <div className="detail-card__label">Est. cost</div>
-              <div className="detail-card__value">${totalCost.toFixed(4)}</div>
+              <div className="detail-card__value">
+                {cost?.billingMode === 'approx' ? '~' : ''}${totalCost.toFixed(4)}
+                {cost?.billingMode === 'approx' ? ' (approx)' : ''}
+              </div>
             </div>
           ) : null}
           {tokens ? (
@@ -1209,6 +1592,154 @@ function ConfirmDialog({ open, model, product, sourceImg, prompt, options, cost,
             <div className="detail-card__label">Prompt</div>
             <div className="detail-card__value">{prompt}</div>
           </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function GalleryCompareModal({
+  open,
+  entry,
+  initialMode = 'slider',
+  sourceImages,
+  customPrompts,
+  productCtx,
+  models,
+  onReuse,
+  onPromote,
+  onClose,
+}) {
+  const [viewMode, setViewMode] = useState(initialMode);
+  const [splitPct, setSplitPct] = useState(50);
+
+  useEffect(() => {
+    setViewMode(entry?.sourceImagePath ? initialMode : 'result');
+    setSplitPct(50);
+  }, [entry?.id, entry?.sourceImagePath, initialMode]);
+
+  if (!open || !entry) return null;
+
+  const hasBefore = Boolean(entry.sourceImagePath);
+  const srcImgObj = hasBefore ? sourceImages.find((i) => i.filepath === entry.sourceImagePath) : null;
+  const beforeUrl = hasBefore ? appImageSrc(entry.sourceImagePath, srcImgObj?.contentHash) : null;
+  const afterUrl = appImageSrc(entry.filepath, entry.id);
+  const matchedPreset = matchPresetForPrompt(entry.prompt, customPrompts, productCtx);
+  const modelEntry = models.find((m) => m.key === `${entry.provider}:${entry.model}` || m.modelId === entry.model);
+  const modelName = modelEntry?.displayName || entry.model;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={hasBefore ? 'Before → After Visual Compare' : 'AI Result Preview'}
+      size="xl"
+      footer={
+        <>
+          <Button onClick={() => onReuse(entry)}>↺ Reuse prompt{hasBefore ? ' & photo' : ''}</Button>
+          <div style={{ flex: 1 }} />
+          {!entry.promotedToProduct ? (
+            <Button onClick={() => onPromote(entry.id, {})}>Add to product</Button>
+          ) : null}
+          <Button variant="primary" onClick={() => onPromote(entry.id, { asMain: true })}>Set as main</Button>
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
+    >
+      <div className="ai-compare">
+        {hasBefore ? (
+          <div className="ai-compare__toolbar">
+            <div className="segments" role="tablist" aria-label="Comparison view mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'slider'}
+                className={`segment${viewMode === 'slider' ? ' is-active' : ''}`}
+                onClick={() => setViewMode('slider')}
+              >Slider</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'sideBySide'}
+                className={`segment${viewMode === 'sideBySide' ? ' is-active' : ''}`}
+                onClick={() => setViewMode('sideBySide')}
+              >Side by Side</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'result'}
+                className={`segment${viewMode === 'result' ? ' is-active' : ''}`}
+                onClick={() => setViewMode('result')}
+              >Result Only</button>
+            </div>
+            {viewMode === 'slider' ? (
+              <label className="ai-compare__scrubber">
+                <span className="muted">Original</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={splitPct}
+                  onChange={(e) => setSplitPct(Number(e.target.value))}
+                  aria-label="Before and after split position"
+                />
+                <span className="muted">AI Fix</span>
+              </label>
+            ) : null}
+          </div>
+        ) : null}
+
+        {viewMode === 'slider' && hasBefore ? (
+          <div className="ai-compare__slider-stage">
+            <img src={afterUrl} alt="AI result" className="ai-compare__img" />
+            <div className="ai-compare__before-clip" style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}>
+              <img src={beforeUrl} alt="Original source" className="ai-compare__img" />
+            </div>
+            <div className="ai-compare__divider" style={{ left: `${splitPct}%` }} aria-hidden="true">
+              <div className="ai-compare__handle">↔</div>
+            </div>
+            <span className="ai-compare__tag ai-compare__tag--left">Before (Original)</span>
+            <span className="ai-compare__tag ai-compare__tag--right">After (AI Fix)</span>
+          </div>
+        ) : viewMode === 'sideBySide' && hasBefore ? (
+          <div className="ai-compare__pair">
+            <div className="ai-compare__pane">
+              <div className="ai-compare__pane-label">Before · Original</div>
+              <div className="ai-preview">
+                <img src={beforeUrl} alt="Original source" />
+              </div>
+            </div>
+            <div className="ai-compare__pane">
+              <div className="ai-compare__pane-label">After · AI Fix</div>
+              <div className="ai-preview">
+                <img src={afterUrl} alt="AI result" />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="ai-preview">
+            <img src={afterUrl} alt="AI result" />
+          </div>
+        )}
+
+        <div className="ai-compare__details">
+          <div className="ai-compare__badges">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
+              <AiProviderIcon provider={entry.provider} size={14} />
+              <span>{modelName}</span>
+            </span>
+            {matchedPreset ? (
+              <Badge tone={matchedPreset.source === 'custom' ? 'blue' : 'slate'}>
+                Preset: {matchedPreset.name}
+              </Badge>
+            ) : (
+              <Badge tone="slate">Custom prompt</Badge>
+            )}
+            {matchedPreset?.effect ? (
+              <span className="promptlib__effect">{matchedPreset.effect}</span>
+            ) : null}
+          </div>
+          <div className="ai-compare__prompt">{entry.prompt || '(no prompt recorded)'}</div>
         </div>
       </div>
     </Modal>

@@ -17,35 +17,9 @@ import { useAppStore } from '../store/index.js';
 import { useUserCaps } from './Sidebar.jsx';
 import { NAV } from '../lib/modules.js';
 import { hasAnyCap } from '../lib/capabilities.js';
+import { modalDialogOpen, isTextEntry, shortcutBlocked } from '../lib/shortcutGuard.js';
 
-/**
- * v0.1.89: may a global ⌘-shortcut act right now?
- *
- * Not while a modal dialog is open: ⌘1–⌘9 / ⌘, switch the page, which
- * unmounts whatever form the dialog belongs to and throws the typing away.
- * And not while focus is in a text field, for the same reason — a slip of the
- * ⌘ key mid-sentence must not navigate. Checkboxes, radios and buttons are
- * not text fields; a shortcut from one of those is fine.
- */
-const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image']);
-
-export function modalDialogOpen(doc) {
-  try { return !!doc?.querySelector?.('[role="dialog"][aria-modal="true"]'); }
-  catch { return false; }
-}
-
-export function isTextEntry(el) {
-  if (!el || typeof el !== 'object') return false;
-  if (el.isContentEditable) return true;
-  const tag = String(el.tagName || '').toUpperCase();
-  if (tag === 'TEXTAREA') return true;
-  if (tag === 'INPUT') return !NON_TEXT_INPUTS.has(String(el.type || 'text').toLowerCase());
-  return false;
-}
-
-export function shortcutBlocked(target, doc) {
-  return modalDialogOpen(doc) || isTextEntry(target);
-}
+export { modalDialogOpen, isTextEntry, shortcutBlocked };
 
 /**
  * v0.1.89: the Navigation rows, built from the sidebar's own NAV (the same

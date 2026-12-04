@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 /* Connectivity pass (0.1.94), AGENTS.md §18: Electron wraps every error a
  * main-process handler throws as "Error invoking remote method 'x': Error: …",
@@ -215,6 +215,7 @@ contextBridge.exposeInMainWorld('api', {
     /** "Show in Finder": a folder opens, a file opens its folder with the
      *  file selected. Local-only — the path is on THIS Mac. */
     revealPath:    (absPath)                   => invoke('files:revealPath', absPath),
+    getPathForFile:(file)                      => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : (file?.path || '')),
   },
   samples: {
     generateProductSheet: () => invoke('samples:generateProductSheet'),
@@ -242,6 +243,8 @@ contextBridge.exposeInMainWorld('api', {
     bulkUpdate: (ids, patch)                => invoke('products:bulkUpdate', { ids, patch }),
     /** v0.22.0: bulk-remove many products at once. */
     bulkRemove: (ids)                       => invoke('products:bulkRemove', { ids }),
+    getBundleItems:  (productId)            => invoke('products:getBundleItems', productId),
+    saveBundleItems: (productId, items)     => invoke('products:saveBundleItems', { productId, items }),
   },
   images: {
     // v0.1.70: the argument passes through unchanged so the channel accepts
@@ -312,10 +315,12 @@ contextBridge.exposeInMainWorld('api', {
     uploadIcon: (sourcePath, name)     => invoke('brands:uploadIcon', { sourcePath, name }),
   },
   categories: {
-    list:   (companyId)         => invoke('categories:list', companyId),
-    create: (input)             => invoke('categories:create', input),
-    update: (id, patch)         => invoke('categories:update', { id, patch }),
-    remove: (id)                => invoke('categories:remove', id),
+    list:          (companyId)       => invoke('categories:list', companyId),
+    create:        (input)           => invoke('categories:create', input),
+    update:        (id, patch)       => invoke('categories:update', { id, patch }),
+    setParent:     (id, parentId)    => invoke('categories:setParent', { id, parentId }),
+    bulkSetParent: (ids, parentId)   => invoke('categories:bulkSetParent', { ids, parentId }),
+    remove:        (id)              => invoke('categories:remove', id),
   },
   productOptions: {
     list:   (companyId)         => invoke('productOptions:list', companyId),
@@ -876,6 +881,13 @@ contextBridge.exposeInMainWorld('api', {
         settings,
         ...(expectedWorkspaceRevision === undefined ? {} : { expectedWorkspaceRevision }),
       }),
+    revertImage: (productId, imageId, expectedContentHash, expectedWorkspaceRevision) =>
+      invoke('workspace:revertImage', {
+        productId,
+        imageId,
+        expectedContentHash,
+        ...(expectedWorkspaceRevision === undefined ? {} : { expectedWorkspaceRevision }),
+      }),
   },
   exports: {
     listProfiles:    (companyId)         => invoke('exports:listProfiles', companyId),
@@ -972,6 +984,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   labels: {
     listTemplates: (companyId) => invoke('labels:listTemplates', { companyId }),
+    listStarters: () => invoke('labels:listStarters'),
+    createFromStarter: (companyId, starterId, brandId) => invoke('labels:createFromStarter', { companyId, starterId, brandId }),
     getTemplate: (id) => invoke('labels:getTemplate', { id }),
     createTemplate: (input) => invoke('labels:createTemplate', input),
     updateTemplate: (id, patch) => invoke('labels:updateTemplate', { id, patch }),
@@ -986,10 +1000,14 @@ contextBridge.exposeInMainWorld('api', {
     importAsset: (sourcePath, name) => invoke('labels:importAsset', { sourcePath, name }),
     listPrinters: () => invoke('labels:listPrinters'),
     listRuns: (companyId, limit) => invoke('labels:listRuns', { companyId, limit }),
+    listForProduct: (productId, limit) => invoke('labels:listForProduct', { productId, limit }),
+    countsByProduct: (companyId) => invoke('labels:countsByProduct', { companyId }),
     deleteRun: (id) => invoke('labels:deleteRun', { id }),
     openOutput: (outputPath) => invoke('labels:openOutput', { outputPath }),
     generate: (input) => invoke('labels:generate', input),
     print: (input) => invoke('labels:print', input),
+    savePdf: (input) => invoke('labels:savePdf', input),
+    sendToTelegram: (input) => invoke('labels:sendToTelegram', input),
   },
   catalogStudio: {
     list: (companyId) => invoke('catalogStudio:list', { companyId }),
@@ -1012,6 +1030,7 @@ contextBridge.exposeInMainWorld('api', {
     previewTemplate: (config, name, sampleLimit) => invoke('catalogStudio:previewTemplate', { config, name, sampleLimit }),
     exportPdf: (id, outputFolder) => invoke('catalogStudio:export', { id, outputFolder }),
     print: (id) => invoke('catalogStudio:print', { id }),
+    sendToTelegram: (id, caption) => invoke('catalogStudio:sendToTelegram', { id, caption }),
   },
   /* v0.1.25: Social Grid — square product-grid images for social posts.
    * These channel names are what the server-mode reachability test reads out
@@ -1034,6 +1053,8 @@ contextBridge.exposeInMainWorld('api', {
     plan: (config) => invoke('socialGrid:plan', { config }),
     preview: (config, pageIndex) => invoke('socialGrid:preview', { config, pageIndex }),
     exportImages: (config, outputFolder, presetId, runId) => invoke('socialGrid:export', { config, outputFolder, presetId, runId }),
+    exportPage: (config, pageIndex, outputFolder, presetId) => invoke('socialGrid:exportPage', { config, pageIndex, outputFolder, presetId }),
+    sendToTelegram: (config, pageIndex, caption) => invoke('socialGrid:sendToTelegram', { config, pageIndex, caption }),
     cancelExport: (runId) => invoke('socialGrid:cancelExport', { runId }),
   },
   /* v0.1.71: named bulk-table column sets, company-scoped in the database so
@@ -1051,6 +1072,9 @@ contextBridge.exposeInMainWorld('api', {
   },
   ai: {
     listModels:    ()                                 => invoke('ai:listModels'),
+    refreshModels: ()                                 => invoke('ai:refreshModels'),
+    listAllModels: (opts)                             => invoke('ai:listAllModels', opts ?? {}),
+    listProviders: ()                                 => invoke('ai:listProviders'),
     estimateCost:  (model, count, opts)               => invoke('ai:estimateCost', { model, count, ...(opts ?? {}) }),
 
     listPrompts:   (companyId)                        => invoke('ai:listPrompts', companyId),
@@ -1083,7 +1107,8 @@ contextBridge.exposeInMainWorld('api', {
     queueBulkForProducts: (input)                     => invoke('ai:queueBulkForProducts', input),
     exportBulkImage:(galleryId)                       => invoke('ai:exportBulkImage', { galleryId }),
 
-    testOpenai: (key) => invoke('ai:testOpenai', key),
+    testOpenai:   (key) => invoke('ai:testOpenai', key),
+    testProvider: (payload) => invoke('ai:testProvider', payload),
 
     /* Event subscriptions — main → renderer */
     onTaskUpdate:    (cb) => {
@@ -1096,5 +1121,129 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('ai:galleryAdded', fn);
       return () => ipcRenderer.removeListener('ai:galleryAdded', fn);
     },
+  },
+
+  /* Selling / Sales ERP module */
+  sales: {
+    listDocs:        (companyId, opts)          => invoke('sales:listDocs', companyId, opts ?? {}),
+    getDoc:          (id)                       => invoke('sales:getDoc', id),
+    createDoc:       (input)                    => invoke('sales:createDoc', input),
+    updateDoc:       (id, patch)                => invoke('sales:updateDoc', id, patch ?? {}),
+    convertDoc:      (sourceId, targetDocType)  => invoke('sales:convertDoc', sourceId, targetDocType),
+    deleteDoc:       (id)                       => invoke('sales:deleteDoc', id),
+    listPromotions:  (companyId)                => invoke('sales:listPromotions', companyId),
+    savePromotion:   (input)                    => invoke('sales:savePromotion', input),
+    deletePromotion: (id)                       => invoke('sales:deletePromotion', id),
+    listPriceRules:  (companyId)                => invoke('sales:listPriceRules', companyId),
+    savePriceRule:   (input)                    => invoke('sales:savePriceRule', input),
+    deletePriceRule: (id)                       => invoke('sales:deletePriceRule', id),
+    listPayments:    (documentId)               => invoke('sales:listPayments', documentId),
+    recordPayment:   (input)                    => invoke('sales:recordPayment', input),
+  },
+
+  /* Purchasing ERP extensions (Purchase-In, Returns, Supplier Statements) */
+  purchasingOps: {
+    summary:               (companyId)             => invoke('purchasingOps:summary', companyId),
+    listReceipts:          (companyId)             => invoke('purchasingOps:listReceipts', companyId),
+    getReceipt:            (id)                    => invoke('purchasingOps:getReceipt', id),
+    createReceipt:         (input)                 => invoke('purchasingOps:createReceipt', input),
+    deleteReceipt:         (id)                    => invoke('purchasingOps:deleteReceipt', id),
+    listReturns:           (companyId)             => invoke('purchasingOps:listReturns', companyId),
+    createReturn:          (input)                 => invoke('purchasingOps:createReturn', input),
+    deleteReturn:          (id)                    => invoke('purchasingOps:deleteReturn', id),
+    supplierStatements:    (companyId)             => invoke('purchasingOps:supplierStatements', companyId),
+    supplierLedger:        (companyId, supplierId) => invoke('purchasingOps:supplierLedger', companyId, supplierId),
+    recordSupplierPayment: (input)                 => invoke('purchasingOps:recordSupplierPayment', input),
+  },
+
+  /* Inventory ERP + Module Overviews */
+  inventory: {
+    overview:         (companyId, opts) => invoke('inventory:overview', companyId, opts ?? {}),
+    productOverview:  (companyId, opts) => invoke('inventory:productOverview', companyId, opts ?? {}),
+    salesOverview:    (companyId, opts) => invoke('inventory:salesOverview', companyId, opts ?? {}),
+    listStock:        (companyId, opts) => invoke('inventory:listStock', companyId, opts ?? {}),
+    listTransfers:      (companyId, opts)    => invoke('inventory:listTransfers', companyId, opts ?? {}),
+    getTransfer:        (id)                 => invoke('inventory:getTransfer', id),
+    createTransfer:     (input)              => invoke('inventory:createTransfer', input),
+    updateTransfer:     (id, input)          => invoke('inventory:updateTransfer', id, input),
+    transitionTransfer: (id, action, payload) => invoke('inventory:transitionTransfer', id, action, payload ?? {}),
+    deleteTransfer:     (id)                 => invoke('inventory:deleteTransfer', id),
+    listAdjustments:      (companyId, opts)    => invoke('inventory:listAdjustments', companyId, opts ?? {}),
+    getAdjustment:        (id)                 => invoke('inventory:getAdjustment', id),
+    createAdjustment:     (input)              => invoke('inventory:createAdjustment', input),
+    updateAdjustment:     (id, input)          => invoke('inventory:updateAdjustment', id, input),
+    transitionAdjustment: (id, action, payload) => invoke('inventory:transitionAdjustment', id, action, payload ?? {}),
+    deleteAdjustment:     (id)                 => invoke('inventory:deleteAdjustment', id),
+    listMovements:    (companyId, opts) => invoke('inventory:listMovements', companyId, opts ?? {}),
+    expiryReport:     (companyId)       => invoke('inventory:expiryReport', companyId),
+  },
+
+  /* Customers CRM & Loyalty */
+  customers: {
+    overview:            (companyId)             => invoke('customers:overview', companyId),
+    list:                (companyId, opts)       => invoke('customers:list', companyId, opts ?? {}),
+    get:                 (id)                    => invoke('customers:get', id),
+    save:                (input)                 => invoke('customers:save', input),
+    delete:              (id)                    => invoke('customers:delete', id),
+    listGroups:          (companyId)             => invoke('customers:listGroups', companyId),
+    saveGroup:           (input)                 => invoke('customers:saveGroup', input),
+    deleteGroup:         (id)                    => invoke('customers:deleteGroup', id),
+    statements:          (companyId)             => invoke('customers:statements', companyId),
+    ledger:              (companyId, customerId) => invoke('customers:ledger', companyId, customerId),
+    getLoyaltySettings:  (companyId)             => invoke('customers:getLoyaltySettings', companyId),
+    saveLoyaltySettings: (input)                 => invoke('customers:saveLoyaltySettings', input),
+    adjustLoyalty:       (input)                 => invoke('customers:adjustLoyalty', input),
+    listLoyaltyLedger:   (companyId, customerId) => invoke('customers:listLoyaltyLedger', companyId, customerId),
+  },
+
+  /* Executive Reports Hub */
+  reports: {
+    executive: (companyId, opts) => invoke('reports:executive', companyId, opts ?? {}),
+  },
+
+  /* Accounting & Finance ERP Statements + Cambodia 10% VAT */
+  accounting: {
+    listAccounts:   (companyId)        => invoke('accounting:listAccounts', companyId),
+    createAccount:  (companyId, input) => invoke('accounting:createAccount', companyId, input),
+    listJournals:   (companyId, opts)  => invoke('accounting:listJournals', companyId, opts ?? {}),
+    postJournal:    (companyId, input) => invoke('accounting:postJournal', companyId, input),
+    reverseJournal: (entryId, reason)  => invoke('accounting:reverseJournal', entryId, reason),
+    statements:     (companyId, opts)  => invoke('accounting:statements', companyId, opts ?? {}),
+    vatReturn:      (companyId, opts)  => invoke('accounting:vatReturn', companyId, opts ?? {}),
+  },
+
+  /* People (HR) Overview */
+  people: {
+    overview: (companyId) => invoke('people:overview', companyId),
+  },
+
+  /* Phase 4: E-Commerce Storefront, Bakong KHQR, Telegram & Document Layout Designer */
+  ecommerce: {
+    getSettings:            (companyId)                  => invoke('ecommerce:getSettings', companyId),
+    saveSettings:           (companyId, patch)           => invoke('ecommerce:saveSettings', companyId, patch ?? {}),
+    listOrders:             (companyId, opts)            => invoke('ecommerce:listOrders', companyId, opts ?? {}),
+    createOrder:            (companyId, input)           => invoke('ecommerce:createOrder', companyId, input ?? {}),
+    updateOrderStatus:      (id, patch)                  => invoke('ecommerce:updateOrderStatus', id, patch ?? {}),
+    convertOrderToInvoice:  (orderId)                    => invoke('ecommerce:convertOrderToInvoice', orderId),
+    listLayouts:            (companyId)                  => invoke('ecommerce:listLayouts', companyId),
+    saveLayout:             (companyId, docType, input)  => invoke('ecommerce:saveLayout', { companyId, docType, input: input ?? {} }),
+    listLayoutPresets:      (companyId, docType)         => invoke('ecommerce:listLayoutPresets', { companyId, docType: docType ?? null }),
+    saveLayoutPreset:       (input)                      => invoke('ecommerce:saveLayoutPreset', input ?? {}),
+    setDefaultLayoutPreset: (id)                         => invoke('ecommerce:setDefaultLayoutPreset', id),
+    deleteLayoutPreset:     (id)                         => invoke('ecommerce:deleteLayoutPreset', id),
+    sendTelegramTest:       (companyId, message)         => invoke('ecommerce:sendTelegramTest', companyId, message),
+    khqrPreview:            (opts)                       => invoke('ecommerce:khqrPreview', opts ?? {}),
+    sendTelegramPhoto:      (payload)                    => invoke('ecommerce:sendTelegramPhoto', payload ?? {}),
+    sendTelegramDocument:   (payload)                    => invoke('ecommerce:sendTelegramDocument', payload ?? {}),
+  },
+
+  /* Multi-Industry Cost Calculator */
+  costCalc: {
+    list:        (companyId, opts) => invoke('costCalc:list', { companyId, opts: opts ?? {} }),
+    get:         (id)              => invoke('costCalc:get', id),
+    save:        (input)           => invoke('costCalc:save', input),
+    duplicate:   (id)              => invoke('costCalc:duplicate', id),
+    markApplied: (id)              => invoke('costCalc:markApplied', id),
+    delete:      (id)              => invoke('costCalc:delete', id),
   },
 });

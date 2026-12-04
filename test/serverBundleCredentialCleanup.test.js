@@ -27,7 +27,7 @@ test('bundle import removes extracted portable credentials after a successful me
     await fsp.writeFile(path.join(bundleRoot, 'database.sqlite'), 'synthetic sqlite fixture');
     await fsp.writeFile(path.join(bundleRoot, 'config.partial.json'), JSON.stringify({
       openaiApiKey: 'dummy-secret',
-      // Retired kie.ai / fal.ai keys must NOT travel any more.
+      // Retired kie.ai keys must NOT travel; active multi-provider keys (falApiKey) do.
       kieApiKey: 'retired-secret-1',
       falApiKey: 'retired-secret-2',
     }));
@@ -54,7 +54,7 @@ test('bundle import removes extracted portable credentials after a successful me
     const target = path.join(root, 'target');
     await importBundle({ bundlePath: archive, targetDataDir: target });
 
-    assert.deepEqual(updates, [{ openaiApiKey: 'dummy-secret' }]);
+    assert.deepEqual(updates, [{ openaiApiKey: 'dummy-secret', falApiKey: 'retired-secret-2' }]);
     assert.equal(fs.existsSync(path.join(target, 'config.partial.json')), false);
     const names = await fsp.readdir(target);
     assert.deepEqual(names.sort(), ['database.sqlite', 'manifest.json']);

@@ -153,6 +153,45 @@ function register({ expose, emitCatalogChange }) {
     productImages.setProcessedById(productId, target.id, update);
     return productImages.listByProduct(productId);
   });
+
+  expose('workspace:revertImage', async ({
+    productId,
+    imageId,
+    expectedContentHash,
+    expectedWorkspaceRevision,
+  } = {}) => {
+    const product = products.get(productId);
+    if (!product) throw new Error('Product not found');
+    if (!expectedContentHash) {
+      throw new Error('Image identity unavailable; re-import the image and try again');
+    }
+    const target = resolveImage(productId, imageId, expectedContentHash);
+    if (expectedWorkspaceRevision !== undefined) {
+      productImages.assertWorkspaceRevision(target, expectedWorkspaceRevision);
+    }
+    const oldProcessed = target.processedFilepath;
+    const update = {
+      isProcessed: false,
+      processedFilepath: null,
+      workspaceSettings: target.workspaceSettings,
+    };
+    if (expectedWorkspaceRevision !== undefined) {
+      update.expectedWorkspaceRevision = expectedWorkspaceRevision;
+    }
+    productImages.setProcessedById(productId, target.id, update);
+    if (oldProcessed) {
+      try {
+        const processedRoot = path.resolve(getDataDir(), 'processed');
+        const oldAbs = path.resolve(getDataDir(), String(oldProcessed));
+        if (oldAbs.startsWith(processedRoot + path.sep)) {
+          await fs.promises.unlink(oldAbs);
+        }
+      } catch (_) { /* best-effort cleanup */ }
+    }
+    products.recomputeProcessStatus(productId);
+    emitCatalogChange('images', 'reverted', productId);
+    return productImages.listByProduct(productId);
+  });
 }
 
 module.exports = { register };

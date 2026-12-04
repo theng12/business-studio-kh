@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import { Badge, Button, EmptyState, Field, Input, Modal, Select, Textarea, cx } from '../../components/ui.jsx';
+import { PageHeader } from '../../components/PageHeader.jsx';
 import { SaveStatus } from '../../components/SaveStatus.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
 import { registerCompanySwitchFlusher } from '../../lib/companySwitch.js';
@@ -28,15 +29,50 @@ const TZ = { timeZone: 'Asia/Phnom_Penh' };
 export function AssetSettingsPanel() {
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const caps = useAssetCaps();
+  const [subTab, setSubTab] = useState('register');
+
   if (!activeCompanyId) {
-    return <div className="settings-page"><h2 className="section-title">Assets</h2><p className="muted">Choose a company first — each company has its own asset register.</p></div>;
+    return (
+      <div className="page">
+        <PageHeader title="Asset Setup" subtitle="Fixed-asset register rules, categories, exchange rates, and closed months." />
+        <p className="muted">Choose a company first — each company has its own asset register.</p>
+      </div>
+    );
   }
+
+  const tabs = [
+    ...(caps.canManage ? [{ key: 'register', label: 'Register Rules' }] : []),
+    ...(caps.canManage ? [{ key: 'categories', label: 'Asset Categories' }] : []),
+    ...(caps.canRates ? [{ key: 'rates', label: 'Exchange Rates' }] : []),
+    ...(caps.isAdmin ? [{ key: 'locks', label: 'Closed Months' }] : []),
+  ];
+  const activeTab = tabs.some((t) => t.key === subTab) ? subTab : (tabs[0]?.key || 'register');
+
   return (
-    <div className="settings-page assets-settings">
-      {caps.canManage ? <RegisterSettings /> : null}
-      {caps.canManage ? <CategoriesSection /> : null}
-      {caps.canRates ? <RatesSection /> : null}
-      {caps.isAdmin ? <MonthLocks /> : null}
+    <div className="page assets-settings">
+      <PageHeader title="Asset Setup" subtitle="Register rules, depreciation categories, exchange rates, and period locks for this company." />
+      {tabs.length > 1 ? (
+        <div className="settings-subtabs" role="tablist">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.key}
+              className={`settings-subtab${activeTab === t.key ? ' is-active' : ''}`}
+              onClick={() => setSubTab(t.key)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="setup-card">
+        {activeTab === 'register' && caps.canManage ? <RegisterSettings /> : null}
+        {activeTab === 'categories' && caps.canManage ? <CategoriesSection /> : null}
+        {activeTab === 'rates' && caps.canRates ? <RatesSection /> : null}
+        {activeTab === 'locks' && caps.isAdmin ? <MonthLocks /> : null}
+      </div>
     </div>
   );
 }
@@ -154,7 +190,7 @@ function RegisterSettings() {
           </Field>
           <label className="assets-check field--full">
             <input type="checkbox" checked={!!drafts.autoPostDepreciation} onChange={(e) => change('autoPostDepreciation', e.target.checked)} />
-            <span>Post each month's depreciation automatically once the month has ended (on the server Mac)</span>
+            <span>Post each month's depreciation automatically once the month has ended (on the server computer)</span>
           </label>
           <p className="muted field--full">The tax year runs January to December. Values are kept in US dollars; riel is shown beside them at the house rate.</p>
         </div>

@@ -58,6 +58,58 @@ function addItems(runId, inputs) {
   return db.transaction(() => (inputs || []).map((input) => insertItem(stmt, runId, input)))();
 }
 
+function listForProduct(productId, limit = 50) {
+  if (!productId) return [];
+  const rows = getDb().prepare(`
+    SELECT i.id, i.run_id, i.product_id, i.sku, i.file_path, i.created_at,
+           r.template_id, r.template_name, r.format, r.layout_mode, r.output_path, r.settings
+      FROM label_generation_items i
+      JOIN label_runs r ON r.id = i.run_id
+     WHERE i.product_id = ?
+     ORDER BY i.created_at DESC
+     LIMIT ?
+  `).all(productId, Math.max(1, Math.min(200, Number(limit) || 50)));
+  return rows.map((row) => {
+    const settings = parseJson(row.settings, {});
+    return {
+      id: row.id,
+      runId: row.run_id,
+      productId: row.product_id,
+      sku: row.sku,
+      filePath: row.file_path ?? null,
+      outputPath: row.file_path || row.output_path || null,
+      templateId: row.template_id ?? null,
+      templateName: row.template_name || 'Label template',
+      format: row.format || 'pdf',
+      layoutMode: row.layout_mode || 'single',
+      copies: Number(settings?.copies ?? settings?.layout?.copies) || 1,
+      originHost: settings?.originHost || null,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+function countsByProduct(companyId) {
+  if (!companyId) return {};
+  const rows = getDb().prepare(`
+    SELECT i.product_id,
+           COUNT(*) AS total_count,
+           MAX(i.created_at) AS last_created_at
+      FROM label_generation_items i
+      JOIN label_runs r ON r.id = i.run_id
+     WHERE r.company_id = ? AND i.product_id IS NOT NULL
+     GROUP BY i.product_id
+  `).all(companyId);
+  const out = {};
+  for (const row of rows) {
+    out[row.product_id] = {
+      count: Number(row.total_count ?? 0),
+      lastCreatedAt: row.last_created_at ?? null,
+    };
+  }
+  return out;
+}
+
 function remove(id) { return getDb().prepare('DELETE FROM label_runs WHERE id = ?').run(id).changes > 0; }
 
-module.exports = { list, create, addItem, addItems, remove };
+module.exports = { list, create, addItem, addItems, listForProduct, countsByProduct, remove };

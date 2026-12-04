@@ -17,7 +17,7 @@ import { confirm } from '../../components/ConfirmModal.jsx';
  * files, and an entry from elsewhere says so instead of offering a button that
  * cannot work.
  */
-export function LabelJobs() {
+export function LabelJobs({ embedded = false, onOpenGenerate = null } = {}) {
   const companyId = useAppStore((s) => s.activeCompanyId);
   const addToast = useAppStore((s) => s.addToast);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
@@ -61,12 +61,17 @@ export function LabelJobs() {
   useEffect(() => { setPage(0); }, [companyId, pageSize]);
   const visibleRuns = runs.slice(pageInfo.pageStart, pageInfo.pageEnd);
 
+  function goGenerate() {
+    if (onOpenGenerate) onOpenGenerate();
+    else setActiveModule('labelgenerate');
+  }
+
   /** Open Generate & Print with this run's template, products and layout. */
   function runAgain(run) {
     const request = requestLabelRerun(run);
     if (!request) return;
     if (!request.productIds.length) addToast('This run did not record its products — pick them again on Generate & Print.', 'info');
-    setActiveModule('labelgenerate');
+    goGenerate();
   }
 
   /** Remove a run from the history — asked first, because it cannot be undone.
@@ -90,78 +95,82 @@ export function LabelJobs() {
     return origin;
   }
 
+  const body = runs.length ? (
+    <>
+      <div className="data-table-wrap">
+        <table className="data-table label-runs">
+          <thead>
+            <tr>
+              <th>Format</th>
+              <th>Template</th>
+              <th className="is-num">Products</th>
+              <th>Layout</th>
+              <th>Made</th>
+              <th>Output</th>
+              <th className="is-actions" aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRuns.map((run) => {
+              const otherMac = otherMacFor(run);
+              return (
+                <tr key={run.id}>
+                  <td><Badge tone="slate">{run.format === 'print' ? 'Print' : String(run.format || '').toUpperCase()}</Badge></td>
+                  <td><strong>{run.templateName || 'Deleted template'}</strong></td>
+                  <td className="is-num">{run.productCount}</td>
+                  <td>{run.layoutMode === 'sheet' ? 'Sheet' : run.layoutMode === 'single' ? 'One per page' : run.layoutMode}</td>
+                  <td title={timeAgo(run.createdAt)}>
+                    {formatDateTime(run.createdAt)}
+                    {otherMac ? <div className="muted label-runs__origin">made on {otherMac}</div> : null}
+                  </td>
+                  <td className="label-runs__path">{run.outputPath || <span className="muted">Sent directly to printer</span>}</td>
+                  <td className="is-actions">
+                    {run.outputPath && !otherMac ? (
+                      <Button
+                        size="sm"
+                        onClick={() => window.api.labels.openOutput(run.outputPath).catch((e) => addToast(e.message, 'error'))}
+                      >
+                        Open
+                      </Button>
+                    ) : null}
+                    {otherMac ? (
+                      <Button
+                        size="sm"
+                        disabled
+                        title={`These files are on ${otherMac}, not this Mac. Open them there, or run Generate & Print again from here.`}
+                      >
+                        On {otherMac}
+                      </Button>
+                    ) : null}
+                    {run.templateId ? (
+                      <Button size="sm" onClick={() => runAgain(run)} title="Open Generate & Print with this run's template, products and layout">Run again</Button>
+                    ) : null}
+                    <Button variant="danger" size="sm" onClick={() => { void removeRun(run); }}>Remove</Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Pagination total={runs.length} pageStart={pageInfo.pageStart} pageEnd={pageInfo.pageEnd} currentPage={pageInfo.currentPage} maxPage={pageInfo.maxPage} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
+    </>
+  ) : !companyId ? (
+    <NoCompanyState purpose="see its label runs" />
+  ) : (
+    <EmptyState
+      title="No label runs yet"
+      body="Files you generate and print jobs you send will be listed here."
+      action={<Button variant="primary" onClick={goGenerate}>Go to Generate & Print</Button>}
+    />
+  );
+
+  if (embedded) return body;
+
   return (
     <section className="page">
       <PageHeader title="Label History" subtitle="Open generated files and repeat production with confidence." />
-      {runs.length ? (
-        <>
-        <div className="data-table-wrap">
-          <table className="data-table label-runs">
-            <thead>
-              <tr>
-                <th>Format</th>
-                <th>Template</th>
-                <th className="is-num">Products</th>
-                <th>Layout</th>
-                <th>Made</th>
-                <th>Output</th>
-                <th className="is-actions" aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {visibleRuns.map((run) => {
-                const otherMac = otherMacFor(run);
-                return (
-                  <tr key={run.id}>
-                    <td><Badge tone="slate">{run.format === 'print' ? 'Print' : String(run.format || '').toUpperCase()}</Badge></td>
-                    <td><strong>{run.templateName || 'Deleted template'}</strong></td>
-                    <td className="is-num">{run.productCount}</td>
-                    <td>{run.layoutMode === 'sheet' ? 'Sheet' : run.layoutMode === 'single' ? 'One per page' : run.layoutMode}</td>
-                    <td title={timeAgo(run.createdAt)}>
-                      {formatDateTime(run.createdAt)}
-                      {otherMac ? <div className="muted label-runs__origin">made on {otherMac}</div> : null}
-                    </td>
-                    <td className="label-runs__path">{run.outputPath || <span className="muted">Sent directly to printer</span>}</td>
-                    <td className="is-actions">
-                      {run.outputPath && !otherMac ? (
-                        <Button
-                          size="sm"
-                          onClick={() => window.api.labels.openOutput(run.outputPath).catch((e) => addToast(e.message, 'error'))}
-                        >
-                          Open
-                        </Button>
-                      ) : null}
-                      {otherMac ? (
-                        <Button
-                          size="sm"
-                          disabled
-                          title={`These files are on ${otherMac}, not this Mac. Open them there, or run Generate & Print again from here.`}
-                        >
-                          On {otherMac}
-                        </Button>
-                      ) : null}
-                      {run.templateId ? (
-                        <Button size="sm" onClick={() => runAgain(run)} title="Open Generate & Print with this run's template, products and layout">Run again</Button>
-                      ) : null}
-                      <Button variant="danger" size="sm" onClick={() => { void removeRun(run); }}>Remove</Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <Pagination total={runs.length} pageStart={pageInfo.pageStart} pageEnd={pageInfo.pageEnd} currentPage={pageInfo.currentPage} maxPage={pageInfo.maxPage} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
-        </>
-      ) : !companyId ? (
-        <NoCompanyState purpose="see its label runs" />
-      ) : (
-        <EmptyState
-          title="No label runs yet"
-          body="Files you generate and print jobs you send will be listed here."
-          action={<Button variant="primary" onClick={() => setActiveModule('labelgenerate')}>Go to Generate & Print</Button>}
-        />
-      )}
+      {body}
     </section>
   );
 }

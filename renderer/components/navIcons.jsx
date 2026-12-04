@@ -23,6 +23,17 @@ export function IconHome({ className }) {
   );
 }
 
+// Selling module: a storefront / shop awning.
+function IconSelling({ className }) {
+  return (
+    <svg className={className} width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path d="M2.5 7.5 3.8 3h10.4l1.3 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M2.5 7.5a2.1 2.1 0 0 0 4.3 0 2.2 2.2 0 0 0 4.4 0 2.1 2.1 0 0 0 4.3 0" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M4 9.2V15h10V9.2M7.5 15v-3.5h3V15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 // Products module: a shipping box.
 function IconProducts({ className }) {
   return (
@@ -544,6 +555,7 @@ function IconBell({ className }) {
 
 export const NAV_ICONS = {
   home: IconHome,
+  selling: IconSelling,
   products: IconProducts,
   system: IconSystem,
   heart: IconHeart,

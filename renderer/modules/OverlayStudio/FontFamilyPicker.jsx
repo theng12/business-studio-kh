@@ -63,46 +63,51 @@ export function FontFamilyPicker({ id, value, onChange, disabled = false }) {
   if (showCustom) {
     return (
       <div className="font-family-field">
-        <Input
-          id={id}
-          value={value ?? ''}
-          disabled={disabled}
-          placeholder="Inter, Helvetica Neue, Arial, sans-serif"
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <Button
-          variant="ghost"
-          disabled={disabled}
-          onMouseDown={() => { void load(); }}
-          /* load() here too: the button is reachable by keyboard, and Enter
-           * fires click without any mousedown. */
-          onClick={() => { void load(); setCustom(false); setListFor(current); if (!isStack) onChange(current); }}
-          title="Pick from the fonts installed on this Mac"
-        >
-          Pick from list
-        </Button>
+        <div className="font-family-field__row">
+          <Input
+            id={id}
+            value={value ?? ''}
+            disabled={disabled}
+            placeholder="Inter, Helvetica Neue, Arial, sans-serif"
+            onChange={(e) => onChange(e.target.value)}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onMouseDown={() => { void load(); }}
+            /* load() here too: the button is reachable by keyboard, and Enter
+             * fires click without any mousedown. */
+            onClick={() => { void load(); setCustom(false); setListFor(current); if (!isStack) onChange(current); }}
+            title="Pick from the fonts installed on this Mac"
+          >
+            Pick from list
+          </Button>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="font-family-field">
-      <Select
-        id={id}
-        value={known ? current : (current ? CUSTOM : '')}
-        disabled={disabled}
-        onMouseDown={() => { void load(); }}
-        onFocus={() => { void load(); }}
-        onChange={(e) => {
-          if (e.target.value === CUSTOM) { setCustom(true); return; }
-          onChange(e.target.value);
-        }}
-      >
-        {!current ? <option value="">{loading ? 'Loading fonts…' : 'Choose a font…'}</option> : null}
-        {current && !known ? <option value={CUSTOM}>{`${current} (custom)`}</option> : null}
-        {list.map((f) => <option key={f} value={f}>{f}</option>)}
-        <option value={CUSTOM}>Custom stack…</option>
-      </Select>
+      <div className="font-family-field__row">
+        <Select
+          id={id}
+          value={known ? current : (current ? CUSTOM : '')}
+          disabled={disabled}
+          onMouseDown={() => { void load(); }}
+          onFocus={() => { void load(); }}
+          onChange={(e) => {
+            if (e.target.value === CUSTOM) { setCustom(true); return; }
+            onChange(e.target.value);
+          }}
+        >
+          {!current ? <option value="">{loading ? 'Loading fonts…' : 'Choose a font…'}</option> : null}
+          {current && !known ? <option value={CUSTOM}>{`${current} (custom)`}</option> : null}
+          {list.map((f) => <option key={f} value={f}>{f}</option>)}
+          <option value={CUSTOM}>Custom stack…</option>
+        </Select>
+      </div>
       {uninstalled ? <span className="field__hint">{`${current} is not installed on this Mac — the label will use a fallback font.`}</span> : null}
       {error ? <span className="field__hint">{error}</span> : null}
     </div>

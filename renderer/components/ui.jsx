@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 /**
  * Join class names, skipping falsy parts. Exported so screens that build a
@@ -188,11 +188,35 @@ export function Modal({
    * the work carried on with nothing on screen to say so. The Esc is still
    * swallowed (stopPropagation) so it cannot reach the page behind. */
   busy = false,
+  /* Protect unsaved form entries against accidental backdrop click, Esc, X, or Cancel. */
+  confirmOnDirty = true,
 }) {
   const dialogRef = useRef(null);
   const backdropRef = useRef(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const dirtyRef = useRef(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  useEffect(() => {
+    dirtyRef.current = false;
+    setConfirmDiscard(false);
+  }, [open]);
+
+  const requestClose = useCallback(() => {
+    if (busyRef.current) return;
+    if (confirmOnDirty && dirtyRef.current) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose?.();
+  }, [confirmOnDirty, onClose]);
+
+  const handleConfirmDiscard = () => {
+    dirtyRef.current = false;
+    setConfirmDiscard(false);
+    onClose?.();
+  };
 
   useEffect(() => {
     if (!open) return undefined;
@@ -200,16 +224,20 @@ export function Modal({
       // A control inside the dialog that already used this Esc (a popover,
       // a picker's list) marks it defaultPrevented; that Esc is not ours.
       if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (confirmDiscard) {
+          e.stopPropagation();
+          setConfirmDiscard(false);
+          return;
+        }
         // A dialog stacked above this one owns the Esc (L1).
         if (!isTopmostModal(backdropRef.current)) return;
         e.stopPropagation();
-        if (busyRef.current) return;
-        onClose?.();
+        requestClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, confirmDiscard, requestClose]);
 
   /* v0.1.69: focus the dialog ONCE per open, never on a parent re-render.
    *
@@ -238,9 +266,33 @@ export function Modal({
 
   if (!open) return null;
 
+  const markDirty = (e) => {
+    if (!confirmOnDirty || dirtyRef.current) return;
+    const el = e.target;
+    if (!el) return;
+    if (el.dataset?.ignoreDirty === 'true') return;
+    const tag = el.tagName;
+    if (tag === 'INPUT' && el.type === 'search') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+      dirtyRef.current = true;
+    }
+  };
+
+  const handleClickCapture = (e) => {
+    if (!confirmOnDirty || !dirtyRef.current || confirmDiscard || busy) return;
+    const btn = e.target?.closest?.('button');
+    if (!btn || btn.dataset?.noDirtyConfirm === 'true') return;
+    const label = (btn.textContent || '').trim().toLowerCase();
+    if (label === 'cancel') {
+      e.preventDefault();
+      e.stopPropagation();
+      setConfirmDiscard(true);
+    }
+  };
+
   const handleBackdropClick = (e) => {
     if (!closeOnBackdrop || busy) return;
-    if (e.target === e.currentTarget && isTopmostModal(e.currentTarget)) onClose?.();
+    if (e.target === e.currentTarget && isTopmostModal(e.currentTarget)) requestClose();
   };
 
   const cls = ['modal'];
@@ -267,6 +319,9 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
+        onInputCapture={markDirty}
+        onChangeCapture={markDirty}
+        onClickCapture={handleClickCapture}
       >
         <div className="modal__header">
           <h2 className="modal__title">{title}</h2>
@@ -275,7 +330,7 @@ export function Modal({
             className="modal__close"
             aria-label="Close (Esc)"
             title={busy ? 'Wait for this to finish' : 'Close (Esc)'}
-            onClick={busy ? undefined : onClose}
+            onClick={busy ? undefined : requestClose}
             disabled={busy}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -286,6 +341,33 @@ export function Modal({
         <div className="modal__body">{children}</div>
         {footer ? <div className="modal__footer">{footer}</div> : null}
       </div>
+
+      {confirmDiscard ? (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 10 }}
+          onMouseDown={(e) => { e.stopPropagation(); }}
+        >
+          <div className="modal" role="alertdialog" aria-modal="true" aria-label="Discard unsaved changes?" style={{ maxWidth: 420 }}>
+            <div className="modal__header">
+              <h2 className="modal__title">Discard unsaved changes?</h2>
+            </div>
+            <div className="modal__body">
+              <p style={{ margin: 0, lineHeight: 1.5 }}>
+                You have unsaved text or changes in this form. If you close now, everything you entered will be lost.
+              </p>
+            </div>
+            <div className="modal__footer">
+              <Button variant="primary" data-no-dirty-confirm="true" onClick={() => setConfirmDiscard(false)}>
+                Keep editing
+              </Button>
+              <Button variant="danger" data-no-dirty-confirm="true" onClick={handleConfirmDiscard}>
+                Discard &amp; close
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

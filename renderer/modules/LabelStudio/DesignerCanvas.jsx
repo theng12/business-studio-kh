@@ -7,8 +7,8 @@ import {
 import { appImageSrc } from '../../lib/imageUrl.js';
 import { priceEntry } from '../../lib/prices.js';
 import {
-  CONTENT_TYPES, elementHasContent, elementShown, fittedFontScale, formatDateValue,
-  labelLineHeight, labelPriceSource, labelPriceText,
+  CONTENT_TYPES, brandFieldValue, elementHasContent, elementShown, fittedFontScale, formatDateValue,
+  labelLineHeight, labelPriceSource, labelPriceText, resolveBrandAccent,
 } from './labelFields.js';
 import { shapeProps, withOpacity } from './shapeStyle.js';
 
@@ -64,7 +64,7 @@ function capturePointer(e) {
  */
 export function DesignerCanvas({
   template, elements, selectedIds, setElements, commit, onSelect,
-  zoom, onZoomChange, snap, onSnapChange, sample, onAction, onCanvasChange,
+  zoom, onZoomChange, snap, onSnapChange, sample, sampleBrand = null, onAction, onCanvasChange,
 }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
@@ -530,39 +530,10 @@ export function DesignerCanvas({
 
   return (
     <div className="ld-stage-wrap">
-      <div className="ld-bar">
-        <span className="ld-bar__coords">
-          {cursor ? `${cursor.x.toFixed(1)} , ${cursor.y.toFixed(1)} mm` : `${template.widthMm} × ${template.heightMm} mm`}
-        </span>
-        <div className="ld-bar__tools">
-          <button type="button" onClick={() => onZoomChange('fit')} className={zoom === 'fit' ? 'is-active' : ''} title="Fit the label in the window (⌘0)">Fit</button>
-          <button type="button" onClick={() => onZoomChange(Math.max(0.25, Math.round(scale * 100 - 10) / 100))} title="Zoom out">−</button>
-          <button type="button" onClick={() => onZoomChange(1)} className={scale === 1 && zoom !== 'fit' ? 'is-active' : ''} title="100%">100%</button>
-          <button type="button" onClick={() => onZoomChange(Math.min(8, Math.round(scale * 100 + 10) / 100))} title="Zoom in">+</button>
-          {/* The Fit button already shows its active state; the readout only
-              appears once a real zoom level is in force. */}
-          {zoom === 'fit' ? null : <span className="ld-bar__percent">{`${Math.round(scale * 100)}%`}</span>}
-          <button type="button" onClick={() => onSnapChange(!snap)} className={snap ? 'is-active' : ''} title="Snap to whole millimetres and show the grid">Snap {snap ? 'on' : 'off'}</button>
-          <button
-            type="button"
-            className={exact ? 'is-active' : ''}
-            title="Show the real print render instead of the editable layer"
-            onClick={async () => {
-              if (exact) { setExact(false); return; }
-              const ok = await loadExact();
-              if (ok) setExact(true);
-            }}
-          >
-            {exactBusy ? 'Rendering…' : exact ? 'Editing view' : 'Exact preview'}
-          </button>
-        </div>
-      </div>
-
       <div
         ref={wrapRef}
         className={`ld-stage${spaceDown ? ' is-pan-ready' : ''}${panning ? ' is-panning' : ''}`}
         onPointerDown={onStagePointerDown}
-        style={{ backgroundImage: 'repeating-conic-gradient(rgba(15,23,42,.05) 0% 25%, transparent 25% 50%)', backgroundSize: '16px 16px' }}
       >
         <div className="ld-canvas-frame" style={{ width: canvasW, height: canvasH }}>
           {/* Millimetre rulers. Dragging off one pulls a guide onto the label;
@@ -652,6 +623,7 @@ export function DesignerCanvas({
                     setMenu({ x: e.clientX, y: e.clientY, elementId: el.id });
                   }}
                   sample={sample}
+                  sampleBrand={sampleBrand}
                 />
               )
             ))
@@ -720,6 +692,32 @@ export function DesignerCanvas({
         </div>
       </div>
 
+      <div className="ld-bar">
+        <span className="ld-bar__coords">
+          {cursor ? `${cursor.x.toFixed(1)} , ${cursor.y.toFixed(1)} mm` : `${template.widthMm} × ${template.heightMm} mm`}
+        </span>
+        <div className="ld-bar__tools">
+          <button type="button" onClick={() => onZoomChange('fit')} className={zoom === 'fit' ? 'is-active' : ''} title="Fit the label in the window (⌘0)">Fit</button>
+          <button type="button" onClick={() => onZoomChange(Math.max(0.25, Math.round(scale * 100 - 10) / 100))} title="Zoom out">−</button>
+          <button type="button" onClick={() => onZoomChange(1)} className={scale === 1 && zoom !== 'fit' ? 'is-active' : ''} title="100%">100%</button>
+          <button type="button" onClick={() => onZoomChange(Math.min(8, Math.round(scale * 100 + 10) / 100))} title="Zoom in">+</button>
+          {zoom === 'fit' ? null : <span className="ld-bar__percent">{`${Math.round(scale * 100)}%`}</span>}
+          <button type="button" onClick={() => onSnapChange(!snap)} className={snap ? 'is-active' : ''} title="Snap to whole millimetres and show the grid">Snap {snap ? 'on' : 'off'}</button>
+          <button
+            type="button"
+            className={exact ? 'is-active' : ''}
+            title="Show the real print render instead of the editable layer"
+            onClick={async () => {
+              if (exact) { setExact(false); return; }
+              const ok = await loadExact();
+              if (ok) setExact(true);
+            }}
+          >
+            {exactBusy ? 'Rendering…' : exact ? 'Editing view' : 'Exact preview'}
+          </button>
+        </div>
+      </div>
+
       {menu ? (
         <div className="ld-menu" style={{ left: menu.x, top: menu.y }}>
           {menuItems.map((item, i) => (
@@ -742,7 +740,7 @@ export function DesignerCanvas({
 }
 
 /** One draggable element box with eight resize handles. */
-function ElementBox({ element, pxPerMm, selected, hideHandles, onPointerDown, onResize, onContextMenu, sample }) {
+function ElementBox({ element, pxPerMm, selected, hideHandles, onPointerDown, onResize, onContextMenu, sample, sampleBrand = null }) {
   const style = {
     position: 'absolute',
     left: element.x * pxPerMm,
@@ -771,7 +769,7 @@ function ElementBox({ element, pxPerMm, selected, hideHandles, onPointerDown, on
       title={elementLabel(element)}
     >
       <div className="ld-el__content" style={{ pointerEvents: 'none' }}>
-        <ElementPreview element={element} pxPerMm={pxPerMm} sample={sample} />
+        <ElementPreview element={element} pxPerMm={pxPerMm} sample={sample} sampleBrand={sampleBrand} />
       </div>
       {selected && !element.locked && !hideHandles ? (
         ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((dir) => (
@@ -792,18 +790,23 @@ function ElementBox({ element, pxPerMm, selected, hideHandles, onPointerDown, on
  * the same prefix/suffix handling — because a designer that draws something
  * different from the printer is worse than no preview at all.
  */
-function ElementPreview({ element, pxPerMm, sample }) {
+function ElementPreview({ element, pxPerMm, sample, sampleBrand = null }) {
   const [barcodeSrc, setBarcodeSrc] = useState('');
 
   const value = useMemo(() => {
     if (element.manualValue != null && element.manualValue !== '') return element.manualValue;
     const field = element.field || (element.type === 'qr' ? 'sku' : element.type === 'barcode' ? 'barcode' : 'name');
-    /* v0.1.79: a `price.<group>` field is not a flat key on the product, so
-       `sample[field]` was always undefined and every group price previewed as
-       the hardcoded sample below — the canvas disagreed with the printed
-       label. Every price field (retail, wholesale, a group) now resolves
-       exactly as main/studioRenderer.js productValue does: a bare
-       "1,234.50", the currency being the element's prefix/suffix. */
+    if (typeof field === 'string' && field.startsWith('brand.')) {
+      const bv = brandFieldValue(sampleBrand, field);
+      if (bv) return bv;
+      if (element.hideWhenEmpty) return '';
+      if (field === 'brand.website') return 'www.example.com';
+      if (field === 'brand.tagline') return 'EST. 2001';
+      if (field === 'brand.distributor') return 'Distributor: Sample Co.,Ltd';
+      if (field === 'brand.address') return 'No. 1, Street 100, Phnom Penh';
+      if (field === 'brand.contactLine') return 'www.example.com   support@example.com';
+      return sampleBrand?.name || 'Brand';
+    }
     const priceSource = labelPriceSource(field);
     const fromSample = priceSource
       ? labelPriceText(element, priceEntry(sample, priceSource))
@@ -817,7 +820,7 @@ function ElementPreview({ element, pxPerMm, sample }) {
     if (element.type === 'sku') return 'SAMPLE-001';
     if (element.type === 'barcode') return '123456789012';
     return 'Sample product';
-  }, [element, sample]);
+  }, [element, sample, sampleBrand]);
 
   // Real bwip-js barcode/QR from the main process — the old editor drew a fake
   // "|||| ||| ||" string, which is most of why the preview looked wrong.
@@ -845,7 +848,7 @@ function ElementPreview({ element, pxPerMm, sample }) {
   // Hide-when-empty and the per-element condition, applied to the same fields
   // the printer checks so the canvas shows exactly what will print.
   if (CONTENT_TYPES.includes(element.type)
-    && (!elementShown(element, sample) || !elementHasContent(element, sample))) return null;
+    && (!elementShown(element, sample, sampleBrand) || !elementHasContent(element, sample, sampleBrand))) return null;
 
   const text = `${element.prefix || ''}${value ?? ''}${element.suffix || ''}`;
   const common = {
@@ -862,11 +865,14 @@ function ElementPreview({ element, pxPerMm, sample }) {
   // draws at pxPerMm, so scale them so the preview matches what prints.
   const toScreen = (n) => Math.max(0, n) * (pxPerMm / CSS_PX_PER_MM);
   if (element.type === 'rect' || element.type === 'colorbar' || element.type === 'ellipse') {
+    const accent = resolveBrandAccent(element, sampleBrand);
+    if (!accent.visible) return null;
     const s = shapeProps(element);
+    const fillColor = accent.color || s.fill;
     return (
       <div style={{
         width: '100%', height: '100%',
-        background: withOpacity(s.fill, s.fillOpacity) || 'transparent',
+        background: withOpacity(fillColor, s.fillOpacity) || 'transparent',
         border: `${toScreen(s.strokeWidth)}px solid ${s.strokeColor}`,
         borderRadius: element.type === 'ellipse' ? '50%' : toScreen(s.radius),
       }} />
@@ -886,11 +892,22 @@ function ElementPreview({ element, pxPerMm, sample }) {
       : <div className="ld-placeholder">{element.type === 'qr' ? 'QR code' : 'Barcode'}</div>;
   }
   if (element.type === 'productImage' || element.type === 'logo' || element.type === 'image' || element.type === 'cert') {
-    const rel = element.type === 'productImage' ? sample?.mainImagePath : element.src;
-    const src = rel ? appImageSrc(rel, sample?.contentHash || sample?.updatedAt) : '';
+    const rel = element.type === 'productImage'
+      ? sample?.mainImagePath
+      : element.type === 'logo'
+        ? (element.src || sampleBrand?.icon)
+        : element.type === 'cert'
+          ? (element.src || sampleBrand?.labelMeta?.certBadge)
+          : element.src;
+    const stamp = element.type === 'productImage'
+      ? (sample?.contentHash || sample?.updatedAt)
+      : ((element.type === 'logo' || element.type === 'cert') && !element.src)
+        ? sampleBrand?.updatedAt
+        : null;
+    const src = rel ? appImageSrc(rel, stamp) : '';
     if (src) return <img src={src} alt="" style={{ width: '100%', height: '100%', objectFit: element.fit || 'contain' }} />;
     return <div className="ld-placeholder">{
-      element.type === 'productImage' ? 'Product image' : element.type === 'logo' ? 'Brand logo' : 'Choose image'
+      element.type === 'productImage' ? 'Product image' : element.type === 'logo' ? 'Brand logo' : element.type === 'cert' ? 'Cert badge' : 'Choose image'
     }</div>;
   }
   return (

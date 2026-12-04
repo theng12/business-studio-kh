@@ -94,7 +94,7 @@ const BASELINE_READS = new Set([
   // companies (setActive is per-user view state, not a catalog write)
   'companies:list', 'companies:get', 'companies:getActiveId', 'companies:setActive',
   // catalog reads — the minimum "browse" surface
-  'products:list', 'products:get',
+  'products:list', 'products:get', 'products:getBundleItems',
   'brands:list', 'brands:get',
   'categories:list',
   'productOptions:list',
@@ -126,7 +126,7 @@ const BASELINE_READS = new Set([
 const CHANNEL_RULES = [
   // — Products
   [/^products:(remove|bulkRemove)$/,                    'products.delete'],
-  [/^products:(create|update|bulkUpdate|bulkUpsert|duplicate)$/, 'products.edit'],
+  [/^products:(create|update|bulkUpdate|bulkUpsert|duplicate|saveBundleItems)$/, 'products.edit'],
   // CSV import + sample sheet feed product create/update.
   // Fixed Assets: the asset import reads its workbook the same way (§2 gap 5).
   [/^files:(pickWorkbook|parseWorkbook)$/,             ['products.edit', 'assets.manage', 'loans.manage', 'orders.manage']],
@@ -151,7 +151,7 @@ const CHANNEL_RULES = [
 
   // — Catalog metadata
   [/^brands:(create|update|remove|uploadIcon)$/,        'catalog.meta'],
-  [/^categories:(create|update|remove)$/,               'catalog.meta'],
+  [/^categories:(create|update|remove|setParent|bulkSetParent)$/, 'catalog.meta'],
   [/^productOptions:(create|remove)$/,                  'catalog.meta'],
 
   // — AI

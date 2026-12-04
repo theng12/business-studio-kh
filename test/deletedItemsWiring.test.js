@@ -96,10 +96,10 @@ test('the retention window is a setting, swept at boot, and 0 means never', () =
 
 test('Settings offers the panel, and it says the three things that matter', () => {
   assert.match(SETTINGS, /import \{ DeletedItemsPanel \} from '\.\/DeletedItemsPanel\.jsx'/);
-  assert.match(SETTINGS_TABS_SRC, /\{ key: 'deleted',\s+label: 'Recently deleted' \}/);
-  assert.match(SETTINGS, /tab === 'deleted' && \(\s*<DeletedItemsPanel/);
-  assert.match(SETTINGS_TABS_SRC, /t\.key === 'backups' \|\| t\.key === 'deleted'/,
-    'the recycle bin is a data-folder operation like backups — same capability gate');
+  assert.match(SETTINGS_TABS_SRC, /\{ key: 'data',\s+label: 'Data & Backups'/);
+  assert.match(SETTINGS, /dataSub === 'deleted' && canManageSystem && \(\s*<DeletedItemsPanel/);
+  assert.match(SETTINGS_TABS_SRC, /t\.key === 'data'/,
+    'the recycle bin lives under Data & Backups — same capability gate');
 
   // How long: the setting itself, with the window offered in the UI.
   assert.match(PANEL, /window\.api\.settings\.setOne\('deletedRetentionDays'/);

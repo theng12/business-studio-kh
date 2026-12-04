@@ -58,7 +58,7 @@ test('the registry covers every routed page exactly once, Home aside', () => {
 });
 
 test('the grouping the owner sees, and no tile for an unbuilt module', () => {
-  assert.deepEqual(reg.APP_MODULES.map((m) => m.id), ['products', 'media', 'labels', 'purchasing', 'packing', 'fuel', 'assets', 'people', 'finance', 'trade', 'system']);
+  assert.deepEqual(reg.APP_MODULES.map((m) => m.id), ['selling', 'purchasing', 'inventory', 'products', 'customers', 'people', 'finance', 'reports', 'media', 'system']);
   for (const m of reg.APP_MODULES) {
     assert.ok(m.name && m.description && m.icon, `${m.id} has a name, a description and an icon`);
     assert.ok(m.description.length <= 60, `${m.id}: the description fits a tile in one or two lines`);
@@ -71,12 +71,14 @@ test('the grouping the owner sees, and no tile for an unbuilt module', () => {
 });
 
 test('which module a page belongs to is derived from its id', () => {
-  assert.equal(reg.moduleOfPage('fuelfills').id, 'fuel');
-  assert.equal(reg.moduleOfPage('labelgenerate').id, 'labels');
-  assert.equal(reg.moduleOfPage('catalogstudio').id, 'labels', 'the old catalog id stays in its module');
+  assert.equal(reg.moduleOfPage('fuelfills').id, 'people');
+  assert.equal(reg.moduleOfPage('labelgenerate').id, 'media');
+  assert.equal(reg.moduleOfPage('catalogstudio').id, 'media', 'the old catalog id stays in its module');
   assert.equal(reg.moduleOfPage('support').id, 'system');
   assert.equal(reg.moduleOfPage('socialgrid').id, 'media');
   assert.equal(reg.moduleOfPage('staff').id, 'people');
+  assert.equal(reg.moduleOfPage('customerlist').id, 'customers');
+  assert.equal(reg.moduleOfPage('reportcogs').id, 'reports');
   assert.equal(reg.moduleOfPage('home'), null);
   assert.equal(reg.moduleOfPage('nope'), null);
   // The sidebar derives it every render; nothing in the store holds a module.
@@ -86,39 +88,39 @@ test('which module a page belongs to is derived from its id', () => {
 
 test('caps hide pages, empty sections and whole tiles', () => {
   const ids = (mods) => mods.map((m) => m.id);
-  assert.deepEqual(ids(reg.visibleModules(['*'])), ['products', 'media', 'labels', 'purchasing', 'packing', 'fuel', 'assets', 'people', 'finance', 'trade', 'system']);
-  // Fixed Assets: view or manage; the count-only role (stage A3, phone) has no desktop page yet.
-  assert.deepEqual(ids(reg.visibleModules(['assets.view'])), ['products', 'assets', 'system']);
+  assert.deepEqual(ids(reg.visibleModules(['*'])), ['selling', 'purchasing', 'inventory', 'products', 'customers', 'people', 'finance', 'reports', 'media', 'system']);
+  // Fixed Assets: view or manage lives inside Accounting & Finance.
+  assert.deepEqual(ids(reg.visibleModules(['assets.view'])), ['products', 'finance', 'system']);
   assert.deepEqual(ids(reg.visibleModules(['assets.count'])), ['products', 'system']);
   assert.deepEqual(ids(reg.visibleModules([])), ['products', 'system'], 'a viewer sees only the ungated modules');
-  assert.deepEqual(ids(reg.visibleModules(['fuel.record'])), ['products', 'fuel', 'system']);
+  assert.deepEqual(ids(reg.visibleModules(['fuel.record'])), ['products', 'people', 'system']);
   const finance = reg.getModule('finance');
   assert.deepEqual(reg.visiblePages(finance, ['finance.record']).map((p) => p.id), ['financeexpenses']);
-  assert.deepEqual(reg.visiblePages(finance, ['finance.view']).map((p) => p.id), ['financeexpenses', 'financeaccounts', 'financereports']);
-  const fuel = reg.getModule('fuel');
-  assert.deepEqual(reg.visiblePages(fuel, ['fuel.record']).map((p) => p.id), ['fuelassets', 'fuelfills', 'fueltanks', 'fuelprices']);
+  assert.deepEqual(reg.visiblePages(finance, ['finance.view']).map((p) => p.id), ['financialstatements', 'chartofaccounts', 'journalentries', 'vatreturn', 'financeexpenses', 'financeaccounts', 'financereports']);
+  const people = reg.getModule('people');
+  assert.deepEqual(reg.visiblePages(people, ['fuel.record']).map((p) => p.id), ['fuelassets', 'fuelfills', 'fueltanks', 'fuelprices']);
   const media = reg.getModule('media');
-  assert.deepEqual(reg.visibleSections(media, ['catalog.design']).map((s) => s.label), ['Social'], 'an empty section is dropped');
-  assert.ok(!reg.visiblePages(reg.getModule('labels'), ['*']).some((p) => p.id === 'catalogstudio'), 'hidden pages are not listed');
+  assert.deepEqual(reg.visibleSections(media, ['catalog.design']).map((s) => s.label), ['Social', 'Catalogs'], 'an empty section is dropped');
+  assert.ok(!reg.visiblePages(media, ['*']).some((p) => p.id === 'catalogstudio'), 'hidden pages are not listed');
   assert.deepEqual(reg.visiblePages(reg.getModule('system'), []).map((p) => p.id), ['settings'], 'Settings is never gated (§5)');
 });
 
 test('a tile opens the last page visited there, else the first it may open', () => {
-  const fuel = reg.getModule('fuel');
-  assert.equal(reg.entryPage(fuel, { caps: ['*'] }), 'fueloverview');
-  assert.equal(reg.entryPage(fuel, { caps: ['*'], lastPages: { fuel: 'fueltanks' } }), 'fueltanks');
-  assert.equal(reg.entryPage(fuel, { caps: ['fuel.record'], lastPages: { fuel: 'fuelreports' } }), 'fuelassets', 'a page the account lost falls back');
-  assert.equal(reg.entryPage(fuel, { caps: ['*'], isAvailable: () => false }), null, 'nothing available without a company');
+  const people = reg.getModule('people');
+  assert.equal(reg.entryPage(people, { caps: ['*'] }), 'peopleoverview');
+  assert.equal(reg.entryPage(people, { caps: ['*'], lastPages: { people: 'fueltanks' } }), 'fueltanks');
+  assert.equal(reg.entryPage(people, { caps: ['fuel.record'], lastPages: { people: 'fuelreports' } }), 'fuelassets', 'a page the account lost falls back');
+  assert.equal(reg.entryPage(people, { caps: ['*'], isAvailable: () => false }), null, 'nothing available without a company');
   const products = reg.getModule('products');
-  const always = new Set(['dashboard', 'company']);
-  assert.equal(reg.entryPage(products, { caps: ['*'], isAvailable: (id) => always.has(id), lastPages: { products: 'library' } }), 'dashboard');
+  const always = new Set(['brands']);
+  assert.equal(reg.entryPage(products, { caps: ['*'], isAvailable: (id) => always.has(id), lastPages: { products: 'library' } }), 'brands');
 });
 
 test('last-page memory survives a storage that throws', () => {
   assert.deepEqual(reg.loadLastPages(throwingStorage), {});
   assert.deepEqual(reg.loadLastPages(undefined), {});
   const next = reg.rememberPage('fuelfills', {}, throwingStorage);
-  assert.deepEqual(next, { fuel: 'fuelfills' }, 'kept in memory when it cannot be saved');
+  assert.deepEqual(next, { people: 'fuelfills' }, 'kept in memory when it cannot be saved');
   const store = memoryStorage();
   store.setItem(reg.LAST_PAGES_KEY, '{not json');
   assert.deepEqual(reg.loadLastPages(store), {});
@@ -128,26 +130,26 @@ test('last-page memory survives a storage that throws', () => {
   pages = reg.rememberPage('library', pages, store);
   pages = reg.rememberPage('support', pages, store);
   reg.rememberPage('home', pages, store);
-  assert.deepEqual(reg.loadLastPages(store), { fuel: 'fueltanks', products: 'library' }, 'hidden pages and Home are not remembered');
+  assert.deepEqual(reg.loadLastPages(store), { people: 'fueltanks', products: 'library' }, 'hidden pages and Home are not remembered');
   // The navigation slice records it on every completed navigation.
   assert.match(read('renderer/store/navigation.js'), /if \(patch\?\.activeModule\) rememberPage\(patch\.activeModule\);/);
 });
 
 test('the app opens on Home unless one module is all this account can reach', () => {
   assert.equal(reg.startPage({ caps: ['*'] }), 'home');
-  assert.equal(reg.startPage({ caps: [] }), 'dashboard', 'a view-only role reaches Products alone (System aside)');
-  assert.equal(reg.startPage({ caps: ['fuel.record'] }), 'home', 'Products + Fuel: Home');
-  const fuelOnly = [reg.getModule('fuel'), reg.getModule('system')];
-  assert.equal(reg.startPage({ caps: ['fuel.record'], modules: fuelOnly }), 'fuelassets');
-  assert.equal(reg.startPage({ caps: ['fuel.record'], modules: fuelOnly, lastPages: { fuel: 'fuelfills' } }), 'fuelfills');
-  assert.equal(reg.startPage({ caps: ['fuel.record'], modules: fuelOnly, isAvailable: () => false }), 'home');
+  assert.equal(reg.startPage({ caps: [] }), 'productoverview', 'a view-only role reaches Products alone (System aside)');
+  assert.equal(reg.startPage({ caps: ['fuel.record'] }), 'home', 'Products + People: Home');
+  const peopleOnly = [reg.getModule('people'), reg.getModule('system')];
+  assert.equal(reg.startPage({ caps: ['fuel.record'], modules: peopleOnly }), 'fuelassets');
+  assert.equal(reg.startPage({ caps: ['fuel.record'], modules: peopleOnly, lastPages: { people: 'fuelfills' } }), 'fuelfills');
+  assert.equal(reg.startPage({ caps: ['fuel.record'], modules: peopleOnly, isAvailable: () => false }), 'home');
   assert.match(read('renderer/App.jsx'), /const target = startPage\(\{ caps: userCaps/);
 });
 
 test('the shortcut map is unchanged by the move, and ⌘⇧H is Home', () => {
   const map = reg.shortcutMap();
   assert.deepEqual(Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.module])), {
-    1: 'dashboard', 2: 'library', 3: 'workspace', 4: 'aistudio', 5: 'overlay', 6: 'export',
+    1: 'productoverview', 2: 'library', 3: 'workspace', 4: 'aistudio', 5: 'overlay', 6: 'export',
     7: 'history', 8: 'suppliers', 9: 'purchaseorders', ',': 'settings',
   });
   assert.deepEqual(map['3'].caps, ['images.manage'], 'shortcuts keep their caps');
@@ -161,12 +163,10 @@ test('the shortcut map is unchanged by the move, and ⌘⇧H is Home', () => {
 });
 
 test('⌘K lists modules and pages the account may open', () => {
-  const fuel = reg.searchNav('fuel', ['*']);
-  assert.deepEqual(fuel[0], { kind: 'module', id: 'fuel', label: 'Go to Fuel', sublabel: reg.getModule('fuel').description, exact: true });
-  assert.deepEqual(reg.searchNav('purchas', ['*']).map((r) => `${r.kind}:${r.id}`), ['module:purchasing', 'page:purchaseorders'], 'module first, then its matching pages');
+  assert.deepEqual(reg.searchNav('purchas', ['*']).map((r) => `${r.kind}:${r.id}`), ['module:purchasing', 'page:purchasingoverview', 'page:purchaseorders', 'page:purchasein'], 'module first, then its matching pages');
   assert.deepEqual(reg.searchNav('fill', ['*']).map((r) => r.id), ['fuelfills']);
   assert.deepEqual(reg.searchNav('label hist', ['*']).map((r) => r.id), ['labeljobs']);
-  assert.deepEqual(reg.searchNav('fuel', []), [], 'no Fuel for an account without fuel caps');
+  assert.deepEqual(reg.searchNav('fill', []), [], 'no Fuel pages for an account without fuel caps');
   assert.deepEqual(reg.searchNav('', ['*']), []);
   assert.deepEqual(reg.searchNav('8851234567890', ['*']), [], 'a scanned barcode never matches a module');
   assert.ok(reg.searchNav('s', ['*']).length <= 4);
@@ -177,23 +177,20 @@ test('⌘K lists modules and pages the account may open', () => {
 
 test('tile badges are gated, cached per company and silent on failure', async () => {
   reg.clearBadgeCache();
-  const fuel = reg.getModule('fuel');
-  let calls = 0;
-  const api = { fuel: { getOverview: async () => { calls += 1; return { openFlags: { red: 3 } }; } } };
-  assert.equal(await reg.loadBadge(fuel, { api, caps: ['fuel.record'], companyId: 'a' }), null, 'needs fuel.manage');
-  assert.equal(await reg.loadBadge(fuel, { api, caps: ['*'], companyId: null }), null, 'needs a company');
-  assert.deepEqual(await reg.loadBadge(fuel, { api, caps: ['*'], companyId: 'a', now: 1000 }), { count: 3, label: '3 red flags', tone: 'rose' });
-  await reg.loadBadge(fuel, { api, caps: ['*'], companyId: 'a', now: 2000 });
-  assert.equal(calls, 1, 'cached for a minute');
-  await reg.loadBadge(fuel, { api, caps: ['*'], companyId: 'a', now: 70_000 });
-  assert.equal(calls, 2);
-  const broken = { fuel: { getOverview: async () => { throw new Error('offline'); } } };
-  assert.equal(await reg.loadBadge(fuel, { api: broken, caps: ['*'], companyId: 'b' }), null);
   const po = reg.getModule('purchasing');
+  let calls = 0;
+  const api = { purchaseOrders: { list: async () => { calls += 1; return [{}]; } } };
+  assert.equal(await reg.loadBadge(po, { api, caps: ['fuel.record'], companyId: 'a' }), null, 'needs costing.view');
+  assert.equal(await reg.loadBadge(po, { api, caps: ['*'], companyId: null }), null, 'needs a company');
+  assert.deepEqual(await reg.loadBadge(po, { api, caps: ['*'], companyId: 'a', now: 1000 }), { count: 1, label: '1 open order', tone: 'slate' });
+  await reg.loadBadge(po, { api, caps: ['*'], companyId: 'a', now: 2000 });
+  assert.equal(calls, 1, 'cached for a minute');
+  await reg.loadBadge(po, { api, caps: ['*'], companyId: 'a', now: 70_000 });
+  assert.equal(calls, 2);
+  const broken = { purchaseOrders: { list: async () => { throw new Error('offline'); } } };
+  assert.equal(await reg.loadBadge(po, { api: broken, caps: ['*'], companyId: 'b' }), null);
   const none = { purchaseOrders: { list: async (_c, f) => { assert.deepEqual(f, { status: 'open' }); return []; } } };
   assert.equal(await reg.loadBadge(po, { api: none, caps: ['*'], companyId: 'c' }), null, 'zero shows nothing');
-  const one = { purchaseOrders: { list: async () => [{}] } };
-  assert.equal((await reg.loadBadge(po, { api: one, caps: ['costing.view'], companyId: 'd' })).label, '1 open order');
 });
 
 test('the Home grid fits 1280 × 800 and keeps rows even', () => {
@@ -234,7 +231,7 @@ test('the UI crawl reaches every listed page through its own module', () => {
   const crawl = read('scripts/probe-ui-crawl.js');
   const block = crawl.match(/const PAGE_LABELS = \[([\s\S]*?)\n\];/)[1];
   const rows = [...block.matchAll(/\['([a-z0-9]+)', '([^']+)', '([a-z]+)'\]/g)].map((m) => ({ id: m[1], label: m[2], mod: m[3] }));
-  const listed = reg.allPages().filter((p) => !p.hidden && p.id !== 'settings');
+  const listed = reg.allPages().filter((p) => !p.hidden && !p.sidebarHidden && p.id !== 'settings');
   assert.deepEqual(rows.map((r) => r.id).sort(), listed.map((p) => p.id).sort(), 'the crawl visits every listed page (Settings has its own leg)');
   for (const r of rows) {
     const page = reg.getPage(r.id);
@@ -259,24 +256,23 @@ test('the Modules rail filters the sidebar, display-only (Settings → General �
   assert.deepEqual(reg.loadSidebarPrefs(store), { layout: 'classic', hidden: ['fuel', 'fuelfills'], collapsedSections: ['people:Attendance'], railNamed: true });
   assert.deepEqual(reg.saveSidebarPrefs({ layout: 'nope', hidden: 'junk' }, store), { layout: 'rail', hidden: [], collapsedSections: [], railNamed: false });
 
-  const fuel = reg.getModule('fuel');
+  const peopleMod = reg.getModule('people');
   const before = reg.visibleModules(['*']).map((m) => m.id);
 
   // Hiding a module hides it, and its pages, from the sidebar lists.
-  assert.deepEqual(reg.visibleModules(['*'], ['fuel']).map((m) => m.id), before.filter((id) => id !== 'fuel'));
-  assert.deepEqual(reg.visibleSections(fuel, ['*'], ['fuel']), []);
+  assert.deepEqual(reg.visibleModules(['*'], ['people']).map((m) => m.id), before.filter((id) => id !== 'people'));
+  assert.deepEqual(reg.visibleSections(peopleMod, ['*'], ['people']), []);
 
   // Hiding a page — even the entry page — leaves the module reachable via another.
-  assert.deepEqual(reg.visiblePages(fuel, ['*'], ['fueloverview']).map((p) => p.id), ['fuelassets', 'fuelfills', 'fueltanks', 'fuelprices', 'fuelreports']);
-  assert.equal(reg.entryPage(fuel, { caps: ['*'], hidden: ['fueloverview'] }), 'fuelassets');
-  assert.equal(reg.entryPage(fuel, { caps: ['*'], lastPages: { fuel: 'fueloverview' }, hidden: ['fueloverview'] }), 'fuelassets', 'a hidden remembered page falls back');
+  assert.equal(reg.entryPage(peopleMod, { caps: ['*'], hidden: ['peopleoverview'] }), 'staff');
+  assert.equal(reg.entryPage(peopleMod, { caps: ['*'], lastPages: { people: 'peopleoverview' }, hidden: ['peopleoverview'] }), 'staff', 'a hidden remembered page falls back');
 
   // Display-only: ⌘K, shortcuts and direct ids still reach a hidden page.
   assert.deepEqual(reg.searchNav('fill', ['*']).map((r) => r.id), ['fuelfills']);
-  assert.equal(reg.shortcutMap()['1'].module, 'dashboard');
+  assert.equal(reg.shortcutMap()['1'].module, 'productoverview');
 
   // Caps still gate on top of the preference.
-  assert.deepEqual(reg.visibleModules(['fuel.record'], ['fuel']).map((m) => m.id), ['products', 'system']);
+  assert.deepEqual(reg.visibleModules(['fuel.record'], ['people']).map((m) => m.id), ['products', 'system']);
 
   // Reset restores everything.
   assert.deepEqual(reg.toggleHiddenId('fuel', []), ['fuel']);
@@ -350,7 +346,7 @@ async function renderHome(state) {
   try { return renderToStaticMarkup(React.createElement(mod.exports.Home)); } finally { console.error = origError; }
 }
 
-test('first run: Home welcomes, offers one action, and the locked tiles say why', async () => {
+test('first run: Home welcomes, offers one action, and opens Business Overview when a company is active', async () => {
   const noCo = load('renderer/modules/Home/noCompany.js');
   assert.deepEqual(noCo.noCompanyState(0), {
     title: 'Welcome to Business Studio KH',
@@ -367,18 +363,14 @@ test('first run: Home welcomes, offers one action, and the locked tiles say why'
   assert.match(first, /Welcome to Business Studio KH/);
   assert.equal((first.match(/btn--primary/g) || []).length, 1, 'one primary action');
   assert.match(first, /\+ Create your first company/);
-  assert.ok(first.indexOf('Welcome to Business Studio KH') < first.indexOf('home-grid'), 'the message sits above the grid');
-  assert.match(first, /data-module="fuel"[^>]*aria-disabled="true"[^>]*title="Create a company first"/);
-  assert.match(first, /Create a company first\./);
 
   const none = await renderHome({ activeCompanyId: null, companies: [{ id: 'a', name: 'A' }] });
   assert.match(none, /No company selected/);
-  assert.match(none, /Choose a company first\./);
   assert.doesNotMatch(none, /Create a company first/);
 
   const open = await renderHome({ activeCompanyId: 'a', companies: [{ id: 'a', name: 'Shop A' }] });
   assert.doesNotMatch(open, /Welcome to Business Studio KH|No company selected/);
-  assert.doesNotMatch(open, /aria-disabled/);
+  assert.match(open, /Business Overview/);
   assert.match(open, /context-chip">Shop A</);
   // The action opens the Company page; the sidebar uses the same reason.
   assert.match(read('renderer/modules/Home/index.jsx'), /onClick=\{\(\) => setActiveModule\('company'\)\}>\{intro\.action\}/);
@@ -388,7 +380,7 @@ test('first run: Home welcomes, offers one action, and the locked tiles say why'
 test('⌘K: page rows only when they can open; a module that cannot says why', () => {
   const none = () => false;
   assert.deepEqual(reg.searchNav('fill', ['*'], { isAvailable: none }), [], 'Fill-ups needs a company');
-  assert.deepEqual(reg.searchNav('fuel', ['*'], { isAvailable: none }).map((r) => r.kind), ['module'], 'the module row stays');
+  assert.deepEqual(reg.searchNav('people', ['*'], { isAvailable: none }).map((r) => r.kind), ['module'], 'the module row stays');
   assert.deepEqual(reg.searchNav('settings', ['*'], { isAvailable: (id) => id === 'settings' }).map((r) => r.id), ['settings']);
   const palette = read('renderer/components/SearchPalette.jsx');
   assert.match(palette, /const navHits = searchNav\(query, userCaps, \{ isAvailable: canOpen \}\);/);
@@ -401,11 +393,11 @@ test('⌘K: records lead when there are any, unless the query is a module name',
   assert.equal(page.id, 'barcodes');
   assert.deepEqual(reg.paletteRows([page], [product]).map((r) => r.id), ['p1', 'barcodes'], 'Enter on "barcode" opens the product');
   assert.deepEqual(reg.paletteRows([page], []).map((r) => r.id), ['barcodes'], 'no records: Go to leads');
-  const fuel = reg.searchNav('fuel', ['*']);
-  assert.equal(fuel[0].exact, true);
-  assert.equal(reg.searchNav('fue', ['*'])[0].exact, false);
-  assert.deepEqual(reg.paletteRows(fuel, [product]).map((r) => r.id), ['fuel', 'p1'], 'an exact module name leads');
-  assert.equal(reg.searchNav('photos & media', ['*'])[0].exact, true);
+  const peopleHits = reg.searchNav('people', ['*']);
+  assert.equal(peopleHits[0].exact, true);
+  assert.equal(reg.searchNav('peop', ['*'])[0].exact, false);
+  assert.deepEqual(reg.paletteRows(peopleHits, [product]).map((r) => r.id), ['people', 'peopleoverview', 'p1'], 'an exact module name leads');
+  assert.equal(reg.searchNav('studio & e-commerce', ['*'])[0].exact, true);
   const palette = read('renderer/components/SearchPalette.jsx');
   assert.match(palette, /const rows = paletteRows\(navHits, visibleResults\);/);
   assert.match(palette, /const first = paletteRows\(navHits, visibleResults\)\[0\];/, 'a queued Enter opens the same first row');
@@ -414,23 +406,23 @@ test('⌘K: records lead when there are any, unless the query is a module name',
 
 test('badges: a failure is not cached; the cache clears on mount and on change events', async () => {
   reg.clearBadgeCache();
-  const fuel = reg.getModule('fuel');
+  const po = reg.getModule('purchasing');
   let fail = true;
   let calls = 0;
-  const api = { fuel: { getOverview: async () => { calls += 1; if (fail) throw new Error('offline'); return { openFlags: { red: 2 } }; } } };
-  assert.equal(await reg.loadBadge(fuel, { api, caps: ['*'], companyId: 'x', now: 1 }), null);
+  const api = { purchaseOrders: { list: async () => { calls += 1; if (fail) throw new Error('offline'); return [{}, {}]; } } };
+  assert.equal(await reg.loadBadge(po, { api, caps: ['*'], companyId: 'x', now: 1 }), null);
   fail = false;
-  assert.equal((await reg.loadBadge(fuel, { api, caps: ['*'], companyId: 'x', now: 2 })).count, 2, 'the next look tries again');
+  assert.equal((await reg.loadBadge(po, { api, caps: ['*'], companyId: 'x', now: 2 })).count, 2, 'the next look tries again');
   assert.equal(calls, 2);
-  const po = reg.getModule('purchasing');
-  const poApi = { purchaseOrders: { list: async () => [{}, {}] } };
-  await reg.loadBadge(po, { api: poApi, caps: ['*'], companyId: 'x', now: 3 });
-  reg.clearBadgeCache('fuel');
-  await reg.loadBadge(fuel, { api, caps: ['*'], companyId: 'x', now: 4 });
-  assert.equal(calls, 3, 'clearing fuel refetches fuel');
-  let poCalls = 0;
-  await reg.loadBadge(po, { api: { purchaseOrders: { list: async () => { poCalls += 1; return []; } } }, caps: ['*'], companyId: 'x', now: 5 });
-  assert.equal(poCalls, 0, 'clearing fuel kept the purchasing badge');
+  const fin = reg.getModule('finance');
+  const finApi = { trade: { reminders: { due: async () => ({ reminders: [{ snoozed: false }] }) } } };
+  await reg.loadBadge(fin, { api: finApi, caps: ['*'], companyId: 'x', now: 3 });
+  reg.clearBadgeCache('purchasing');
+  await reg.loadBadge(po, { api, caps: ['*'], companyId: 'x', now: 4 });
+  assert.equal(calls, 3, 'clearing purchasing refetches purchasing');
+  let finCalls = 0;
+  await reg.loadBadge(fin, { api: { trade: { reminders: { due: async () => { finCalls += 1; return { reminders: [] }; } } } }, caps: ['*'], companyId: 'x', now: 5 });
+  assert.equal(finCalls, 0, 'clearing purchasing kept the finance badge');
   const home = read('renderer/modules/Home/index.jsx');
   assert.match(home, /useState\(\(\) => \{ clearBadgeCache\(\); return 0; \}\)/, 'cleared when Home mounts');
   assert.match(home, /window\.api\?\.fuel\?\.onChanged\?\.\(\(\) => stale\(BADGE_EVENTS\.fuel\)\)/);

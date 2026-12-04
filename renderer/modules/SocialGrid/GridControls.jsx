@@ -1,14 +1,13 @@
 /**
  * v0.1.25 — Social Grid settings.
  *
- * Split out of index.jsx because the recipe has a lot of independent knobs and
- * one file with the whole editor in it stops being readable. Every control here
- * is a plain patch into `config`; the actual meaning of each field (and every
- * clamp) lives in main/util/socialGridModel.js, so this file never has to
- * re-implement a rule — it only displays one.
+ * Organized into 4 focused inspector tabs (Products, Layout, Style, Watermark)
+ * so users never have to scroll past a 9-card wall to tweak a logo or price.
+ * Every control patches into `config`; normalization and clamps live in
+ * main/util/socialGridModel.js.
  */
 import { useState } from 'react';
-import { Button, Input, Pagination, Select, paginate } from '../../components/ui.jsx';
+import { Button, Input, Pagination, Select, SliderField, paginate } from '../../components/ui.jsx';
 import { OverlayControls } from './OverlayControls.jsx';
 
 /** Sizes that Facebook and Instagram actually accept. Square is first and is
@@ -57,6 +56,15 @@ export const STOCK_OPTIONS = [
   { value: 'range',     label: 'Between two numbers' },
 ];
 
+const BG_SWATCHES = ['#ffffff', '#f8fafc', '#f3f4f6', '#111827', '#0f172a'];
+
+const CONTROL_TABS = [
+  { key: 'products', label: 'Products' },
+  { key: 'layout', label: 'Layout' },
+  { key: 'style', label: 'Style' },
+  { key: 'watermark', label: 'Watermark' },
+];
+
 function Section({ title, hint, children }) {
   return (
     <section className="social-controls__section">
@@ -72,14 +80,11 @@ function Section({ title, hint, children }) {
  *  one place that decides ordering instead of two that can disagree. */
 function ProductPicker({ products, selectedIds, onChange }) {
   const [query, setQuery] = useState('');
-  // v0.1.89: paged (§10). The list used to stop at the first 300 matches with
-  // no way to reach product 301 except by searching for it.
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
   const [pickedOnly, setPickedOnly] = useState(false);
   const selected = new Set(selectedIds);
   const q = query.trim().toLowerCase();
-  // Multi-word AND, the same way the Export Center's search works.
   const terms = q.split(/\s+/).filter(Boolean);
   const matches = products.filter((p) => {
     if (pickedOnly && !selected.has(p.id)) return false;
@@ -93,8 +98,6 @@ function ProductPicker({ products, selectedIds, onChange }) {
   function toggle(id) {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id); else next.add(id);
-    // Preserve the order the user ticked them in; the sort setting reorders
-    // them at render time anyway.
     onChange(selectedIds.filter((x) => next.has(x)).concat([...next].filter((x) => !selectedIds.includes(x))));
   }
 
@@ -102,7 +105,7 @@ function ProductPicker({ products, selectedIds, onChange }) {
     <div className="social-picker">
       <div className="social-picker__bar">
         <Input value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} placeholder="Search SKU, name or barcode" />
-        <Button variant="ghost" onClick={() => onChange([])} disabled={!selectedIds.length}>Clear</Button>
+        <Button variant="ghost" size="sm" onClick={() => onChange([])} disabled={!selectedIds.length}>Clear</Button>
       </div>
       <p className="social-picker__count">
         {selectedIds.length} picked
@@ -145,226 +148,287 @@ function ProductPicker({ products, selectedIds, onChange }) {
 }
 
 export function GridControls({ config, onChange, brands, categories, products, priceGroups = [] }) {
+  const [tab, setTab] = useState('products');
   const c = config;
   const set = (patch) => onChange(patch);
-  const canvasId = CANVAS_PRESETS.find((p) => p.width === c.width && p.height === c.height)?.id
-    ?? (c.width === c.height ? 'custom-square' : 'custom');
+  const canvasId = CANVAS_PRESETS.find((p) => p.width === c.width && p.height === c.height)?.id ?? 'custom';
   const gridId = GRID_PRESETS.find((p) => p.columns === c.columns && p.rows === c.rows)?.id ?? 'custom';
+  const bgHex = /^#[0-9a-f]{6}$/i.test(String(c.background || '').trim()) ? String(c.background).trim() : '#ffffff';
 
   return (
     <aside className="social-controls">
-      <Section title="Which products" hint="A saved post is a recipe — the products are worked out fresh every time you open it, so new stock and new products appear automatically.">
-        <label className="field">
-          <span className="field__label">Choose by</span>
-          <Select value={c.source} onChange={(e) => set({ source: e.target.value })}>
-            <option value="all">Everything in the catalogue</option>
-            <option value="brand">One brand</option>
-            <option value="category">One category</option>
-            <option value="subcategory">One subcategory</option>
-            <option value="picked">Hand-picked products</option>
-          </Select>
-        </label>
+      <div className="social-tabs" role="tablist" aria-label="Post settings sections">
+        {CONTROL_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            className={`social-tab${tab === t.key ? ' is-active' : ''}`}
+            onClick={() => setTab(t.key)}
+          >
+            {t.label}
+            {t.key === 'watermark' && (c.overlays || []).length > 0 ? (
+              <span className="social-tab__badge">{c.overlays.length}</span>
+            ) : null}
+          </button>
+        ))}
+      </div>
 
-        {c.source === 'brand' ? (
-          <label className="field">
-            <span className="field__label">Brand</span>
-            <Select value={c.brandId || ''} onChange={(e) => set({ brandId: e.target.value || null })}>
-              <option value="">— Pick a brand —</option>
-              {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </Select>
-          </label>
-        ) : null}
-
-        {c.source === 'category' ? (
-          <label className="field">
-            <span className="field__label">Category</span>
-            <Select value={c.categoryId || ''} onChange={(e) => set({ categoryId: e.target.value || null })}>
-              <option value="">— Pick a category —</option>
-              {categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-            </Select>
-          </label>
-        ) : null}
-
-        {c.source === 'subcategory' ? (
-          <label className="field">
-            <span className="field__label">Subcategory</span>
-            <Input value={c.subcategory || ''} onChange={(e) => set({ subcategory: e.target.value })} placeholder="e.g. Running shoes" />
-            <span className="field__hint">Must match the subcategory text on the product exactly (capitalisation is ignored).</span>
-          </label>
-        ) : null}
-
-        {c.source === 'picked' ? (
-          <ProductPicker
-            products={products}
-            selectedIds={c.productIds || []}
-            onChange={(ids) => set({ productIds: ids })}
-          />
-        ) : null}
-
-        <label className="field">
-          <span className="field__label">Stock level</span>
-          <Select value={c.stockScope} onChange={(e) => set({ stockScope: e.target.value })}>
-            {STOCK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </Select>
-        </label>
-
-        {(c.stockScope === 'in' || c.stockScope === 'low') ? (
-          <label className="field">
-            <span className="field__label">Treat as “running low” at or below</span>
-            <Input type="number" min="0" value={c.lowStockAt} onChange={(e) => set({ lowStockAt: e.target.value })} />
-          </label>
-        ) : null}
-
-        {c.stockScope === 'range' ? (
-          <div className="control-grid">
-            <label className="field"><span className="field__label">From</span><Input type="number" value={c.stockMin ?? ''} onChange={(e) => set({ stockMin: e.target.value })} /></label>
-            <label className="field"><span className="field__label">To</span><Input type="number" value={c.stockMax ?? ''} onChange={(e) => set({ stockMax: e.target.value })} /></label>
-          </div>
-        ) : null}
-
-        {c.stockScope === 'any' ? (
-          <p className="social-controls__note">
-            Stock is ignored. Products you have not counted still appear — a blank count is not treated as zero.
-          </p>
-        ) : null}
-
-        <label className="field">
-          <span className="field__label">Maximum products</span>
-          <Input type="number" min="0" value={c.limit} onChange={(e) => set({ limit: e.target.value })} />
-          <span className="field__hint">0 means no limit. Anything past the grid size becomes another image.</span>
-        </label>
-
-        <label className="field">
-          <span className="field__label">Include inactive products</span>
-          <span className="field__row">
-            <input type="checkbox" checked={!c.excludeInactive} onChange={(e) => set({ excludeInactive: !e.target.checked })} />
-            <span>Yes, include products marked inactive</span>
-          </span>
-        </label>
-      </Section>
-
-      <Section title="What order">
-        <label className="field">
-          <span className="field__label">Arrange by</span>
-          <Select value={c.sortBy} onChange={(e) => set({ sortBy: e.target.value })}>
-            {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </Select>
-        </label>
-      </Section>
-
-      <Section title="Image size">
-        <div className="social-choices">
-          {CANVAS_PRESETS.map((p) => (
-            <button type="button" key={p.id} className={canvasId === p.id ? 'is-active' : ''} onClick={() => set({ width: p.width, height: p.height })}>
-              <strong>{p.name}</strong>
-              <span>{p.width} × {p.height}</span>
-              <small>{p.hint}</small>
-            </button>
-          ))}
-        </div>
-        <div className="control-grid">
-          <label className="field"><span className="field__label">Width (px)</span><Input type="number" value={c.width} onChange={(e) => set({ width: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Height (px)</span><Input type="number" value={c.height} onChange={(e) => set({ height: e.target.value })} /></label>
-        </div>
-        <label className="field">
-          <span className="field__label">Background</span>
-          <Input type="color" value={c.background} onChange={(e) => set({ background: e.target.value })} />
-        </label>
-      </Section>
-
-      <Section title="Grid" hint="One image holds this many products. Any extras continue on a second image.">
-        <div className="social-choices social-choices--compact">
-          {GRID_PRESETS.map((g) => (
-            <button type="button" key={g.id} className={gridId === g.id ? 'is-active' : ''} onClick={() => set({ columns: g.columns, rows: g.rows })}>
-              <strong>{g.label}</strong>
-              <span>{g.columns * g.rows} per image</span>
-            </button>
-          ))}
-        </div>
-        <div className="control-grid">
-          <label className="field"><span className="field__label">Columns</span><Input type="number" min="1" max="8" value={c.columns} onChange={(e) => set({ columns: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Rows</span><Input type="number" min="1" max="8" value={c.rows} onChange={(e) => set({ rows: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Gap (px)</span><Input type="number" min="0" value={c.gap} onChange={(e) => set({ gap: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Edge padding (px)</span><Input type="number" min="0" value={c.padding} onChange={(e) => set({ padding: e.target.value })} /></label>
-        </div>
-        <label className="field">
-          <span className="field__label">Photos</span>
-          <Select value={c.photoFit} onChange={(e) => set({ photoFit: e.target.value })}>
-            <option value="contain">Show the whole photo (no cropping)</option>
-            <option value="cover">Fill the cell (crops the edges)</option>
-          </Select>
-        </label>
-      </Section>
-
-      <Section title="What each tile shows">
-        <div className="social-toggles">
-          {[
-            ['showPhoto', 'Product photo'],
-            ['showName', 'Product name'],
-            ['showPrice', 'Price'],
-            ['showBrand', 'Brand name'],
-            ['showStock', 'Stock note'],
-            ['showSku', 'SKU'],
-          ].map(([key, label]) => (
-            <label key={key} className="switch-row">
-              <input type="checkbox" checked={!!c[key]} onChange={(e) => set({ [key]: e.target.checked })} />
-              <span>{label}</span>
-            </label>
-          ))}
-        </div>
-        {c.showPrice ? (
-          <>
+      {tab === 'products' ? (
+        <>
+          <Section title="Product source" hint="Saved posts stay dynamic — new stock and new items appear automatically.">
             <label className="field">
-              <span className="field__label">Which price</span>
-              <Select value={c.priceSource} onChange={(e) => set({ priceSource: e.target.value })}>
-                <option value="retail">Retail</option>
-                <option value="wholesale">Wholesale</option>
-                {priceGroups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+              <span className="field__label">Choose by</span>
+              <Select value={c.source} onChange={(e) => set({ source: e.target.value })}>
+                <option value="all">Everything in the catalogue</option>
+                <option value="brand">One brand</option>
+                <option value="category">One category</option>
+                <option value="subcategory">One subcategory</option>
+                <option value="picked">Hand-picked products</option>
               </Select>
-              <span className="field__hint">Make one post with retail prices and another with wholesale from the same products — nothing is overwritten. Custom groups come from Settings → General → Price groups.</span>
             </label>
+
+            {c.source === 'brand' ? (
+              <label className="field">
+                <span className="field__label">Brand</span>
+                <Select value={c.brandId || ''} onChange={(e) => set({ brandId: e.target.value || null })}>
+                  <option value="">— Pick a brand —</option>
+                  {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </Select>
+              </label>
+            ) : null}
+
+            {c.source === 'category' ? (
+              <label className="field">
+                <span className="field__label">Category</span>
+                <Select value={c.categoryId || ''} onChange={(e) => set({ categoryId: e.target.value || null })}>
+                  <option value="">— Pick a category —</option>
+                  {categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </Select>
+              </label>
+            ) : null}
+
+            {c.source === 'subcategory' ? (
+              <label className="field">
+                <span className="field__label">Subcategory</span>
+                <Input value={c.subcategory || ''} onChange={(e) => set({ subcategory: e.target.value })} placeholder="e.g. Vanity basins" />
+                <span className="field__hint">Matches the subcategory text on each product (case-insensitive).</span>
+              </label>
+            ) : null}
+
+            {c.source === 'picked' ? (
+              <ProductPicker
+                products={products}
+                selectedIds={c.productIds || []}
+                onChange={(ids) => set({ productIds: ids })}
+              />
+            ) : null}
+          </Section>
+
+          <Section title="Filters & ordering">
             <label className="field">
-              <span className="field__label">Currency fallback</span>
-              <Input value={c.currencySymbol} onChange={(e) => set({ currencySymbol: e.target.value })} placeholder="$" />
-              <span className="field__hint">Used only when a product has no currency of its own.</span>
+              <span className="field__label">Stock level</span>
+              <Select value={c.stockScope} onChange={(e) => set({ stockScope: e.target.value })}>
+                {STOCK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </Select>
             </label>
-          </>
-        ) : null}
-        <div className="control-grid">
-          <label className="field"><span className="field__label">Name size</span><Input type="number" value={c.nameSize} onChange={(e) => set({ nameSize: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Price size</span><Input type="number" value={c.priceSize} onChange={(e) => set({ priceSize: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Small text size</span><Input type="number" value={c.metaSize} onChange={(e) => set({ metaSize: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Corner rounding</span><Input type="number" min="0" value={c.radius} onChange={(e) => set({ radius: e.target.value })} /></label>
-        </div>
-        <p className="social-controls__note">Text sizes are for a 3-column grid and shrink automatically when you add more columns.</p>
-      </Section>
 
-      <Section title="Heading and footer" hint="Optional. Leave them blank for a clean grid of just products.">
-        <label className="field"><span className="field__label">Title</span><Input value={c.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. New arrivals" /></label>
-        <label className="field"><span className="field__label">Subtitle</span><Input value={c.subtitle} onChange={(e) => set({ subtitle: e.target.value })} placeholder="e.g. Nike — spring range" /></label>
-        <label className="field"><span className="field__label">Footer</span><Input value={c.footer} onChange={(e) => set({ footer: e.target.value })} placeholder="e.g. order at shop.example.com" /></label>
-        <div className="control-grid">
-          <label className="field"><span className="field__label">Title size</span><Input type="number" value={c.titleSize} onChange={(e) => set({ titleSize: e.target.value })} /></label>
-          <label className="field"><span className="field__label">Footer size</span><Input type="number" value={c.footerSize} onChange={(e) => set({ footerSize: e.target.value })} /></label>
-        </div>
-      </Section>
+            {(c.stockScope === 'in' || c.stockScope === 'low') ? (
+              <label className="field">
+                <span className="field__label">Low-stock threshold</span>
+                <Input type="number" min="0" value={c.lowStockAt} onChange={(e) => set({ lowStockAt: e.target.value })} />
+              </label>
+            ) : null}
 
-      <Section
-        title="Watermark and overlays"
-        hint="Faint text or a logo drawn over the whole post. A semi-transparent mark is very hard for someone else to crop out and pass off as their own."
-      >
-        <OverlayControls overlays={c.overlays || []} onChange={(overlays) => set({ overlays })} />
-      </Section>
+            {c.stockScope === 'range' ? (
+              <div className="control-grid">
+                <label className="field"><span className="field__label">From</span><Input type="number" value={c.stockMin ?? ''} onChange={(e) => set({ stockMin: e.target.value })} /></label>
+                <label className="field"><span className="field__label">To</span><Input type="number" value={c.stockMax ?? ''} onChange={(e) => set({ stockMax: e.target.value })} /></label>
+              </div>
+            ) : null}
 
-      <Section title="Output file">
-        <label className="field">
-          <span className="field__label">Format</span>
-          <Select value={c.format} onChange={(e) => set({ format: e.target.value })}>
-            <option value="png">PNG — sharpest text</option>
-            <option value="jpeg">JPG — smaller file</option>
-          </Select>
-        </label>
-      </Section>
+            <div className="social-toggles">
+              <label className="switch-row">
+                <input type="checkbox" checked={!!c.requirePhoto} onChange={(e) => set({ requirePhoto: e.target.checked })} />
+                <span>Only products with a photo</span>
+              </label>
+              <label className="switch-row">
+                <input type="checkbox" checked={!c.excludeInactive} onChange={(e) => set({ excludeInactive: !e.target.checked })} />
+                <span>Include inactive products</span>
+              </label>
+            </div>
+
+            <div className="control-grid">
+              <label className="field">
+                <span className="field__label">Arrange by</span>
+                <Select value={c.sortBy} onChange={(e) => set({ sortBy: e.target.value })}>
+                  {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+              </label>
+              <label className="field">
+                <span className="field__label">Max products</span>
+                <Input type="number" min="0" value={c.limit} onChange={(e) => set({ limit: e.target.value })} title="0 means no cap" />
+              </label>
+            </div>
+          </Section>
+        </>
+      ) : null}
+
+      {tab === 'layout' ? (
+        <>
+          <Section title="Canvas size">
+            <label className="field">
+              <span className="field__label">Preset size</span>
+              <Select
+                value={canvasId}
+                onChange={(e) => {
+                  const found = CANVAS_PRESETS.find((p) => p.id === e.target.value);
+                  if (found) set({ width: found.width, height: found.height });
+                }}
+              >
+                {CANVAS_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.width} × {p.height})</option>
+                ))}
+                {canvasId === 'custom' ? <option value="custom">Custom ({c.width} × {c.height})</option> : null}
+              </Select>
+            </label>
+            <div className="control-grid">
+              <label className="field"><span className="field__label">Width (px)</span><Input type="number" min="200" max="8000" value={c.width} onChange={(e) => set({ width: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Height (px)</span><Input type="number" min="200" max="8000" value={c.height} onChange={(e) => set({ height: e.target.value })} /></label>
+            </div>
+            <div className="field">
+              <span className="field__label">Background</span>
+              <div className="ovl-color-row">
+                <Input type="color" value={bgHex} onChange={(e) => set({ background: e.target.value })} aria-label="Background color" />
+                <span className="ovl-color-hex">{bgHex.toUpperCase()}</span>
+              </div>
+              <div className="social-color-swatches">
+                {BG_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch}
+                    type="button"
+                    className={`social-color-swatch${bgHex.toLowerCase() === swatch ? ' is-active' : ''}`}
+                    style={{ backgroundColor: swatch }}
+                    title={swatch.toUpperCase()}
+                    aria-label={`Background ${swatch}`}
+                    onClick={() => set({ background: swatch })}
+                  />
+                ))}
+              </div>
+            </div>
+          </Section>
+
+          <Section title="Grid & framing">
+            <div className="social-choices social-choices--compact">
+              {GRID_PRESETS.map((g) => (
+                <button type="button" key={g.id} className={gridId === g.id ? 'is-active' : ''} onClick={() => set({ columns: g.columns, rows: g.rows })}>
+                  <strong>{g.label}</strong>
+                  <span>{g.columns * g.rows} tiles</span>
+                </button>
+              ))}
+            </div>
+            <div className="control-grid">
+              <label className="field"><span className="field__label">Columns</span><Input type="number" min="1" max="8" value={c.columns} onChange={(e) => set({ columns: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Rows</span><Input type="number" min="1" max="8" value={c.rows} onChange={(e) => set({ rows: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Gap (px)</span><Input type="number" min="0" value={c.gap} onChange={(e) => set({ gap: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Padding (px)</span><Input type="number" min="0" value={c.padding} onChange={(e) => set({ padding: e.target.value })} /></label>
+            </div>
+            <label className="field">
+              <span className="field__label">Photo fit</span>
+              <Select value={c.photoFit} onChange={(e) => set({ photoFit: e.target.value })}>
+                <option value="contain">Show whole photo (no cropping)</option>
+                <option value="cover">Fill cell (crops edges)</option>
+              </Select>
+            </label>
+          </Section>
+
+          <Section title="Output file">
+            <label className="field">
+              <span className="field__label">Format</span>
+              <Select value={c.format} onChange={(e) => set({ format: e.target.value })}>
+                <option value="png">PNG — sharpest text</option>
+                <option value="jpeg">JPG — smaller file</option>
+              </Select>
+            </label>
+            {c.format === 'jpeg' ? (
+              <SliderField
+                label="JPEG quality"
+                min={50}
+                max={100}
+                step={1}
+                suffix="%"
+                value={Number(c.quality) || 92}
+                onChange={(v) => set({ quality: v })}
+              />
+            ) : null}
+          </Section>
+        </>
+      ) : null}
+
+      {tab === 'style' ? (
+        <>
+          <Section title="Tile content">
+            <div className="social-toggles social-toggles--2col">
+              {[
+                ['showPhoto', 'Product photo'],
+                ['showName', 'Product name'],
+                ['showPrice', 'Price'],
+                ['showBrand', 'Brand name'],
+                ['showStock', 'Stock note'],
+                ['showSku', 'SKU'],
+              ].map(([key, label]) => (
+                <label key={key} className="switch-row">
+                  <input type="checkbox" checked={!!c[key]} onChange={(e) => set({ [key]: e.target.checked })} />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            {c.showPrice ? (
+              <>
+                <label className="field">
+                  <span className="field__label">Price level</span>
+                  <Select value={c.priceSource} onChange={(e) => set({ priceSource: e.target.value })}>
+                    <option value="retail">Retail</option>
+                    <option value="wholesale">Wholesale</option>
+                    {priceGroups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+                  </Select>
+                  <span className="field__hint">Custom groups come from Products → Price Groups.</span>
+                </label>
+                <label className="field">
+                  <span className="field__label">Currency fallback</span>
+                  <Input value={c.currencySymbol} onChange={(e) => set({ currencySymbol: e.target.value })} placeholder="$" />
+                </label>
+              </>
+            ) : null}
+            <div className="control-grid">
+              <label className="field"><span className="field__label">Name size</span><Input type="number" value={c.nameSize} onChange={(e) => set({ nameSize: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Price size</span><Input type="number" value={c.priceSize} onChange={(e) => set({ priceSize: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Meta size</span><Input type="number" value={c.metaSize} onChange={(e) => set({ metaSize: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Tile radius</span><Input type="number" min="0" value={c.radius} onChange={(e) => set({ radius: e.target.value })} /></label>
+            </div>
+          </Section>
+
+          <Section title="Heading & footer" hint="Optional text above and below the grid.">
+            <label className="field"><span className="field__label">Title</span><Input value={c.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. New arrivals" /></label>
+            <label className="field"><span className="field__label">Subtitle</span><Input value={c.subtitle} onChange={(e) => set({ subtitle: e.target.value })} placeholder="e.g. Royal Sanitaryware" /></label>
+            <label className="field"><span className="field__label">Footer</span><Input value={c.footer} onChange={(e) => set({ footer: e.target.value })} placeholder="e.g. Telegram @ktceramic" /></label>
+            <div className="control-grid">
+              <label className="field"><span className="field__label">Title size</span><Input type="number" value={c.titleSize} onChange={(e) => set({ titleSize: e.target.value })} /></label>
+              <label className="field"><span className="field__label">Footer size</span><Input type="number" value={c.footerSize} onChange={(e) => set({ footerSize: e.target.value })} /></label>
+            </div>
+          </Section>
+        </>
+      ) : null}
+
+      {tab === 'watermark' ? (
+        <Section
+          title="Watermark & overlays"
+          hint="Faint text or a logo drawn over the post to protect your photos when shared online."
+        >
+          <OverlayControls overlays={c.overlays || []} onChange={(overlays) => set({ overlays })} />
+        </Section>
+      ) : null}
     </aside>
   );
 }

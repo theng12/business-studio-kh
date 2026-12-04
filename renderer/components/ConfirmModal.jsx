@@ -88,6 +88,7 @@ export function ConfirmModal({
     <Modal
       open={open}
       onClose={onCancel}
+      confirmOnDirty={false}
       title={title}
       closeOnBackdrop={closeOnBackdrop}
       footer={

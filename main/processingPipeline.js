@@ -8,6 +8,9 @@ const { slugify } = require('./util/slug');
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 function parseHexColor(hex) {
+  if (String(hex || '').toLowerCase() === 'transparent') {
+    return { r: 0, g: 0, b: 0, alpha: 0 };
+  }
   const fallback = { r: 255, g: 255, b: 255, alpha: 1 };
   if (!HEX_RE.test(hex)) return fallback;
   let h = hex.slice(1);
@@ -80,12 +83,25 @@ async function processImage({ sku, originalFilename, foregroundBuffer, settings 
     }
   }
 
-  // Brightness / contrast / auto-adjust
+  // Brightness / contrast / saturation / warmth / auto-adjust
   const brightness = clampNumber(Number(settings.brightness ?? 0), -100, 100);
   const contrast   = clampNumber(Number(settings.contrast   ?? 0), -100, 100);
+  const saturation = clampNumber(Number(settings.tone?.saturation ?? 0), -100, 100);
+  const warmth     = clampNumber(Number(settings.tone?.warmth ?? 0), -100, 100);
 
   if (brightness !== 0) {
     fg = fg.modulate({ brightness: 1 + brightness / 100 });
+  }
+  if (saturation !== 0) {
+    fg = fg.modulate({ saturation: Math.max(0, 1 + saturation / 100) });
+  }
+  if (warmth !== 0) {
+    const w = warmth / 100;
+    fg = fg.recomb([
+      [1 + 0.14 * w, 0, 0],
+      [0, 1 + 0.03 * w, 0],
+      [0, 0, 1 - 0.14 * w],
+    ]);
   }
   if (contrast !== 0) {
     const a = 1 + contrast / 100;
@@ -129,7 +145,10 @@ async function processImage({ sku, originalFilename, foregroundBuffer, settings 
 
   /* ── 2. Build canvas ───────────────────────────────────────── */
 
-  const bgColor = parseHexColor(settings.backgroundColor || '#FFFFFF');
+  const transparentBg = String(settings.backgroundColor || '').toLowerCase() === 'transparent' && !!settings.removeBackground;
+  const bgColor = transparentBg
+    ? { r: 0, g: 0, b: 0, alpha: 0 }
+    : parseHexColor(String(settings.backgroundColor || '').toLowerCase() === 'transparent' ? '#FFFFFF' : (settings.backgroundColor || '#FFFFFF'));
   let canvas = sharp({
     create: {
       width: canvasW,
@@ -289,14 +308,25 @@ async function processImage({ sku, originalFilename, foregroundBuffer, settings 
   /* ── 6. Save ───────────────────────────────────────────────── */
 
   const baseName = path.basename(originalFilename, path.extname(originalFilename));
+  const reqFmt = String(settings.outputFormat || 'png').toLowerCase();
+  const format = (reqFmt === 'jpg' || reqFmt === 'jpeg') && !transparentBg
+    ? 'jpg'
+    : (reqFmt === 'webp' ? 'webp' : 'png');
+  const quality = clampNumber(Math.round(Number(settings.outputQuality ?? 92)), 60, 100);
   // A processing attempt must never write through another row's referenced
   // output. SKU + positional source names are shared across companies and are
   // mutable after reorders, so give every attempt its own uncommitted file.
-  const outFilename = `${baseName}-${crypto.randomUUID()}.png`;
+  const outFilename = `${baseName}-${crypto.randomUUID()}.${format}`;
   const { dir: outDir, safeSku } = processedDirForSku(sku);
   const outAbs = path.join(outDir, outFilename);
 
-  await canvas.png({ compressionLevel: 7 }).toFile(outAbs);
+  if (format === 'jpg') {
+    await canvas.flatten({ background: bgColor }).jpeg({ quality, mozjpeg: true }).toFile(outAbs);
+  } else if (format === 'webp') {
+    await canvas.webp({ quality }).toFile(outAbs);
+  } else {
+    await canvas.png({ compressionLevel: 7 }).toFile(outAbs);
+  }
 
   // Always emit the *slugified* SKU in the stored relative path so it round-
   // trips correctly through the app-image:// protocol.

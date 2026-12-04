@@ -77,11 +77,45 @@ test('byKey resolves known keys, bare ids, and synthesizes unseen OpenAI models'
   assert.equal(future.supportsSource, true);
 });
 
-test('byKey rejects retired kie.ai / fal.ai task rows', () => {
+test('byKey rejects retired kie.ai / un-prefixed fal.ai task rows', () => {
   assert.equal(models.byKey('kie:gpt-image-2-image-to-image'), null);
   assert.equal(models.byKey('fal-ai/nano-banana/edit'), null);
   assert.equal(models.byKey(''), null);
   assert.equal(models.byKey(null), null);
+});
+
+test('multi-provider resolution supports gemini, together, fal, and custom', () => {
+  const gem = models.byKey('gemini:gemini-2.5-flash-image');
+  assert.equal(gem.provider, 'gemini');
+  assert.equal(gem.providerLabel, 'Google Gemini');
+  assert.equal(gem.supportsSource, true);
+
+  const img = models.byKey('gemini:imagen-3.0-generate-002');
+  assert.equal(img.provider, 'gemini');
+  assert.equal(img.supportsSource, false);
+
+  const tog = models.byKey('together:black-forest-labs/FLUX.1-kontext-pro');
+  assert.equal(tog.provider, 'together');
+  assert.equal(tog.supportsSource, true);
+
+  const fal = models.byKey('fal:fal-ai/flux-pro/kontext');
+  assert.equal(fal.provider, 'fal');
+  assert.equal(fal.supportsSource, true);
+
+  const custom = models.byKey('custom:my-local-flux');
+  assert.equal(custom.provider, 'custom');
+  assert.equal(custom.supportsSource, true);
+
+  const combined = models.catalogForProviders([
+    { providerId: 'gemini', modelIds: ['gemini-2.5-flash-image'] },
+    { providerId: 'openai', modelIds: ['gpt-image-2'] },
+    { providerId: 'together', modelIds: ['black-forest-labs/FLUX.1-kontext-pro'] },
+  ]);
+  assert.deepEqual(combined.map((m) => m.key), [
+    'gemini:gemini-2.5-flash-image',
+    'openai:gpt-image-2',
+    'together:black-forest-labs/FLUX.1-kontext-pro',
+  ]);
 });
 
 /* ── Cost ──────────────────────────────────────────────────── */
@@ -168,4 +202,26 @@ test('actualForModel computes the exact cost from the usage block', () => {
   assert.deepEqual(actual.tokens, { textIn: 37, imageIn: 1024, output: 120, total: 1181 });
   assert.equal(costs.actualForModel('gpt-image-2.5-flare', null), null);
   assert.equal(costs.actualForModel('gpt-image-2.5-flare', { input_tokens: 0, output_tokens: 0 }), null);
+});
+
+test('multi-provider per-image approx cost hints & dall-e deprecation flag work', () => {
+  const gem = costs.estimateDetailed('gemini:gemini-2.5-flash-image', 2);
+  assert.equal(gem.billingMode, 'approx');
+  assert.equal(gem.perImageUsd, 0.039);
+  assert.equal(gem.usd, 0.078);
+
+  const tog = costs.estimateDetailed('together:black-forest-labs/FLUX.1-kontext-pro', 1);
+  assert.equal(tog.billingMode, 'approx');
+  assert.equal(tog.usd, 0.04);
+
+  const falEst = costs.estimateDetailed('fal:fal-ai/flux/schnell', 3);
+  assert.equal(falEst.billingMode, 'approx');
+  assert.equal(falEst.usd, 0.009);
+
+  assert.equal(costs.estimateForModel('custom:my-local-model', 1), null);
+  assert.equal(costs.estimateForModel('kie:nano-banana-pro', 1), null);
+
+  assert.equal(models.byKey('openai:dall-e-3').deprecated, true);
+  assert.equal(models.byKey('openai:gpt-image-2').deprecated, false);
+  assert.equal(models.byKey('gemini:gemini-2.5-flash-image').estimatedPerImageUsd, 0.039);
 });

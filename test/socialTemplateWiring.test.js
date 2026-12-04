@@ -119,8 +119,7 @@ test('the Product Library can apply a template to products', () => {
   assert.match(RUN_MODAL, /socialGrid\.plan\(/, 'the modal does not pre-count what it will produce');
 });
 
-test('a single product can be routed to Social Grid from its Process menu', () => {
-  assert.match(ROUTER, /onPickSocial/, 'the Process router has no Social Grid destination');
-  assert.match(LIBRARY, /onPickSocial=\{goToSocial\}/, 'the Library never wires the Social Grid destination');
-  assert.match(LIBRARY, /goToSocial/, 'the router callback is missing');
+test('single-product Studio chooser keeps 3 single-product tools while Social Grid lives in Social & bulk actions', () => {
+  assert.doesNotMatch(ROUTER, /onPickSocial/, 'Social Grid belongs in Studio → Social & bulk actions, not per-product chooser');
+  assert.match(LIBRARY, /BulkSocialRunModal/, 'Social Grid bulk modal must remain wired');
 });

@@ -301,19 +301,9 @@ test('Home tile: drafts without a cost and months to post; words beyond the coun
   assert.equal(reg.assetsBadge({ needsCost: 0 }, { months: [{ status: 'posted' }] }), null);
   assert.deepEqual(reg.assetsBadge({ needsCost: 1 }, { months: [{ status: 'due' }, { status: 'due' }, { status: 'open' }] }), { count: 3, label: '1 needs a cost · 2 months to post' });
   assert.deepEqual(reg.assetsBadge({ needsCost: 2 }, null), { count: 2, label: '2 need a cost' });
-  const mod = reg.getModule('assets');
-  let calls = 0;
-  const api = { assets: {
-    // The badge counts the backend's needs_cost flag (counts.needsCost) — the
-    // register's "Needs a cost" filter — not every cost-less draft on a page.
-    list: async (f) => { calls += 1; assert.equal(f.limit, 1); return { items: [{ recordState: 'draft', costMinor: null }], total: 3, counts: { needsCost: 1 } }; },
-    listRuns: async () => ({ months: [{ status: 'due' }] }),
-  } };
-  reg.clearBadgeCache();
-  assert.equal(await reg.loadBadge(mod, { api, caps: ['assets.count'], companyId: 'c' }), null, 'a counter sees no values');
-  assert.deepEqual(await reg.loadBadge(mod, { api, caps: ['assets.view'], companyId: 'c', now: 1 }), { count: 2, label: '1 needs a cost · 1 month to post', tone: 'amber' });
-  assert.equal(calls, 1);
-  // Other badges still return a plain number.
+  const financeMod = reg.getModule('finance');
+  assert.ok(financeMod, 'finance module hosts Assets & Trade Finance');
+  // Other badges still return a plain number / label.
   const po = reg.getModule('purchasing');
   assert.deepEqual(await reg.loadBadge(po, { api: { purchaseOrders: { list: async () => [{}] } }, caps: ['*'], companyId: 'c', now: 1 }), { count: 1, label: '1 open order', tone: 'slate' });
 });

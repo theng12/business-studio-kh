@@ -83,6 +83,7 @@ export function ExportCenter() {
   // longer page no longer pushes Run export out of view.
   const [queuePageSize, setQueuePageSize] = useState(50);
   const [queueSearch, setQueueSearch] = useState('');
+  const [imageFilter, setImageFilter] = useState('hasImages'); // 'hasImages' | 'ready' | 'selected' | 'all'
   // v0.26.28: category filter for the queue list. '' = all categories;
   // anything else = filter to products whose categoryId matches. Sits
   // alongside the search box and feeds the same filteredProducts memo
@@ -229,13 +230,23 @@ export function ExportCenter() {
     return { processed, rawOnly, mixed, noImages, exportableImages };
   }, [products, queueSet, scopedCount]);
 
-  // Client-side search: matches SKU + Name (case-insensitive, multi-word
-  // AND so "BF 1611" finds "BF-M1611-CH"). The Pagination operates on the
-  // filtered list, so paging numbers reflect what the user is actually
-  // looking at — not the full company catalog.
+  const hasImagesCount = useMemo(
+    () => products.reduce((n, p) => n + ((Number(p?.imageCount) || 0) > 0 ? 1 : 0), 0),
+    [products],
+  );
+  const readyCount = useMemo(
+    () => products.reduce((n, p) => n + (isExportReady(p) ? 1 : 0), 0),
+    [products],
+  );
+
+  // Client-side search & status filters: matches image status tab, category,
+  // brand, and multi-word SKU/name search.
   const filteredProducts = useMemo(() => {
     const terms = queueSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return products.filter((p) => {
+      if (imageFilter === 'hasImages' && (Number(p?.imageCount) || 0) === 0) return false;
+      if (imageFilter === 'ready' && !isExportReady(p)) return false;
+      if (imageFilter === 'selected' && !queueSet.has(p.id)) return false;
       // v0.26.28: category filter — empty string = no filter.
       if (categoryFilter && p.categoryId !== categoryFilter) return false;
       if (brandFilter === '__none' && p.brandId) return false;
@@ -244,7 +255,7 @@ export function ExportCenter() {
       const hay = `${p.sku ?? ''} ${p.name ?? ''} ${p.barcode ?? ''}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
-  }, [products, queueSearch, categoryFilter, brandFilter]);
+  }, [products, imageFilter, queueSet, queueSearch, categoryFilter, brandFilter]);
 
   // Pagination state for the queue list (CLAUDE.md §10).
   const queuePager = useMemo(
@@ -397,7 +408,20 @@ export function ExportCenter() {
     : !outputRoot ? 'Pick an output folder first'
       : queueIds.length === 0 ? 'Tick at least one product below'
         : null;
-  const filterActive = !!(queueSearch || categoryFilter || brandFilter);
+  const filterActive = !!(queueSearch || categoryFilter || brandFilter || imageFilter !== 'all');
+
+  const allVisibleSelected = visibleProducts.length > 0 && visibleProducts.every((p) => queueSet.has(p.id));
+  function toggleVisiblePage() {
+    if (visibleProducts.length === 0) return;
+    if (allVisibleSelected) {
+      const drop = new Set(visibleProducts.map((p) => p.id));
+      setQueue(queueIds.filter((id) => !drop.has(id)));
+    } else {
+      const merged = new Set(queueIds);
+      for (const p of visibleProducts) merged.add(p.id);
+      setQueue(Array.from(merged));
+    }
+  }
 
   return (
     noCompanySelected ? (
@@ -435,24 +459,63 @@ export function ExportCenter() {
         />
       ) : (
       <div className="export-layout">
-        <aside className="export-profiles">
-          <h2 className="section-title">Profiles</h2>
+        <aside className="export-profiles" aria-label="Export profiles">
+          <div className="export-profiles__header">
+            <div className="export-profiles__heading">
+              <span className="export-profiles__title">Profiles</span>
+              <span className="export-profiles__count">{profiles.length}</span>
+            </div>
+            <button
+              type="button"
+              className="ws-icon-btn"
+              onClick={() => setEditing({})}
+              title="New export profile"
+              aria-label="New export profile"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
           <ul className="export-profiles__list">
             {profiles.map((p) => (
               <li key={p.id}>
-                <button
-                  type="button"
-                  className={`export-profile-card${p.id === selectedId ? ' is-active' : ''}`}
-                  onClick={() => setSelected(p.id)}
-                >
-                  <div className="export-profile-card__name">{p.name}</div>
-                  <div className="export-profile-card__meta">
-                    {p.width}×{p.height} · {p.format.toUpperCase()} · {p.colorProfile}
+                <div className={`export-profile-card${p.id === selectedId ? ' is-active' : ''}`}>
+                  <button
+                    type="button"
+                    className="export-profile-card__main"
+                    onClick={() => setSelected(p.id)}
+                  >
+                    <div className="export-profile-card__name">{p.name}</div>
+                    <div className="export-profile-card__meta">
+                      {p.width}×{p.height} · {p.format.toUpperCase()} · {p.colorProfile}
+                    </div>
+                  </button>
+                  <div className="export-profile-card__actions">
+                    <button
+                      type="button"
+                      className="ws-icon-btn"
+                      onClick={() => setEditing(p)}
+                      title={`Edit "${p.name}"`}
+                      aria-label={`Edit profile ${p.name}`}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4l-2.8.7.7-2.8 7.6-7.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-icon-btn"
+                      onClick={() => handleDuplicate(p.id)}
+                      title={`Duplicate "${p.name}"`}
+                      aria-label={`Duplicate profile ${p.name}`}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.35" />
+                        <path d="M10.5 3.5H4.5A1.5 1.5 0 0 0 3 5v6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                      </svg>
+                    </button>
                   </div>
-                </button>
-                <div className="export-profile-card__actions">
-                  <Button variant="ghost" size="sm" onClick={() => setEditing(p)}>Edit</Button>
-                  <Button variant="ghost" size="sm" onClick={() => handleDuplicate(p.id)}>Duplicate</Button>
                 </div>
               </li>
             ))}
@@ -462,36 +525,61 @@ export function ExportCenter() {
         <section className="export-main">
           {selected ? (
             <>
-              <header className="export-detail">
-                <div className="export-detail__row">
-                  <ProfilePreview profile={selected} products={products} queueSet={queueSet} />
-                  <div className="export-detail__title">
-                    <h2 className="section-title">{selected.name}</h2>
-                    <div className="export-detail__cards">
-                      <DetailCard label="Size"           value={`${selected.width} × ${selected.height}`} />
-                      <DetailCard label="Format"         value={`${selected.format.toUpperCase()}${selected.format !== 'png' ? ` · q${selected.quality}` : ''}`} />
-                      <DetailCard label="Background"     value={selected.backgroundColor} swatch={selected.backgroundColor} />
-                      <DetailCard label="Color profile"  value={selected.colorProfile} />
-                      <DetailCard label="Naming pattern" value={selected.namingPattern} mono />
-                      {selected.outputSubfolder ? (
-                        <DetailCard label="Subfolder" value={selected.outputSubfolder} mono />
-                      ) : null}
-                    </div>
+              <header className="export-summary">
+                <ProfilePreview profile={selected} products={products} queueSet={queueSet} />
+                <div className="export-summary__body">
+                  <div className="export-summary__head">
+                    <h2 className="export-summary__title">{selected.name}</h2>
+                    <Button size="sm" onClick={() => setEditing(selected)}>Edit profile</Button>
+                  </div>
+                  <div className="export-spec-chips">
+                    <span className="export-spec-chip">{selected.width} × {selected.height}</span>
+                    <span className="export-spec-chip">
+                      {selected.format.toUpperCase()}{selected.format !== 'png' ? ` · q${selected.quality}` : ''}
+                    </span>
+                    <span className="export-spec-chip">
+                      <span className="export-spec-chip__swatch" style={{ background: selected.backgroundColor }} />
+                      {selected.backgroundColor}
+                    </span>
+                    <span className="export-spec-chip">{selected.colorProfile}</span>
+                    <span className="export-spec-chip export-spec-chip--mono" title="Filename pattern">
+                      {selected.namingPattern}
+                    </span>
+                    {selected.outputSubfolder ? (
+                      <span className="export-spec-chip export-spec-chip--mono" title="Output subfolder">
+                        /{selected.outputSubfolder}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               </header>
 
               {/* Top runbar — output folder + Run export sit above the queue
                   so the user doesn't have to scroll past hundreds of products
-                  to start a run. The summary on the left always reflects
-                  selection counts, not the filtered view. */}
+                  to start a run. */}
               <div className="export-runbar export-runbar--top">
-                <div className="export-runbar__folder">
+                <div className="export-runbar__dest">
                   <span className="export-runbar__label">Output folder</span>
-                  {outputRoot
-                    ? <code title={outputRoot}>{outputRoot}</code>
-                    : <span className="muted">Not chosen yet</span>}
+                  <span
+                    className={`export-runbar__path${outputRoot ? '' : ' is-empty'}`}
+                    title={outputRoot || undefined}
+                  >
+                    {outputRoot || 'No output folder chosen'}
+                  </span>
                   <Button size="sm" onClick={handlePickOutputFolder}>{outputRoot ? 'Change…' : 'Choose…'}</Button>
+                  {outputRoot ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={async () => {
+                        try { await window.api?.files?.revealPath?.(outputRoot); }
+                        catch (err) { addToast(err.message, 'error'); }
+                      }}
+                      title="Open output folder in Finder"
+                    >
+                      Open
+                    </Button>
+                  ) : null}
                 </div>
                 <div className="export-runbar__row">
                   <div className="export-runbar__summary">
@@ -526,11 +614,6 @@ export function ExportCenter() {
                       />
                     ) : null}
                   </label>
-                  {/* v0.31.0: add the export back onto the product. Only the
-                      MAIN image's export goes back (one per product, set as the
-                      new main) — the rest stay in the folder only. Audit
-                      2026-10: one copy per profile, replaced on the next run,
-                      and exports always read the originals (exportRunner.js). */}
                   <label
                     className="export-runbar__tolib"
                     title="After the run, the exported copy of each product's main image is added to that product and becomes its main image. Other exported images stay in the folder only. The copy is left out of the duplicate scan."
@@ -540,7 +623,7 @@ export function ExportCenter() {
                       checked={!!saveToLibrary}
                       onChange={(e) => setSaveToLibrary(e.target.checked)}
                     />
-                    <span>Also add the main image&apos;s export to the product as its new main image</span>
+                    <span>Also update main photo</span>
                   </label>
                   <div className="toolbar__spacer" />
                   {running ? (
@@ -568,12 +651,61 @@ export function ExportCenter() {
                 ) : null}
               </div>
 
+              {/* Pre-flight summary + completion result sit right below the
+                  run bar so the user sees status without scrolling past rows. */}
+              {queueIds.length > 0 ? (
+                <PreflightSummary preflight={preflight} totalImagesQueued={totalImagesQueued} />
+              ) : null}
+
+              {lastResult ? (
+                <ExportResultPanel
+                  result={lastResult}
+                  scopeLabel={imageScopeLabel(imageScope)}
+                  onReveal={async (target) => {
+                    try { await window.api.files.revealPath(target); }
+                    catch (err) { addToast(err.message, 'error'); }
+                  }}
+                />
+              ) : null}
+
               <div className="export-queue">
-                <div className="section-head">
-                  <h2 className="section-title">Products</h2>
-                  <p className="section-hint">
-                    {queueIds.length} of {filteredProducts.length}{filterActive ? ' in filter' : ''} selected
-                  </p>
+                <div className="export-queue__head">
+                  <div className="export-queue__title-group">
+                    <h2 className="section-title">Products</h2>
+                    <span className="section-hint">
+                      {queueIds.length} selected · showing {filteredProducts.length}
+                    </span>
+                  </div>
+                  <div className="segments" role="group" aria-label="Filter products by photo status">
+                    <button
+                      type="button"
+                      className={`segment${imageFilter === 'hasImages' ? ' is-active' : ''}`}
+                      onClick={() => { setImageFilter('hasImages'); setQueuePage(0); }}
+                    >
+                      Has images ({hasImagesCount})
+                    </button>
+                    <button
+                      type="button"
+                      className={`segment${imageFilter === 'ready' ? ' is-active' : ''}`}
+                      onClick={() => { setImageFilter('ready'); setQueuePage(0); }}
+                    >
+                      Ready ({readyCount})
+                    </button>
+                    <button
+                      type="button"
+                      className={`segment${imageFilter === 'selected' ? ' is-active' : ''}`}
+                      onClick={() => { setImageFilter('selected'); setQueuePage(0); }}
+                    >
+                      Selected ({queueIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`segment${imageFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => { setImageFilter('all'); setQueuePage(0); }}
+                    >
+                      All ({products.length})
+                    </button>
+                  </div>
                 </div>
                 <div className="toolbar">
                   <div className="search-wrap">
@@ -661,19 +793,33 @@ export function ExportCenter() {
                 ) : filteredProducts.length === 0 ? (
                   <EmptyState
                     title="Nothing matches"
-                    body={emptyFilterMessage(
-                      queueSearch,
-                      categories.find((c) => c.id === categoryFilter)?.name,
-                      brandFilter === '__none' ? 'No brand' : brands.find((b) => b.id === brandFilter)?.name,
-                    )}
-                    action={<Button onClick={() => { setQueueSearch(''); setCategoryFilter(''); setBrandFilter(''); setQueuePage(0); }}>Clear filters</Button>}
+                    body={!queueSearch && !categoryFilter && !brandFilter && imageFilter !== 'all'
+                      ? (imageFilter === 'hasImages'
+                        ? 'No products have photos yet — switch to All to see all products.'
+                        : imageFilter === 'ready'
+                          ? 'No products are fully processed yet — pick Has images or All to export raw photos.'
+                          : 'No products selected yet.')
+                      : emptyFilterMessage(
+                        queueSearch,
+                        categories.find((c) => c.id === categoryFilter)?.name,
+                        brandFilter === '__none' ? 'No brand' : brands.find((b) => b.id === brandFilter)?.name,
+                      )}
+                    action={<Button onClick={() => { setQueueSearch(''); setCategoryFilter(''); setBrandFilter(''); setImageFilter('all'); setQueuePage(0); }}>Clear filters</Button>}
                   />
                 ) : (
                   <div className="data-table-wrap">
                     <table className="data-table export-queue__table">
                       <thead>
                         <tr>
-                          <th className="is-check" aria-label="Include" />
+                          <th className="is-check">
+                            <input
+                              type="checkbox"
+                              checked={allVisibleSelected}
+                              onChange={toggleVisiblePage}
+                              aria-label="Toggle all products on this page"
+                              title="Select or unselect all products shown on this page"
+                            />
+                          </th>
                           <th className="export-queue__thumb-col" aria-label="Image" />
                           <th>Product</th>
                           <th className="is-num">Images</th>
@@ -687,7 +833,14 @@ export function ExportCenter() {
                           const proc = p.processedImageCount ?? 0;
                           const readiness = exportReadiness(p);
                           return (
-                            <tr key={p.id} className={checked ? 'is-selected' : undefined}>
+                            <tr
+                              key={p.id}
+                              className={checked ? 'is-selected' : undefined}
+                              onClick={(e) => {
+                                if (e.target.closest?.('input, button, a')) return;
+                                toggleQueueProduct(p.id);
+                              }}
+                            >
                               <td className="is-check">
                                 <input
                                   type="checkbox"
@@ -735,23 +888,6 @@ export function ExportCenter() {
                   </div>
                 )}
               </div>
-
-              {/* Pre-flight summary: shows what will happen before the user
-                  clicks Run. Mutually-exclusive buckets so counts add up. */}
-              {queueIds.length > 0 ? (
-                <PreflightSummary preflight={preflight} totalImagesQueued={totalImagesQueued} />
-              ) : null}
-
-              {lastResult ? (
-                <ExportResultPanel
-                  result={lastResult}
-                  scopeLabel={imageScopeLabel(imageScope)}
-                  onReveal={async (target) => {
-                    try { await window.api.files.revealPath(target); }
-                    catch (err) { addToast(err.message, 'error'); }
-                  }}
-                />
-              ) : null}
             </>
           ) : (
             <EmptyState
@@ -1027,18 +1163,6 @@ function ExportResultPanel({ result, onReveal, scopeLabel }) {
           })}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function DetailCard({ label, value, swatch, mono }) {
-  return (
-    <div className="detail-card">
-      <div className="detail-card__label">{label}</div>
-      <div className={`detail-card__value${mono ? ' detail-card__value--mono' : ''}`}>
-        {swatch ? <span className="detail-card__swatch" style={{ background: swatch }} /> : null}
-        <span>{value}</span>
-      </div>
     </div>
   );
 }

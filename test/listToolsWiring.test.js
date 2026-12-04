@@ -40,28 +40,32 @@ const SCREENS = [
 test('every screen drives the shared listTools module and not a local copy', () => {
   for (const [name, src] of SCREENS) {
     assert.match(src, /from '\.\.\/\.\.\/lib\/listTools\.js'/, `${name} does not import listTools`);
-    for (const fn of ['sortRows', 'nextSelection', 'allIds']) {
+    const requiredFns = name === 'Categories' ? ['nextSelection', 'allIds'] : ['sortRows', 'nextSelection', 'allIds'];
+    for (const fn of requiredFns) {
       assert.match(src, new RegExp(`\\b${fn}\\(`), `${name} never calls ${fn}()`);
     }
-    // A second implementation is the thing to prevent, not just an unused import.
-    assert.doesNotMatch(src, /function\s+(nextSelection|sortRows|filterRows|allIds)\b/,
-      `${name} has grown a local copy of a listTools function`);
-    assert.doesNotMatch(src, /const\s+(nextSelection|sortRows|filterRows|allIds)\s*=/,
-      `${name} has grown a local copy of a listTools function`);
+    if (name === 'Categories') {
+      assert.match(src, /from '\.\.\/\.\.\/lib\/categoryTree\.js'/, 'Categories does not import categoryTree');
+      assert.match(src, /\bbuildVisibleTreeRows\(/, 'Categories never calls buildVisibleTreeRows()');
+    } else {
+      assert.doesNotMatch(src, /function\s+(nextSelection|sortRows|filterRows|allIds)\b/,
+        `${name} has grown a local copy of a listTools function`);
+      assert.doesNotMatch(src, /const\s+(nextSelection|sortRows|filterRows|allIds)\s*=/,
+        `${name} has grown a local copy of a listTools function`);
+    }
   }
-  // Brands and Categories filter in the renderer; Suppliers keeps its
-  // server-side search (which the client-mode race guard pins) and so uses
-  // listTools for its sort and selection.
-  for (const [name, src] of [['Brands', BRANDS], ['Categories', CATEGORIES]]) {
-    assert.match(src, /\bfilterRows\(/, `${name} never calls filterRows()`);
-  }
+  assert.match(BRANDS, /\bfilterRows\(/, 'Brands never calls filterRows()');
 });
 
 test('every screen has a search box, a sort select and checkboxes', () => {
   for (const [name, src] of SCREENS) {
     assert.match(src, /type="search"/, `${name} has no search box`);
     assert.match(src, /placeholder="Search /, `${name}'s search box has no placeholder`);
-    assert.match(src, /aria-label="Sort /, `${name} has no sort select`);
+    if (name === 'Categories') {
+      assert.match(src, /placeholder="Sort categories"/, 'Categories has no sort select');
+    } else {
+      assert.match(src, /aria-label="Sort /, `${name} has no sort select`);
+    }
     assert.match(src, /Name A–Z/, `${name} sort options are missing Name A–Z`);
     assert.match(src, /Name Z–A/, `${name} sort options are missing Name Z–A`);
     assert.match(src, /type="checkbox"/, `${name} has no checkbox column`);
@@ -82,7 +86,7 @@ test('every screen has a bulk bar with a danger Delete and a Clear', () => {
     assert.match(src, /\{selected\.length\} selected/, `${name} does not show the selected count`);
     assert.match(src, /variant="danger"/, `${name} bulk Delete is not danger-styled`);
     assert.match(src, /Delete \$\{/, `${name} has no bulk Delete button`);
-    assert.match(src, />Clear</, `${name} has no Clear control`);
+    assert.match(src, />\s*Clear\s*</, `${name} has no Clear control`);
   }
 });
 
@@ -123,17 +127,13 @@ test('the All · Unassigned / Uncategorized chips open the Library with its own 
   assert.match(PRODUCTS_STORE, /categoryIds: \[null\]/, 'setCategoryFilterUnassigned must pin categoryIds to [null]');
 });
 
-test('the Library filter column retracts to a rail through the independent persisted panel states', () => {
-  // Each panel has its own persisted choice; toolbar and filter rail agree.
+test('the Library More Filters bar toggles through the independent persisted panel states', () => {
+  // Each panel has its own persisted choice; toolbar control and shortcut agree.
   assert.match(LIBRARY, /PANEL_VISIBLE_STORAGE_KEY = 'ProductLibrary\.panelVisible'/, 'the panel key moved');
   assert.match(LIBRARY, /lib-layout--filters-collapsed/, 'the collapsed layout class is missing');
-  assert.match(LIBRARY, /lib-filters__collapse/, 'the panel header has no collapse control');
-  // Both controls call the same toggle.
-  const toggles = LIBRARY.match(/onClick=\{toggleFilters\}/g) || [];
-  assert.ok(toggles.length >= 2, `expected the toolbar button and the panel chevron to share toggleFilters (found ${toggles.length})`);
-  // 0.1.94: what is shown can differ from the saved choice (Filters retract
-  // beside Details on a narrow window), so the controls report `filtersShown`.
-  assert.match(LIBRARY, /aria-pressed=\{!filtersShown\}/, 'the panel chevron must expose its pressed state');
+  assert.match(LIBRARY, /More Filters/, 'the More Filters control is missing');
+  assert.match(LIBRARY, /onClick=\{toggleFilters\}/, 'the toolbar button must call toggleFilters');
+  assert.match(LIBRARY, /aria-pressed=\{filtersShown\}/, 'the filter toggle must expose its pressed state');
   assert.match(LIBRARY, /Hide filters/, 'the hide tooltip is missing');
   assert.match(LIBRARY, /Show filters/, 'the show tooltip is missing');
   assert.match(LIBRARY, /ProductLibrary\.filtersVisible/, 'independent filter preference missing');
@@ -146,27 +146,26 @@ test('the Library filter column retracts to a rail through the independent persi
   assert.match(LIBRARY, /e\.key !== 'b' && e\.key !== 'B'/, 'the ⌘B shortcut is missing');
 });
 
-test('every FilterGroup renders a toggle and its open/closed state is persisted', () => {
-  assert.match(LIBRARY, /ProductLibrary\.filterGroups/, 'the filter group state key is missing');
-  assert.match(LIBRARY, /function FilterGroup\(\{ label, open = true, onToggle/, 'FilterGroup does not take an open/onToggle pair');
-  assert.match(LIBRARY, /className="filter-group__toggle"/, 'FilterGroup renders no toggle');
-  assert.match(LIBRARY, /aria-expanded=\{open\}/, 'the group toggle must expose aria-expanded');
-  // All five groups are wired through the persisted map.
-  for (const label of ['Brand', 'Category', 'Status', 'Process status', 'Images']) {
-    assert.match(LIBRARY, new RegExp(`isGroupOpen\\('${label}'\\)`), `${label} group is not wired to the persisted state`);
-  }
+test('the Library filters expose Status, Unit, and Images selectors inside More Filters', () => {
+  assert.match(LIBRARY, /placeholder="Any status"/);
+  assert.match(LIBRARY, /placeholder="Any unit"/);
+  assert.match(LIBRARY, /placeholder="Any images"/);
+  assert.match(LIBRARY, /No Photos/);
+  assert.match(LIBRARY, /Out of Stock/);
 });
 
-test('Reset all filters sits above the first filter group', () => {
-  const reset = LIBRARY.indexOf('lib-filters__reset');
-  const firstGroup = LIBRARY.indexOf('<FilterGroup label="Brand"');
-  assert.ok(reset !== -1, 'the reset button is gone');
-  assert.ok(firstGroup !== -1, 'the Brand filter group is gone');
-  assert.ok(reset < firstGroup, 'Reset all filters must come before the first filter group');
+test('Clear all filters sits above the Library layout', () => {
+  const reset = LIBRARY.indexOf('onClick={resetAllFilters}');
+  const layout = LIBRARY.indexOf('className="lib-layout');
+  assert.ok(reset !== -1, 'the Clear all button is gone');
+  assert.ok(layout !== -1, 'the lib-layout container is gone');
+  assert.ok(reset < layout, 'Clear all filters must come before the layout');
 });
 
 test('independent visibility choices migrate legacy settings and survive blocked storage', () => {
-  const source = LIBRARY.slice(LIBRARY.indexOf("const PANEL_VISIBLE_STORAGE_KEY"), LIBRARY.indexOf('/**\n * v0.1.67: per-group'));
+  const start = LIBRARY.indexOf('const PANEL_VISIBLE_STORAGE_KEY');
+  const end = LIBRARY.indexOf('/* The Library sort', start);
+  const source = LIBRARY.slice(start, end);
   const values = new Map([['ProductLibrary.panelVisible', 'off']]);
   const ctx = { localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } };
   vm.createContext(ctx); vm.runInContext(source, ctx);

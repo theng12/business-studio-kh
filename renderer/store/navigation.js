@@ -17,23 +17,34 @@ import { entryPage, getModule, loadLastPages, rememberPage } from '../lib/module
 // v0.49.46: 'suppliers' added — OPERATIONS section Phase 1.
 // v0.49.47: 'purchaseorders' + 'costcalc' added — OPERATIONS Phase 2-4.
 // 2026-10-08: 'home' added — the Home grid of module tiles (renderer/lib/modules.js).
-const MODULES = ['home', 'dashboard', 'company', 'brands', 'library', 'workspace', 'export', 'aistudio', 'overlay',
+const MODULES = ['home', 'dashboard', 'company', 'brands', 'categories', 'productunits', 'colorfinishes', 'pricegroups', 'productsetup', 'library', 'workspace', 'export', 'aistudio', 'overlay',
   'labeltemplates', 'labelgenerate', 'barcodes', 'labeljobs', 'catalogtemplates', 'catalogprojects', 'catalogstudio',
   'socialgrid',
-  'suppliers', 'purchaseorders', 'costcalc', 'history', 'settings', 'support',
+  'suppliers', 'purchaseorders', 'purchasein', 'purchasereturn', 'supplierstatement', 'costcalc', 'history', 'settings', 'support',
   // Fuel F1 (docs/PEOPLE_AND_FUEL_PLAN.md §5) + the thin staff list.
-  'fueloverview', 'fuelassets', 'fuelfills', 'fueltanks', 'fuelprices', 'fuelreports', 'staff',
+  'fueloverview', 'fuelassets', 'fuelfills', 'fueltanks', 'fuelprices', 'fuelreports', 'fuelsettings', 'staff',
   // HR1: People (docs/PEOPLE_AND_FUEL_PLAN.md §5.1).
-  'attendance', 'attreview', 'attcorrections', 'overtime', 'lateness', 'leave', 'payroll', 'loans',
+  'attendance', 'attreview', 'attcorrections', 'overtime', 'lateness', 'leave', 'payroll', 'loans', 'peoplesettings',
   // HR1: the attendance kiosk preview (renderer/modules/Kiosk).
   'kiosk',
   // Fixed Assets A1 + A2 (docs/ASSETS_AND_BRANCHES_PLAN.md §8).
-  'assetregister', 'assetdepreciation', 'assettax', 'assetreports',
+  'assetregister', 'assetdepreciation', 'assettax', 'assetreports', 'assetsettings',
   // Pick & Pack Phase 0.
   'orders',
   'financeexpenses', 'financeaccounts', 'financereports',
   // Trade Finance Phase A (docs/TRADE_FINANCE_PLAN.md).
-  'tradefacilities', 'tradedrawdowns', 'tradeinterest', 'tradereminders', 'tradereports'];
+  'tradefacilities', 'tradedrawdowns', 'tradeinterest', 'tradereminders', 'tradereports',
+  // Selling / Sales ERP module.
+  'salesoverview', 'possale', 'salesinvoices', 'salesquotations', 'salesorders', 'salesreturns', 'salesdeliveries', 'salespromotions', 'salespricerules',
+  // Purchasing Overview, Product Overview, and Inventory ERP module.
+  'purchasingoverview', 'productoverview', 'inventoryoverview', 'stocklist', 'stocktransfer', 'stockadjustment', 'stockhistory', 'expiryreport', 'warehouses',
+  // Customers CRM & Executive Reports Hub.
+  'customeroverview', 'customerlist', 'customergroups', 'customerstatements', 'customerloyalty',
+  'reportcogs', 'reportvaluation', 'reportaging', 'reportsuppliers', 'reportcredit',
+  // Accounting ERP Statements + People Overview.
+  'chartofaccounts', 'journalentries', 'financialstatements', 'vatreturn', 'peopleoverview',
+  // Phase 4: E-Commerce, Bakong KHQR, Telegram & Document Layout Designer.
+  'ecommercehub', 'bakongkhqr', 'telegramchannel', 'docdesigner'];
 // Overlay Studio templates are global (not company-scoped), so the module
 // stays clickable even when no company has been picked yet — matches the
 // header copy inside the module itself.
@@ -102,7 +113,9 @@ export function createNavigationSlice(set, get) {
     pendingPoSupplierId: null,
     pendingCatalogProjectId: null,
     pendingCatalogTemplateId: null,
+    pendingLabelTemplateId: null,
     pendingLibraryProductId: null,
+    pendingLibraryProductTab: null,
     // 0.1.95: Library "Use in ▾" hand-offs. Each carries the company it was
     // made in, so a company switch (which also resets them) can never apply
     // one company's products to another. The receiving screen subscribes, so
@@ -157,6 +170,11 @@ export function createNavigationSlice(set, get) {
       return navigate({ activeProductId: productId, activeModule: 'workspace', workspaceNavIds: navIds });
     },
     workspaceNavIds: null,
+    overlayPreviewProductId: null,
+    openOverlayForProduct(productId, companyId = get().activeCompanyId) {
+      return navigate({ overlayPreviewProductId: productId || null, activeModule: 'overlay' }, ++navigationIntent, companyId);
+    },
+    clearOverlayPreviewProduct() { set({ overlayPreviewProductId: null }); },
 
     // v0.49.48: jump to a specific PO detail (from the Library Cost column).
     openPurchaseOrder(poId) {
@@ -171,10 +189,14 @@ export function createNavigationSlice(set, get) {
       set({ pendingPoId: null, pendingPoSupplierId: null });
     },
 
-    openLibraryProduct(productId, companyId = get().activeCompanyId) {
-      return navigate({ pendingLibraryProductId: productId, activeModule: 'library' }, ++navigationIntent, companyId);
+    openLibraryProduct(productId, companyId = get().activeCompanyId, tab = null) {
+      return navigate({ pendingLibraryProductId: productId, pendingLibraryProductTab: tab || null, activeModule: 'library' }, ++navigationIntent, companyId);
     },
-    clearPendingLibraryNav() { set({ pendingLibraryProductId: null }); },
+    clearPendingLibraryNav() { set({ pendingLibraryProductId: null, pendingLibraryProductTab: null }); },
+    openLabelTemplate(templateId, companyId = get().activeCompanyId) {
+      return navigate({ pendingLabelTemplateId: templateId || null, activeModule: 'labeltemplates' }, ++navigationIntent, companyId);
+    },
+    clearPendingLabelTemplate() { set({ pendingLabelTemplateId: null }); },
     openCatalogProject(projectId, companyId = get().activeCompanyId) {
       return navigate({ pendingCatalogProjectId: projectId, activeModule: 'catalogprojects' }, ++navigationIntent, companyId);
     },
@@ -187,10 +209,10 @@ export function createNavigationSlice(set, get) {
     },
 
     /* 0.1.95: Library "Use in ▾". */
-    sendProductsToLabels(productIds, companyId = get().activeCompanyId) {
+    sendProductsToLabels(productIds, companyId = get().activeCompanyId, templateId = null) {
       const ids = handoffIds(productIds);
       if (!ids.length || !companyId) return Promise.resolve(false);
-      return navigate({ pendingLabelProducts: { companyId, ids }, activeModule: 'labelgenerate' }, ++navigationIntent, companyId);
+      return navigate({ pendingLabelProducts: { companyId, ids, templateId: templateId || null }, activeModule: 'labelgenerate' }, ++navigationIntent, companyId);
     },
     clearPendingLabelProducts() { set({ pendingLabelProducts: null }); },
     startCatalogFromProducts(productIds, companyId = get().activeCompanyId) {

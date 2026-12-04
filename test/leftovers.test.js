@@ -56,7 +56,7 @@ test('use in: navigation carries company-scoped hand-offs and the export queue',
   const slice = createNavigationSlice(set, () => state);
   state = { ...slice, ...state };
   assert.equal(await slice.sendProductsToLabels(['p1', 'p2']), true);
-  assert.deepEqual(state.pendingLabelProducts, { companyId: 'co1', ids: ['p1', 'p2'] });
+  assert.deepEqual(state.pendingLabelProducts, { companyId: 'co1', ids: ['p1', 'p2'], templateId: null });
   assert.equal(state.activeModule, 'labelgenerate');
   assert.equal(await slice.startCatalogFromProducts(['p3']), true);
   assert.deepEqual(state.pendingCatalogProducts, { companyId: 'co1', ids: ['p3'] });

@@ -198,6 +198,8 @@ function initDb(dataDir) {
     addColumnIfMissing(db, t, 'updated_by_user_id', 'TEXT');
   }
   addColumnIfMissing(db, 'categories', 'updated_at', 'INTEGER');
+  addColumnIfMissing(db, 'categories', 'parent_id', 'TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_categories_parent ON categories(parent_id)`);
 
   /* v0.27.0: per-template bulk-inset config (JSON). Lets the overlay
      shrink the base image to a safe-margin fill % and pad the gap so
@@ -209,6 +211,11 @@ function initDb(dataDir) {
      grid step, and the bleed / safe-area widths. Nullable, so a template
      written before this opens with the canvas defaults and prints unchanged. */
   addColumnIfMissing(db, 'label_templates', 'canvas', 'TEXT');
+  addColumnIfMissing(db, 'label_templates', 'brand_id', 'TEXT');
+  addColumnIfMissing(db, 'brands', 'label_meta', 'TEXT');
+  addColumnIfMissing(db, 'products', 'default_label_template_id', 'TEXT');
+  try { db.exec(`CREATE INDEX IF NOT EXISTS idx_label_generation_items_product ON label_generation_items(product_id, created_at DESC);`); }
+  catch (_) { /* index race, ignore */ }
 
   /* v0.28.0: perceptual hash (dHash, 16-hex chars) for near-duplicate
      detection. Byte-level content_hash only catches identical files; this
@@ -316,6 +323,26 @@ function initDb(dataDir) {
   addColumnIfMissing(db, 'products', 'hs_code',            'TEXT');
   addColumnIfMissing(db, 'products', 'supplier_id',        'TEXT');
   addColumnIfMissing(db, 'products', 'supplier_sku',       'TEXT');
+  addColumnIfMissing(db, 'products', 'product_type',       "TEXT NOT NULL DEFAULT 'goods'");
+
+  /* Product Bundles / Kits: fixed components (slot_name = '') and swappable
+     choice slots (rows sharing a non-empty slot_name are mutually exclusive
+     options picked at sale time). Additive only, no SCHEMA_VERSION bump. */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS product_bundle_items (
+      id TEXT PRIMARY KEY,
+      bundle_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      component_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      qty_per_bundle REAL NOT NULL DEFAULT 1,
+      slot_name TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_bundle_items_bundle
+      ON product_bundle_items(bundle_product_id);
+    CREATE INDEX IF NOT EXISTS idx_product_bundle_items_component
+      ON product_bundle_items(component_product_id);
+  `);
 
   /* v0.28.0: image_merge_ops — the undo log for near-duplicate merges.
      Each merge batch records full snapshots of the removed image rows
@@ -490,6 +517,12 @@ function initDb(dataDir) {
   // parcel photos, saved import mappings, photo-threshold settings. Additive
   // only — CREATE TABLE IF NOT EXISTS / triggers, no SCHEMA_VERSION bump.
   require('./packSchema').ensurePackSchema(db);
+  require('./salesSchema').ensureSalesSchema(db);
+  addColumnIfMissing(db, 'sales_document_lines', 'bundle_selections_json', 'TEXT');
+  require('./purchasingOpsSchema').ensurePurchasingOpsSchema(db);
+  require('./inventorySchema').ensureInventorySchema(db);
+  require('./customersSchema').ensureCustomersSchema(db);
+  require('./ecommerceSchema').ensureEcommerceSchema(db);
 
   return db;
 }
@@ -571,6 +604,7 @@ function runMigrations(database) {
       UNIQUE (company_id, name COLLATE NOCASE)
     );
     CREATE INDEX IF NOT EXISTS idx_categories_company ON categories(company_id);
+    CREATE INDEX IF NOT EXISTS idx_categories_parent  ON categories(parent_id);
 
     -- 0.1.129: pick-lists the owner manages from the product editor —
     -- color/finish, unit, country of origin. One table with a kind column.

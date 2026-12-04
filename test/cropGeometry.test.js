@@ -5,9 +5,10 @@ const { createRequire } = require('node:module');
 
 const root = path.join(__dirname, '..');
 async function load(file, overrides = {}) {
-  const out = await require('esbuild').build({ entryPoints: [path.join(root, file)], bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime'], logLevel: 'silent' });
+  const out = await require('esbuild').build({ entryPoints: [path.join(root, file)], bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'react-dom'], logLevel: 'silent' });
   const mod = { exports: {} }, req = createRequire(path.join(root, 'package.json'));
-  new Function('require', 'module', 'exports', out.outputFiles[0].text)((name) => overrides[name] || req(name), mod, mod.exports);
+  const defaults = { 'react-dom': { createPortal: (node) => node } };
+  new Function('require', 'module', 'exports', out.outputFiles[0].text)((name) => overrides[name] || defaults[name] || req(name), mod, mod.exports);
   return mod.exports;
 }
 
@@ -76,6 +77,20 @@ test('processing recipe reflects effective processing settings, with draft crop 
   assert.match(recipe, /Shadow · Canvas crop/);
   assert.match(recipe, /Watermark top left 60%$/);
   assert.doesNotMatch(recipe, /Straighten|Source crop/);
+  const advanced = processingRecipe({
+    ...defaults,
+    removeBackground: true,
+    backgroundColor: 'transparent',
+    outputFormat: 'webp',
+    tone: { exposure: 0, warmth: 20, saturation: -15 },
+  });
+  assert.match(advanced, /WebP · 85% fill · Remove background · Transparent canvas/);
+  assert.match(advanced, /Warmth \+20 · Saturation -15/);
+  assert.equal(
+    processingRecipe({ ...defaults, removeBackground: true, backgroundColor: 'transparent', outputFormat: 'jpg' }).includes(' · PNG · '),
+    true,
+    'transparent background falls back from JPEG to PNG in recipe',
+  );
 });
 
 test('actual CanvasView excludes letterboxing and processed image from crop pointer geometry', async () => {
@@ -141,6 +156,22 @@ test('actual CanvasView excludes letterboxing and processed image from crop poin
     assert.equal(divider.props.type, 'range');
     assert.equal(divider.props['aria-valuetext'], '50% raw, 50% processed');
     for (const label of ['Zoom in', 'Zoom out']) assert.ok(find(output, (n) => n.type === 'button' && n.props?.['aria-label'] === label));
+    const flipped = [];
+    props = { ...props, onFlip: (axis) => flipped.push(axis) };
+    render();
+    const flipH = find(output, (n) => n.type === 'button' && n.props?.['aria-label'] === 'Flip horizontally');
+    const flipV = find(output, (n) => n.type === 'button' && n.props?.['aria-label'] === 'Flip vertically');
+    assert.ok(flipH && flipV, 'CanvasView exposes Flip H and Flip V inside editing tools');
+    flipH.props.onClick();
+    flipV.props.onClick();
+    assert.deepEqual(flipped, ['h', 'v']);
+    let reframed = 0;
+    props = { ...props, onReframe: () => { reframed += 1; } };
+    render();
+    const reframeBtn = find(output, (n) => n.type === 'button' && n.props?.['aria-label'] === 'Auto-center and reframe');
+    assert.ok(reframeBtn, 'CanvasView exposes Auto-center and reframe tool');
+    reframeBtn.props.onClick();
+    assert.equal(reframed, 1);
   } finally {
     hooks.forEach((hook) => hook?.cleanup?.());
     global.window = oldWindow; global.ResizeObserver = oldObserver; global.document = oldDocument;

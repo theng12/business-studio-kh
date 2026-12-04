@@ -28,6 +28,7 @@ export function TableView({
   // v0.49.48: landed-cost map (productId → cost row) + click-through to
   // the source PO. Only consulted when the 'cost' column is visible.
   productCosts, onOpenCost,
+  labelCounts, onOpenLabels,
 }) {
   // v0.18.1: header checkbox state — checked when ALL visible rows
   // are in the selection set, indeterminate when some are.
@@ -92,6 +93,7 @@ export function TableView({
             {show('category') ? <SortHeader sortKey="category" label="Category"       sort={sort} onSort={onSort} className="col-category" /> : null}
             {show('color')    ? <SortHeader sortKey="color"    label="Color / Finish" sort={sort} onSort={onSort} className="col-color" /> : null}
             {show('barcode')  ? <SortHeader sortKey="barcode"  label="Barcode"        sort={sort} onSort={onSort} className="col-barcode" /> : null}
+            {show('labels')   ? <th className="col-labels">Labels</th> : null}
             {show('retail')   ? <SortHeader sortKey="retail"   label="Retail"         sort={sort} onSort={onSort} numeric className="col-price" /> : null}
             {show('wholesale') ? <SortHeader sortKey="wholesale" label="Wholesale"    sort={sort} onSort={onSort} numeric className="col-price" /> : null}
             {priceGroupCols.filter((g) => show(`price:${g.key}`)).map((g) => (
@@ -128,6 +130,8 @@ export function TableView({
               priceGroupCols={priceGroupCols}
               cost={productCosts?.get(p.id) || null}
               onOpenCost={onOpenCost}
+              labelCount={labelCounts?.[p.id]?.count || 0}
+              onOpenLabels={onOpenLabels}
               tabbable={p.id === tabRowId}
               onFocusRow={setFocusId}
             />
@@ -198,6 +202,7 @@ const TableRow = memo(function TableRow({
   visibleCols, priceGroupCols,
   // v0.49.48: landed-cost row for this product (or null) + PO opener.
   cost, onOpenCost,
+  labelCount = 0, onOpenLabels,
   tabbable, onFocusRow,
 }) {
   const proc = findOption(PROCESS_STATUS_OPTIONS, p.processStatus);
@@ -263,7 +268,13 @@ const TableRow = memo(function TableRow({
           short text columns stay on one line. With the detail panel
           open the table scrolls sideways instead of stacking one word
           per line. */}
-      <td className="col-sku"><span className="lib-cell-ellipsis" title={p.sku}>{p.sku}</span></td>
+      <td className="col-sku">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
+          <span className="lib-cell-ellipsis" title={p.sku}>{p.sku}</span>
+          {p.productType === 'bundle' ? <Badge tone="blue">Kit</Badge> : null}
+          {p.productType === 'service' ? <Badge tone="slate">Service</Badge> : null}
+        </span>
+      </td>
       {show('brand')    ? <td className="col-brand">{brand?.name ?? <span className="muted">—</span>}</td> : null}
       {show('name')     ? <td className="col-name">{p.name ? <span className="lib-cell-clamp" title={p.name}>{p.name}</span> : <span className="muted">—</span>}</td> : null}
       {/* 0.1.94: Khmer category names ran ~270px; the cell ellipsizes at
@@ -271,10 +282,32 @@ const TableRow = memo(function TableRow({
       {show('category') ? <td className="col-category">{category?.name ? <span className="lib-cell-ellipsis lib-cell-ellipsis--category" title={category.name}>{category.name}</span> : <span className="muted">—</span>}</td> : null}
       {show('color')    ? <td className="col-color">{p.colorFinish ?? <span className="muted">—</span>}</td> : null}
       {show('barcode')  ? <td className="col-barcode">{p.barcode ? <span className="lib-cell-ellipsis" title={p.barcode}>{p.barcode}</span> : <span className="muted">—</span>}</td> : null}
+      {show('labels') ? (
+        <td className="col-labels" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className={`lib-label-link${labelCount > 0 ? ' has-runs' : ''}`}
+            title={labelCount > 0 ? `${labelCount} label run${labelCount === 1 ? '' : 's'} — click to view, print or save PDF` : 'View, print or create labels for this product'}
+            onClick={() => onOpenLabels?.(p)}
+          >
+            {labelCount > 0 ? `${labelCount} ${labelCount === 1 ? 'label' : 'labels'}` : '+ Label'}
+          </button>
+        </td>
+      ) : null}
       {show('retail')   ? <PriceCell product={p} source="retail" /> : null}
       {show('wholesale') ? <PriceCell product={p} source="wholesale" /> : null}
       {(priceGroupCols || []).filter((g) => show(`price:${g.key}`)).map((g) => <PriceCell key={g.key} product={p} source={g.key} />)}
-      {show('stock')    ? <td className="col-num col-stock">{p.stockQty == null ? <span className="muted">—</span> : Number(p.stockQty).toLocaleString()}</td> : null}
+      {show('stock') ? (
+        <td className="col-num col-stock">
+          {p.productType === 'service'
+            ? <span className="muted">—</span>
+            : p.stockQty == null
+              ? <span className="muted">—</span>
+              : p.productType === 'bundle'
+                ? `${Number(p.stockQty).toLocaleString()} sets`
+                : Number(p.stockQty).toLocaleString()}
+        </td>
+      ) : null}
       {show('images')   ? <td className="col-num col-images">{p.imageCount}/50</td> : null}
       {show('cost') ? (
         <td className="col-num col-cost" onClick={(e) => e.stopPropagation()}>
@@ -307,10 +340,10 @@ const TableRow = memo(function TableRow({
         <button
           type="button"
           className="row-action"
-          // 0.1.94: it opens a chooser, not the Workspace directly.
-          title="Choose where to process: Image Workspace, AI Studio, Overlay or Social post"
+          style={{ whiteSpace: 'nowrap' }}
+          title="Open in Studio (Image Workspace, AI Studio, Overlay Studio)"
           onClick={() => onProcess(p)}
-        >Process →</button>
+        >Studio</button>
       </td>
     </tr>
   );

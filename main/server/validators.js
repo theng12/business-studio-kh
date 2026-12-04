@@ -256,6 +256,13 @@ const VALIDATORS = {
     return true;
   },
   'products:get':          requireStringArg('product id'),
+  'products:getBundleItems': requireStringArg('product id'),
+  'products:saveBundleItems': (a) => {
+    if (!isObject(a)) return 'expected object with productId + items';
+    if (!isString(a.productId) || !a.productId.trim()) return 'productId must be a non-empty string';
+    if (!isArray(a.items)) return 'items must be an array';
+    return true;
+  },
   'products:create':       (a) => {
     if (!isObject(a)) return 'create payload must be an object';
     if (!isString(a.companyId) || !a.companyId.trim()) return 'companyId is required';
@@ -313,6 +320,23 @@ const VALIDATORS = {
   // Categories -----------------------------------------------------
   'categories:create':     (a) => isObject(a) ? true : 'create payload must be an object',
   'categories:update':     requireVersionedPatch,
+  'categories:setParent':  (a) => {
+    if (!isObject(a)) return 'setParent payload must be an object';
+    if (!isString(a.id)) return 'category id must be a non-empty string';
+    if (a.parentId !== undefined && a.parentId !== null && typeof a.parentId !== 'string') {
+      return 'parentId must be a string or null';
+    }
+    return true;
+  },
+  'categories:bulkSetParent': (a) => {
+    if (!isObject(a)) return 'bulkSetParent payload must be an object';
+    if (!Array.isArray(a.ids)) return 'ids must be an array';
+    if (a.ids.some((id) => !isString(id))) return 'every id in ids must be a non-empty string';
+    if (a.parentId !== undefined && a.parentId !== null && typeof a.parentId !== 'string') {
+      return 'parentId must be a string or null';
+    }
+    return true;
+  },
   'categories:remove':     requireStringArg('category id'),
 
   // Product pick-lists --------------------------------------------
@@ -378,6 +402,18 @@ const VALIDATORS = {
     return true;
   },
   'workspace:saveSettings': (a) => {
+    if (!isObject(a)) return 'expected object';
+    if (!isString(a.productId)) return 'productId required';
+    if (!isString(a.imageId)) return 'imageId required';
+    if (!('expectedContentHash' in a)) return 'expectedContentHash required';
+    if (!isNullableString(a.expectedContentHash)) return 'expectedContentHash must be a string or null';
+    if ('expectedWorkspaceRevision' in a
+      && (!Number.isSafeInteger(a.expectedWorkspaceRevision) || a.expectedWorkspaceRevision < 0)) {
+      return 'expectedWorkspaceRevision must be a non-negative safe integer';
+    }
+    return true;
+  },
+  'workspace:revertImage': (a) => {
     if (!isObject(a)) return 'expected object';
     if (!isString(a.productId)) return 'productId required';
     if (!isString(a.imageId)) return 'imageId required';
@@ -677,6 +713,12 @@ const VALIDATORS = {
   },
   'catalogStudio:export':    requireFields('id', 'outputFolder'),
   'catalogStudio:print':     requireNonEmptyStringFields('id'),
+  'catalogStudio:sendToTelegram': (a) => {
+    const base = requireNonEmptyStringFields('id')(a);
+    if (base !== true) return base;
+    if (a.caption != null && !isString(a.caption)) return 'caption must be a string';
+    return true;
+  },
   // v0.1.63 catalog templates. The config blob is normalized server-side by
   // main/util/catalogModel.js, so only its TYPE is checked here.
   'catalogStudio:listTemplates': (a) => (a == null || isObject(a)) ? true : 'expected an object or null',
@@ -744,6 +786,26 @@ const VALIDATORS = {
     const base = requireNonEmptyStringFields('outputFolder')(a);
     if (base !== true) return base;
     if (a.config != null && !isObject(a.config)) return 'config must be an object';
+    return true;
+  },
+  'socialGrid:exportPage':   (a) => {
+    const base = requireNonEmptyStringFields('outputFolder')(a);
+    if (base !== true) return base;
+    if (a.config != null && !isObject(a.config)) return 'config must be an object';
+    if (a.pageIndex != null && !isNumber(a.pageIndex)) return 'pageIndex must be a number';
+    return true;
+  },
+  'socialGrid:exportPageBytes': (a) => {
+    if (!isObject(a)) return 'expected an object with config';
+    if (a.config != null && !isObject(a.config)) return 'config must be an object';
+    if (a.pageIndex != null && !isNumber(a.pageIndex)) return 'pageIndex must be a number';
+    return true;
+  },
+  'socialGrid:sendToTelegram': (a) => {
+    if (!isObject(a)) return 'expected an object with config';
+    if (a.config != null && !isObject(a.config)) return 'config must be an object';
+    if (a.pageIndex != null && !isNumber(a.pageIndex)) return 'pageIndex must be a number';
+    if (a.caption != null && !isString(a.caption)) return 'caption must be a string';
     return true;
   },
   'socialGrid:exportBytes':  (a) => {
@@ -839,6 +901,9 @@ const VALIDATORS = {
 
   // AI reads ---------------------------------------------------------
   'ai:listModels':      () => true,
+  'ai:refreshModels':   () => true,
+  'ai:listAllModels':   (a) => (a == null || isObject(a)) ? true : 'expected an object or null',
+  'ai:listProviders':   () => true,
   // Bare company id (main/preload.js forwards the value, not a wrapper object),
   // and the handler treats a falsy id as "the active company" — so a missing id
   // is legal here. nullableCompanyId() is the same rule the other bare-company
@@ -897,7 +962,26 @@ const VALIDATORS = {
     if (a.companyId != null && !isString(a.companyId)) return 'companyId must be a string';
     return true;
   },
+  'labels:listStarters':      () => true,
+  'labels:createFromStarter': (a) => {
+    if (!isObject(a)) return 'expected an object';
+    if (a.companyId != null && !isString(a.companyId)) return 'companyId must be a string';
+    if (!isString(a.starterId) || !a.starterId.trim()) return 'starterId is required';
+    if (a.brandId != null && !isString(a.brandId)) return 'brandId must be a string';
+    return true;
+  },
   'labels:listRuns':          (a) => {
+    if (a == null) return true;
+    if (!isObject(a)) return 'expected an object';
+    if (a.companyId != null && !isString(a.companyId)) return 'companyId must be a string';
+    return true;
+  },
+  'labels:listForProduct':    (a) => {
+    if (!isObject(a)) return 'expected an object';
+    if (!isString(a.productId) || !a.productId.trim()) return 'productId is required';
+    return true;
+  },
+  'labels:countsByProduct':   (a) => {
     if (a == null) return true;
     if (!isObject(a)) return 'expected an object';
     if (a.companyId != null && !isString(a.companyId)) return 'companyId must be a string';
@@ -930,6 +1014,8 @@ const VALIDATORS = {
   'labels:saveBarcode':       (a) => isObject(a) ? true : 'expected an object',
   'labels:generate':          (a) => isObject(a) ? true : 'expected an object',
   'labels:print':             (a) => isObject(a) ? true : 'expected an object',
+  'labels:savePdf':           (a) => isObject(a) ? true : 'expected an object',
+  'labels:sendToTelegram':    (a) => isObject(a) ? true : 'expected an object',
   'labels:importAsset':       (a) => {
     if (!isObject(a)) return 'expected an object';
     if (!isString(a.sourcePath)) return 'sourcePath is required';
@@ -1124,6 +1210,7 @@ const VALIDATORS = {
   'ai:queueBulkBatch':           (a) => isObject(a) ? true : 'expected an object argument',
   'ai:scanBulkFolder':           requireNonEmptyStringArg('absolute folder path'),
   'ai:testOpenai':               requireNonEmptyStringArg('API key'),
+  'ai:testProvider':             (a) => (isObject(a) && isString(a.provider) && a.provider.trim().length > 0) ? true : 'provider is required',
 
   /* brands / watermark icons — absolute source paths on this Mac */
   'brands:uploadIcon':           requireNonEmptyStringFields('sourcePath'),
@@ -1158,6 +1245,49 @@ const VALIDATORS = {
     const scope = optionalImageScope(a.imageScope);
     return scope === true ? optionalRunId(a.runId) : scope;
   },
+
+  /* Document Layout Designer & Presets */
+  'ecommerce:listLayouts': (a) => {
+    if (a == null || isString(a)) return true;
+    if (isObject(a) && (a.companyId == null || isString(a.companyId))) return true;
+    return 'expected companyId string or { companyId }';
+  },
+  'ecommerce:saveLayout': (a) => {
+    if (!isObject(a)) return 'expected { companyId, docType, input }';
+    if (!isString(a.companyId) || !a.companyId.trim()) return 'companyId is required';
+    if (!isString(a.docType) || !a.docType.trim()) return 'docType is required';
+    if (a.input != null && !isObject(a.input)) return 'input must be an object';
+    return true;
+  },
+  'ecommerce:listLayoutPresets': (a) => {
+    if (a == null || isString(a)) return true;
+    if (!isObject(a)) return 'expected companyId or { companyId, docType? }';
+    if (a.companyId != null && !isString(a.companyId)) return 'companyId must be a string';
+    if (a.docType != null && !isString(a.docType)) return 'docType must be a string';
+    return true;
+  },
+  'ecommerce:saveLayoutPreset': (a) => {
+    if (!isObject(a)) return 'preset payload must be an object';
+    if (a.id != null && !isString(a.id)) return 'id must be a string';
+    if (!a.id && (!isString(a.companyId) || !a.companyId.trim())) return 'companyId is required';
+    if (!a.id && (!isString(a.docType) || !a.docType.trim())) return 'docType is required';
+    if (!a.id && (!isString(a.name) || !a.name.trim())) return 'name is required';
+    if (a.config != null && !isObject(a.config) && !isString(a.config)) return 'config must be an object or JSON string';
+    return true;
+  },
+  'ecommerce:setDefaultLayoutPreset': requireScalarOrField('id'),
+  'ecommerce:deleteLayoutPreset': requireScalarOrField('id'),
+  'ecommerce:khqrPreview': (a) => (a == null || isObject(a)) ? true : 'KHQR options must be an object',
+  'ecommerce:sendTelegramPhoto': (a) => {
+    if (!isObject(a)) return 'Telegram photo payload must be an object';
+    if (!isString(a.dataUrl) || !a.dataUrl) return 'dataUrl is required';
+    return true;
+  },
+  'ecommerce:sendTelegramDocument': (a) => {
+    if (!isObject(a)) return 'Telegram document payload must be an object';
+    if (!isString(a.dataUrl) || !a.dataUrl) return 'dataUrl is required';
+    return true;
+  },
 };
 
 // Fixed Assets & Branches A0/A1: the assets:* / branches:* / fx:* / ledger:*
@@ -1174,9 +1304,11 @@ const { PAYROLL_VALIDATORS } = require('./payrollValidators');
 const { PACK_VALIDATORS } = require('./packValidators');
 // Trade Finance Phase A: trade:* (main/server/tradeValidators.js).
 const { TRADE_VALIDATORS } = require('./tradeValidators');
+// ERP suites: accounting:*, costCalc:*, customers:*, ecommerce:*, inventory:*, purchasingOps:*, sales:*, people:overview, reports:executive.
+const { ERP_VALIDATORS } = require('./erpValidators');
 
 function getValidator(channel) {
-  return VALIDATORS[channel] ?? FUEL_VALIDATORS[channel] ?? HR_VALIDATORS[channel] ?? PAYROLL_VALIDATORS[channel] ?? PACK_VALIDATORS[channel] ?? TRADE_VALIDATORS[channel] ?? null;
+  return VALIDATORS[channel] ?? FUEL_VALIDATORS[channel] ?? HR_VALIDATORS[channel] ?? PAYROLL_VALIDATORS[channel] ?? PACK_VALIDATORS[channel] ?? TRADE_VALIDATORS[channel] ?? ERP_VALIDATORS[channel] ?? null;
 }
 
 module.exports = {

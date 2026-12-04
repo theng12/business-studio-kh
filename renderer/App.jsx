@@ -21,6 +21,7 @@ import { SearchPalette } from './components/SearchPalette.jsx';
 // page.
 import { PageErrorBoundary } from './components/PageErrorBoundary.jsx';
 import { OfflineBanner } from './components/OfflineBanner.jsx';
+import { selectSettingsTab } from './modules/Settings/settingsTabs.js';
 // v0.49.31: routes split into eager + lazy. Eager = small modules + likely
 // first-paint targets (Dashboard is the default; ProductLibrary is the most
 // common landing once a company is picked). Lazy = anything heavy whose
@@ -81,8 +82,8 @@ const History = lazy(() =>
 );
 const LabelTemplates = lazy(() => import('./modules/LabelStudio/LabelTemplates.jsx').then((m) => ({ default: m.LabelTemplates })));
 const LabelGenerate = lazy(() => import('./modules/LabelStudio/LabelGenerate.jsx').then((m) => ({ default: m.LabelGenerate })));
-const BarcodeStudio = lazy(() => import('./modules/LabelStudio/BarcodeStudio.jsx').then((m) => ({ default: m.BarcodeStudio })));
-const LabelJobs = lazy(() => import('./modules/LabelStudio/LabelJobs.jsx').then((m) => ({ default: m.LabelJobs })));
+function LabelBarcodeRoute() { return <LabelGenerate initialTab="barcode" />; }
+function LabelHistoryRoute() { return <LabelGenerate initialTab="history" />; }
 const CatalogTemplates = lazy(() => import('./modules/CatalogStudio/index.jsx').then((m) => ({ default: m.CatalogTemplates })));
 const CatalogProjects = lazy(() => import('./modules/CatalogStudio/index.jsx').then((m) => ({ default: m.CatalogProjects })));
 const SocialGrid = lazy(() => import('./modules/SocialGrid/index.jsx').then((m) => ({ default: m.SocialGrid })));
@@ -93,12 +94,14 @@ const FuelFills = lazy(() => import('./modules/Fuel/FuelFills.jsx').then((m) => 
 const FuelTanks = lazy(() => import('./modules/Fuel/FuelTanks.jsx').then((m) => ({ default: m.FuelTanks })));
 const FuelPrices = lazy(() => import('./modules/Fuel/FuelPrices.jsx').then((m) => ({ default: m.FuelPrices })));
 const FuelReports = lazy(() => import('./modules/Fuel/FuelReports.jsx').then((m) => ({ default: m.FuelReports })));
+const FuelSettingsPage = lazy(() => import('./modules/Fuel/FuelSettingsPanel.jsx').then((m) => ({ default: m.FuelSettingsPanel })));
 const Staff = lazy(() => import('./modules/Staff/index.jsx').then((m) => ({ default: m.Staff })));
 // Fixed Assets A1 + A2 — lazy: only the people who keep the register open them.
 const AssetRegister = lazy(() => import('./modules/Assets/AssetRegister.jsx').then((m) => ({ default: m.AssetRegister })));
 const AssetDepreciation = lazy(() => import('./modules/Assets/AssetDepreciation.jsx').then((m) => ({ default: m.AssetDepreciation })));
 const AssetTaxYear = lazy(() => import('./modules/Assets/AssetTaxYear.jsx').then((m) => ({ default: m.AssetTaxYear })));
 const AssetReports = lazy(() => import('./modules/Assets/AssetReports.jsx').then((m) => ({ default: m.AssetReports })));
+const AssetSettingsPage = lazy(() => import('./modules/Assets/AssetSettingsPanel.jsx').then((m) => ({ default: m.AssetSettingsPanel })));
 // HR1: People → attendance, review, corrections, overtime, lateness, leave.
 const Attendance = lazy(() => import('./modules/People/Attendance.jsx').then((m) => ({ default: m.Attendance })));
 const AttReview = lazy(() => import('./modules/People/Review.jsx').then((m) => ({ default: m.Review })));
@@ -108,6 +111,7 @@ const Lateness = lazy(() => import('./modules/People/Lateness.jsx').then((m) => 
 const Leave = lazy(() => import('./modules/People/Leave.jsx').then((m) => ({ default: m.Leave })));
 const Payroll = lazy(() => import('./modules/People/Payroll.jsx').then((m) => ({ default: m.Payroll })));
 const Loans = lazy(() => import('./modules/People/Loans.jsx').then((m) => ({ default: m.Loans })));
+const PeopleSetupPage = lazy(() => import('./modules/People/PeopleSetupPage.jsx').then((m) => ({ default: m.PeopleSetupPage })));
 const FinanceExpenses = lazy(() => import('./modules/Finance/index.jsx').then((m) => ({ default: m.FinanceExpenses })));
 const FinanceAccounts = lazy(() => import('./modules/Finance/index.jsx').then((m) => ({ default: m.FinanceAccounts })));
 const FinanceReports = lazy(() => import('./modules/Finance/index.jsx').then((m) => ({ default: m.FinanceReports })));
@@ -122,15 +126,117 @@ const TradeReports = lazy(() => import('./modules/Trade/index.jsx').then((m) => 
 const KioskPreview = lazy(() => import('./modules/Kiosk/KioskPreview.jsx').then((m) => ({ default: m.KioskPreview })));
 // Pick & Pack Phase 0: orders (import, quick add, edit open orders).
 const Orders = lazy(() => import('./modules/Pack/index.jsx').then((m) => ({ default: m.Orders })));
+// Selling / Sales ERP module.
+const PosSale = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.PosSale })));
+const SalesInvoices = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesInvoices })));
+const SalesQuotations = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesQuotations })));
+const SalesOrders = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesOrders })));
+const SalesReturns = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesReturns })));
+const SalesDeliveries = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesDeliveries })));
+const SalesPromotions = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesPromotions })));
+const SalesPriceRules = lazy(() => import('./modules/Sales/index.jsx').then((m) => ({ default: m.SalesPriceRules })));
+// Purchasing ERP extensions.
+const PurchaseIn = lazy(() => import('./modules/Purchasing/index.jsx').then((m) => ({ default: m.PurchaseIn })));
+const PurchaseReturn = lazy(() => import('./modules/Purchasing/index.jsx').then((m) => ({ default: m.PurchaseReturn })));
+const SupplierStatement = lazy(() => import('./modules/Purchasing/index.jsx').then((m) => ({ default: m.SupplierStatement })));
+// Inventory ERP + Module Overviews.
+const InventoryOverview = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.InventoryOverview })));
+const StockList = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.StockList })));
+const StockTransfer = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.StockTransfer })));
+const StockAdjustment = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.StockAdjustment })));
+const StockHistory = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.StockHistory })));
+const ExpiryReport = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.ExpiryReport })));
+const WarehouseList = lazy(() => import('./modules/Inventory/index.jsx').then((m) => ({ default: m.WarehouseList })));
+const SalesOverview = lazy(() => import('./modules/Overviews/index.jsx').then((m) => ({ default: m.SalesOverview })));
+const PurchasingOverview = lazy(() => import('./modules/Overviews/index.jsx').then((m) => ({ default: m.PurchasingOverview })));
+const ProductOverview = lazy(() => import('./modules/Overviews/index.jsx').then((m) => ({ default: m.ProductOverview })));
+// Customers CRM & Executive Reports Hub.
+const CustomerOverview = lazy(() => import('./modules/Customers/index.jsx').then((m) => ({ default: m.CustomerOverview })));
+const CustomerList = lazy(() => import('./modules/Customers/index.jsx').then((m) => ({ default: m.CustomerList })));
+const CustomerGroups = lazy(() => import('./modules/Customers/index.jsx').then((m) => ({ default: m.CustomerGroups })));
+const CustomerStatements = lazy(() => import('./modules/Customers/index.jsx').then((m) => ({ default: m.CustomerStatements })));
+const CustomerLoyalty = lazy(() => import('./modules/Customers/index.jsx').then((m) => ({ default: m.CustomerLoyalty })));
+const ReportCogsPnl = lazy(() => import('./modules/Reports/index.jsx').then((m) => ({ default: m.ReportCogsPnl })));
+const ReportValuation = lazy(() => import('./modules/Reports/index.jsx').then((m) => ({ default: m.ReportValuation })));
+const ReportStockAging = lazy(() => import('./modules/Reports/index.jsx').then((m) => ({ default: m.ReportStockAging })));
+const ReportSupplierAnalysis = lazy(() => import('./modules/Reports/index.jsx').then((m) => ({ default: m.ReportSupplierAnalysis })));
+const ReportCreditExposure = lazy(() => import('./modules/Reports/index.jsx').then((m) => ({ default: m.ReportCreditExposure })));
+// Accounting & Finance ERP Statements + People Overview.
+const ChartOfAccounts = lazy(() => import('./modules/Accounting/index.jsx').then((m) => ({ default: m.ChartOfAccounts })));
+const JournalEntries = lazy(() => import('./modules/Accounting/index.jsx').then((m) => ({ default: m.JournalEntries })));
+const FinancialStatements = lazy(() => import('./modules/Accounting/index.jsx').then((m) => ({ default: m.FinancialStatements })));
+const VatReturn = lazy(() => import('./modules/Accounting/index.jsx').then((m) => ({ default: m.VatReturn })));
+const PeopleOverview = lazy(() => import('./modules/People/PeopleOverview.jsx').then((m) => ({ default: m.PeopleOverview })));
+// Phase 4: E-Commerce Storefront, Bakong KHQR, Telegram Channel, and Document Layout Designer.
+const EcommerceHub = lazy(() => import('./modules/Ecommerce/index.jsx').then((m) => ({ default: m.EcommerceHub })));
+function BakongKhqrRedirect() {
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
+  useEffect(() => {
+    selectSettingsTab('studio', 'khqr');
+    setActiveModule('settings');
+  }, [setActiveModule]);
+  return null;
+}
+function TelegramChannelRedirect() {
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
+  useEffect(() => {
+    selectSettingsTab('studio', 'telegram');
+    setActiveModule('settings');
+  }, [setActiveModule]);
+  return null;
+}
+const DocumentLayoutDesigner = lazy(() => import('./modules/Ecommerce/index.jsx').then((m) => ({ default: m.DocumentLayoutDesigner })));
+// Products module setup pages (Categories, Units, Price Groups, Product Setup).
+const Categories = lazy(() => import('./modules/Categories/index.jsx').then((m) => ({ default: m.Categories })));
+const ProductUnitsPage = lazy(() => import('./modules/ProductLibrary/ProductSetupPage.jsx').then((m) => ({ default: m.ProductUnitsPage })));
+const ColorFinishesPage = lazy(() => import('./modules/ProductLibrary/ProductSetupPage.jsx').then((m) => ({ default: m.ColorFinishesPage })));
+const PriceGroupsPage = lazy(() => import('./modules/ProductLibrary/ProductSetupPage.jsx').then((m) => ({ default: m.PriceGroupsPage })));
+const ProductSetupPage = lazy(() => import('./modules/ProductLibrary/ProductSetupPage.jsx').then((m) => ({ default: m.ProductSetupPage })));
 
 const PAGES = {
   home:      Home,
+  productoverview: ProductOverview,
   dashboard: Dashboard,
   company:   Companies,
   brands:    Brands,
+  categories: Categories,
+  productunits: ProductUnitsPage,
+  colorfinishes: ColorFinishesPage,
+  pricegroups: PriceGroupsPage,
+  productsetup: ProductSetupPage,
   suppliers:      Suppliers,
+  purchasingoverview: PurchasingOverview,
   purchaseorders: PurchaseOrders,
+  purchasein:     PurchaseIn,
+  purchasereturn: PurchaseReturn,
+  supplierstatement: SupplierStatement,
   costcalc:       CostCalculator,
+  inventoryoverview: InventoryOverview,
+  stocklist: StockList,
+  stocktransfer: StockTransfer,
+  stockadjustment: StockAdjustment,
+  stockhistory: StockHistory,
+  expiryreport: ExpiryReport,
+  warehouses: WarehouseList,
+  customeroverview: CustomerOverview,
+  customerlist: CustomerList,
+  customergroups: CustomerGroups,
+  customerstatements: CustomerStatements,
+  customerloyalty: CustomerLoyalty,
+  reportcogs: ReportCogsPnl,
+  reportvaluation: ReportValuation,
+  reportaging: ReportStockAging,
+  reportsuppliers: ReportSupplierAnalysis,
+  reportcredit: ReportCreditExposure,
+  chartofaccounts: ChartOfAccounts,
+  journalentries: JournalEntries,
+  financialstatements: FinancialStatements,
+  vatreturn: VatReturn,
+  peopleoverview: PeopleOverview,
+  ecommercehub: EcommerceHub,
+  bakongkhqr: BakongKhqrRedirect,
+  telegramchannel: TelegramChannelRedirect,
+  docdesigner: DocumentLayoutDesigner,
   library:   ProductLibrary,
   workspace: ImageWorkspace,
   aistudio:  AIStudio,
@@ -138,8 +244,8 @@ const PAGES = {
   export:    ExportCenter,
   labeltemplates: LabelTemplates,
   labelgenerate: LabelGenerate,
-  barcodes: BarcodeStudio,
-  labeljobs: LabelJobs,
+  barcodes: LabelBarcodeRoute,
+  labeljobs: LabelHistoryRoute,
   catalogtemplates: CatalogTemplates,
   catalogprojects: CatalogProjects,
   catalogstudio: CatalogProjects,
@@ -150,11 +256,13 @@ const PAGES = {
   fueltanks: FuelTanks,
   fuelprices: FuelPrices,
   fuelreports: FuelReports,
+  fuelsettings: FuelSettingsPage,
   staff: Staff,
   assetregister: AssetRegister,
   assetdepreciation: AssetDepreciation,
   assettax: AssetTaxYear,
   assetreports: AssetReports,
+  assetsettings: AssetSettingsPage,
   attendance: Attendance,
   attreview: AttReview,
   attcorrections: AttCorrections,
@@ -163,6 +271,7 @@ const PAGES = {
   leave: Leave,
   payroll: Payroll,
   loans: Loans,
+  peoplesettings: PeopleSetupPage,
   financeexpenses: FinanceExpenses,
   financeaccounts: FinanceAccounts,
   financereports: FinanceReports,
@@ -172,6 +281,15 @@ const PAGES = {
   tradereminders: TradeReminders,
   tradereports: TradeReports,
   orders: Orders,
+  salesoverview: SalesOverview,
+  possale: PosSale,
+  salesinvoices: SalesInvoices,
+  salesquotations: SalesQuotations,
+  salesorders: SalesOrders,
+  salesreturns: SalesReturns,
+  salesdeliveries: SalesDeliveries,
+  salespromotions: SalesPromotions,
+  salespricerules: SalesPriceRules,
   kiosk: KioskPreview,
   history:   History,
   settings:  Settings,
@@ -338,13 +456,13 @@ export default function App() {
         <div className={`titlebar${isMac ? ' titlebar--mac' : ''}`} />
         {clientUnconfigured ? (
           <div className="setup-banner" role="status">
-            <strong>This Mac is set to Client mode but has no server address yet.</strong>
+            <strong>This computer is set to Client mode but has no server address yet.</strong>
             <span>
-              Nothing can load until it knows which Mac holds the data. Enter the server
-              address and user token in Settings &rarr; Multi-Mac, or switch back to Standalone
-              if this Mac should use its own data folder.
+              Nothing can load until it knows which computer holds the data. Enter the server
+              address and user token in Settings &rarr; Network &amp; Sync, or switch back to Standalone
+              if this computer should use its own data folder.
             </span>
-            <Button variant="primary" onClick={() => setActiveModule('settings')}>Open Settings</Button>
+            <Button variant="primary" onClick={() => { selectSettingsTab('network'); setActiveModule('settings'); }}>Open Network &amp; Sync</Button>
           </div>
         ) : null}
         <OfflineBanner />

@@ -15,6 +15,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, Button, Field, Select, Textarea } from '../../components/ui.jsx';
+import { AiModelPicker, formatRatioLabel } from '../../components/AiModelPicker.jsx';
 import { useAppStore } from '../../store/index.js';
 import { PromptLibraryModal } from '../AIStudio/PromptLibraryModal.jsx';
 
@@ -55,14 +56,28 @@ export function BulkProductsAIRunModal({ open, productIds, onClose, onDone }) {
     if (open && persistedModel && !modelKey) setModelKey(persistedModel);
   }, [open, persistedModel, modelKey]);
 
-  // Cost estimate is a rough multiplier: per-task × N tasks.
+  // Cost estimate is a rough multiplier: per-image × variants × N tasks.
   const selectedModel = useMemo(
     () => (aiModels || []).find((m) => m.key === modelKey) ?? null,
     [aiModels, modelKey],
   );
+  const availableSizes = selectedModel?.sizes?.length ? selectedModel.sizes : ['1:1', '3:4', '4:3', '16:9', '9:16'];
+  const maxVariants = Math.max(1, Math.min(4, Number(selectedModel?.nMax) || 4));
+
+  useEffect(() => {
+    if (!selectedModel) return;
+    if (selectedModel.sizes?.length && !selectedModel.sizes.includes(size)) {
+      setSize(selectedModel.sizes[0]);
+    }
+    if (nVariants > maxVariants) {
+      setNVariants(maxVariants);
+    }
+  }, [selectedModel, size, nVariants, maxVariants]);
+
   const estimatedCostUsd = useMemo(() => {
-    if (!selectedModel?.pricing?.perOutputUsd) return null;
-    return (selectedModel.pricing.perOutputUsd * nVariants * (productIds?.length ?? 0)).toFixed(2);
+    const perImg = selectedModel?.estimatedPerImageUsd ?? selectedModel?.pricing?.perOutputUsd;
+    if (perImg == null) return null;
+    return (perImg * nVariants * (productIds?.length ?? 0)).toFixed(2);
   }, [selectedModel, nVariants, productIds]);
 
   function pickTemplate(id) {
@@ -173,19 +188,13 @@ export function BulkProductsAIRunModal({ open, productIds, onClose, onDone }) {
 
         <div className="bulk-ai-run__grid">
           <Field label="Model" required>
-            {({ id }) => (
-              <Select
-                id={id}
+            {() => (
+              <AiModelPicker
+                models={aiModels || []}
                 value={modelKey}
-                onChange={(e) => setModelKey(e.target.value)}
-              >
-                <option value="">— Pick a model —</option>
-                {(aiModels || []).map((m) => (
-                  <option key={m.key} value={m.key}>
-                    {m.label || m.key}
-                  </option>
-                ))}
-              </Select>
+                onChange={(k) => setModelKey(k)}
+                placeholder="— Pick a model —"
+              />
             )}
           </Field>
 
@@ -193,25 +202,27 @@ export function BulkProductsAIRunModal({ open, productIds, onClose, onDone }) {
             {({ id }) => (
               <Select
                 id={id}
-                value={String(nVariants)}
+                value={String(Math.min(nVariants, maxVariants))}
                 onChange={(e) => setNVariants(Number(e.target.value))}
+                disabled={maxVariants <= 1}
               >
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="3">3</option>
-                <option value="4">4</option>
+                {Array.from({ length: maxVariants }, (_, idx) => idx + 1).map((n) => (
+                  <option key={n} value={String(n)}>{n}</option>
+                ))}
               </Select>
             )}
           </Field>
 
           <Field label="Aspect ratio">
             {({ id }) => (
-              <Select id={id} value={size} onChange={(e) => setSize(e.target.value)}>
-                <option value="1:1">1:1 (square)</option>
-                <option value="3:4">3:4 (portrait)</option>
-                <option value="4:3">4:3 (landscape)</option>
-                <option value="16:9">16:9 (wide)</option>
-                <option value="9:16">9:16 (tall)</option>
+              <Select
+                id={id}
+                value={availableSizes.includes(size) ? size : availableSizes[0]}
+                onChange={(e) => setSize(e.target.value)}
+              >
+                {availableSizes.map((s) => (
+                  <option key={s} value={s}>{formatRatioLabel(s)}</option>
+                ))}
               </Select>
             )}
           </Field>

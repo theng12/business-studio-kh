@@ -107,7 +107,7 @@ function typeLabel(et) {
     .join(' ');
 }
 
-export function History() {
+export function History({ embedded = false, initialEntityType = '' } = {}) {
   const attributionUsers = useAppStore((s) => s.attributionUsers);
   const allProducts = useAppStore((s) => s.allProducts);
   const brands = useAppStore((s) => s.brands);
@@ -119,7 +119,7 @@ export function History() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [entityType, setEntityType] = useState('');
+  const [entityType, setEntityType] = useState(initialEntityType);
   // v0.1.89: who / when / text filters.
   const [userFilter, setUserFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -307,7 +307,39 @@ export function History() {
   const pageEnd = Math.min(total, (page + 1) * pageSize);
 
   return (
-    <div className="page page--history">
+    <div className={embedded ? 'settings-page page--history' : 'page page--history'}>
+      {embedded ? (
+        <div className="section-head" style={{ marginBottom: 12 }}>
+          <div>
+            <h2 className="section-title" style={{ marginBottom: 2 }}>History</h2>
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+              System-wide audit log. Per-record history is also available inside each module.
+            </p>
+          </div>
+          <div className="section-head__actions">
+            <Button onClick={() => setReloadNonce((n) => n + 1)}>Refresh</Button>
+            {canClear ? (
+              <Select
+                value=""
+                aria-label="Clear history"
+                title="Delete old audit-log entries to keep the history (and the database) tidy."
+                onChange={(e) => {
+                  const v = e.target.value;
+                  e.target.value = '';
+                  if (v === '') return;
+                  handleClearHistory(v === 'all' ? 0 : Number(v));
+                }}
+              >
+                <option value="">Clear history…</option>
+                <option value="15">Older than 15 days</option>
+                <option value="30">Older than 30 days</option>
+                <option value="90">Older than 90 days</option>
+                <option value="all">Everything</option>
+              </Select>
+            ) : null}
+          </div>
+        </div>
+      ) : (
       <PageHeader
         title="History"
         subtitle="Every edit anyone made, across all companies. Entries can't be edited; an admin can clear old ones."
@@ -339,6 +371,7 @@ export function History() {
           </>
         }
       />
+      )}
 
       {/* v0.1.89: what, who, when, and free text. */}
       <div className="toolbar history-page__filters">

@@ -1,33 +1,35 @@
 /**
- * v0.22.13: Categories — full-page management (lifted out of the
- * inline Settings block so the Settings layout stops shifting).
- * v0.22.14: pulled BACK into Settings as a tab — but the body kept
- * its own component so the Settings tab can render the same UI
- * without duplicating logic. The `Categories` export is no longer
- * mounted as a top-level page; `CategoriesBody` is what Settings
- * embeds. Keeping `Categories` around (as a thin wrapper) so any
- * future caller that wants a stand-alone page can still get one
- * with one import — useful for deep-linking later.
+ * Categories — Multi-Layer Category Tree Manager.
  *
- * UI mirrors Brands as closely as possible — inline add-form at the
- * top, paginated list below, click-to-edit-name inline, click ×
- * to delete. No separate edit modal yet (categories are just
- * `{ id, name }` so the modal would have one field — overkill).
+ * Embeddable `CategoriesBody` is mounted inside Settings → Categories;
+ * `Categories` wraps it with `.page` + `PageHeader` for standalone routes.
  *
- * v0.1.67: search / sort / multi-select, matching Brands. The shared
- * rules live in renderer/lib/listTools.js — this screen drives them
- * rather than keeping its own copy.
+ * Supports:
+ * - Hierarchical parent/child categories with collapsible tree view
+ * - Quick add with parent selector + inline `+ Sub` creation under any node
+ * - Per-row inline `Move`, `Rename` (with optimistic-concurrency conflict
+ *   resolution), and `Delete` (children safely re-parented up one level)
+ * - Bulk Organize toolbar when 1+ categories are checked: bulk move under
+ *   any valid parent (`window.api.categories.bulkSetParent`) or bulk delete
+ * - Search across names & full breadcrumb paths (`Tiles › 300x600mm`)
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
 import {
-  Button, EmptyState, Input, Pagination, Select, paginate,
+  Button, EmptyState, Input, Modal, Pagination, paginate,
 } from '../../components/ui.jsx';
+import { SearchableSelect } from '../../components/SearchableSelect.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { NoCompanyState } from '../Companies/NoCompanyState.jsx';
 import { confirm } from '../../components/ConfirmModal.jsx';
 import { resolveSaveConflict } from '../../components/ConflictModal.jsx';
-import { allIds, filterRows, nextSelection, sortRows } from '../../lib/listTools.js';
+import { allIds, nextSelection } from '../../lib/listTools.js';
+import {
+  buildCategoryTree,
+  flattenCategoryTree,
+  getInvalidParentIds,
+} from '../../lib/categoryTree.js';
+import './categories.css';
 
 const SORT_OPTIONS = [
   { value: 'name', label: 'Name A–Z' },
@@ -35,11 +37,41 @@ const SORT_OPTIONS = [
   { value: 'usage', label: 'Most products first' },
 ];
 
+function compareBySortKey(a, b, sortKey) {
+  if (sortKey === 'usage') {
+    const diff = (b.totalProductCount || 0) - (a.totalProductCount || 0);
+    if (diff !== 0) return diff;
+  }
+  const cmp = String(a?.name ?? '').localeCompare(String(b?.name ?? ''), undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  return sortKey === 'nameDesc' ? -cmp : cmp;
+}
+
 /**
- * Embeddable body — no PageHeader, no outer .page wrapper. Used by
- * Settings → Categories tab in v0.22.14+.
+ * Flatten a category tree in depth-first order, sorting siblings at each level
+ * by `sortKey` and skipping children of any node in `collapsedIds`.
  */
-export function CategoriesBody({ autoFocus = false }) {
+function buildVisibleTreeRows(roots, sortKey, collapsedIds) {
+  const rows = [];
+  function visit(nodes) {
+    const ordered = [...nodes].sort((a, b) => compareBySortKey(a, b, sortKey));
+    for (const node of ordered) {
+      rows.push(node);
+      if (node.children.length > 0 && !collapsedIds.has(node.id)) {
+        visit(node.children);
+      }
+    }
+  }
+  visit(roots);
+  return rows;
+}
+
+/**
+ * Embeddable body — no PageHeader, no outer .page wrapper.
+ */
+export function CategoriesBody({ autoFocus = false, addModalOpen, onOpenAddModal, onCloseAddModal }) {
   const categories = useAppStore((s) => s.categories);
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const allProducts = useAppStore((s) => s.allProducts);
@@ -52,51 +84,102 @@ export function CategoriesBody({ autoFocus = false }) {
   const refreshCategories = useAppStore((s) => s.refreshCategories);
   const refreshProducts = useAppStore((s) => s.refreshProducts);
 
+  // Add Category modal & inputs
+  const [internalAddOpen, setInternalAddOpen] = useState(false);
+  const isAddOpen = addModalOpen !== undefined ? addModalOpen : internalAddOpen;
+  const closeAdd = () => {
+    setNewName('');
+    setNewParentId('');
+    if (onCloseAddModal) onCloseAddModal();
+    else setInternalAddOpen(false);
+  };
+  const openAdd = () => {
+    if (onOpenAddModal) onOpenAddModal();
+    else setInternalAddOpen(true);
+  };
   const [newName, setNewName] = useState('');
+  const [newParentId, setNewParentId] = useState('');
+
+  // Inline rename
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState('');
   const editContext = useRef(null);
-  useEffect(() => { editContext.current = null; setEditingId(null); setEditingName(''); }, [activeCompanyId]);
+
+  // Inline move
+  const [movingId, setMovingId] = useState(null);
+  const [moveTargetId, setMoveTargetId] = useState('');
+
+  // Inline "+ Sub" creation right under a parent row
+  const [addingSubParentId, setAddingSubParentId] = useState(null);
+  const [subName, setSubName] = useState('');
+
+  // Tree collapse state (Set of collapsed parent IDs)
+  const [collapsedIds, setCollapsedIds] = useState(() => new Set());
+
+  // Bulk organize state
+  const [bulkParentId, setBulkParentId] = useState('');
+  const [bulkMoving, setBulkMoving] = useState(false);
+
   const [busy, setBusy] = useState(false);
 
-  // v0.1.67: search / sort / multi-select state.
+  // Search / sort / multi-select state
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState('name');
-  // Selection + shift-anchor in one state object, updated functionally so
-  // clicks landing in the same React batch compose.
   const [selection, setSelection] = useState({ ids: [], lastIndex: null });
   const selected = selection.ids;
   const [deleting, setDeleting] = useState(false);
 
-  // v0.22.14: autoFocus is passed straight through to the native
-  // <input>'s HTML attribute (Input spreads ...props). React fires
-  // it on mount which is exactly when the Settings tab swap mounts
-  // CategoriesBody — so switching to the tab puts the cursor right
-  // in the add field. The user reported the "+ Add" button looked
-  // permanently disabled; autofocusing the input makes it obvious
-  // the next step is "type a name".
-
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
-  // v0.22.15: pull ALL four values out of paginate(), not just
-  // pageStart/pageEnd. The Pagination component needs currentPage
-  // + maxPage to render its label and gate the Prev/Next buttons —
-  // omitting them (as v0.22.13/.14 did) left those props undefined,
-  // which made Next compare `undefined >= undefined` (false), enable
-  // the button, and call onPageChange(NaN). NaN then flowed back
-  // into the slice and emptied the list.
-  const filtered = useMemo(() => filterRows(categories, search, ['name']), [categories, search]);
-  const sorted = useMemo(
-    () => sortRows(filtered, sortKey, { usage: (a, b) => (b.productCount || 0) - (a.productCount || 0) }),
-    [filtered, sortKey],
+
+  useEffect(() => {
+    editContext.current = null;
+    setEditingId(null);
+    setEditingName('');
+    setMovingId(null);
+    setMoveTargetId('');
+    setAddingSubParentId(null);
+    setSubName('');
+    setNewParentId('');
+    setBulkParentId('');
+    setCollapsedIds(new Set());
+  }, [activeCompanyId]);
+
+  // Tree structures
+  const { roots, byId } = useMemo(() => buildCategoryTree(categories), [categories]);
+  const flatTree = useMemo(() => flattenCategoryTree(categories), [categories]);
+
+  const parentIdsWithChildren = useMemo(
+    () => flatTree.filter((n) => n.hasChildren).map((n) => n.id),
+    [flatTree],
   );
+  const hasAnyHierarchy = parentIdsWithChildren.length > 0;
+  const allCollapsed = hasAnyHierarchy && parentIdsWithChildren.every((id) => collapsedIds.has(id));
+  const allExpanded = !hasAnyHierarchy || parentIdsWithChildren.every((id) => !collapsedIds.has(id));
+
+  const trimmedSearch = search.trim().toLowerCase();
+  const isSearching = trimmedSearch.length > 0;
+
+  // Ordered rows to display (tree-ordered when browsing, flat breadcrumb matches when searching)
+  const displayRows = useMemo(() => {
+    if (isSearching) {
+      const matches = flatTree.filter(
+        (node) =>
+          String(node.name ?? '').toLowerCase().includes(trimmedSearch)
+          || String(node.pathLabel ?? '').toLowerCase().includes(trimmedSearch),
+      );
+      return matches.sort((a, b) => compareBySortKey(a, b, sortKey));
+    }
+    return buildVisibleTreeRows(roots, sortKey, collapsedIds);
+  }, [isSearching, flatTree, trimmedSearch, roots, sortKey, collapsedIds]);
+
   const { currentPage, maxPage, pageStart, pageEnd } = useMemo(
-    () => paginate(sorted.length, page, pageSize),
-    [sorted.length, page, pageSize],
+    () => paginate(displayRows.length, page, pageSize),
+    [displayRows.length, page, pageSize],
   );
   const visible = useMemo(
-    () => sorted.slice(pageStart, pageEnd),
-    [sorted, pageStart, pageEnd],
+    () => displayRows.slice(pageStart, pageEnd),
+    [displayRows, pageStart, pageEnd],
   );
   const visibleIds = useMemo(() => allIds(visible), [visible]);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
@@ -105,10 +188,69 @@ export function CategoriesBody({ autoFocus = false }) {
     setSelection({ ids: [], lastIndex: null });
   }, [search, sortKey, page, pageSize]);
 
+  // Valid parent targets for bulk move (exclude selected items + their descendants)
+  const bulkInvalidParentIds = useMemo(
+    () => getInvalidParentIds(categories, selected),
+    [categories, selected],
+  );
+  const bulkValidTargets = useMemo(
+    () => flatTree.filter((n) => !bulkInvalidParentIds.has(n.id)),
+    [flatTree, bulkInvalidParentIds],
+  );
+
+  // Reset stale parent selections if a category is deleted
+  useEffect(() => {
+    if (newParentId && !byId.has(newParentId)) setNewParentId('');
+  }, [newParentId, byId]);
+
+  // Reset bulkParentId if it becomes invalid due to selection changes
+  useEffect(() => {
+    if (bulkParentId && (bulkInvalidParentIds.has(bulkParentId) || !byId.has(bulkParentId))) {
+      setBulkParentId('');
+    }
+  }, [bulkParentId, bulkInvalidParentIds, byId]);
+
+  // Valid parent targets for single-row Move
+  const singleMoveInvalidIds = useMemo(
+    () => (movingId ? getInvalidParentIds(categories, movingId) : new Set()),
+    [categories, movingId],
+  );
+  const singleMoveValidTargets = useMemo(
+    () => (movingId ? flatTree.filter((n) => !singleMoveInvalidIds.has(n.id)) : []),
+    [flatTree, movingId, singleMoveInvalidIds],
+  );
+
   const unassignedCount = useMemo(
     () => allProducts.filter((p) => !p.categoryId).length,
     [allProducts],
   );
+
+  function expandId(id) {
+    if (!id) return;
+    setCollapsedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleCollapse(id) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function expandAll() {
+    setCollapsedIds(new Set());
+  }
+
+  function collapseAll() {
+    setCollapsedIds(new Set(parentIdsWithChildren));
+  }
 
   function onRowSelect(index, e) {
     const shiftKey = !!(e.shiftKey ?? e.nativeEvent?.shiftKey);
@@ -150,24 +292,55 @@ export function CategoriesBody({ autoFocus = false }) {
   }, [visibleIds]);
 
   const selectedCategories = useMemo(
-    () => sorted.filter((c) => selected.includes(c.id)),
-    [sorted, selected],
+    () => flatTree.filter((c) => selected.includes(c.id)),
+    [flatTree, selected],
   );
 
   if (!activeCompanyId) {
-    // No PageHeader here — caller (Settings tab or stand-alone page)
-    // owns the chrome.
     return <NoCompanyState purpose="manage its categories" />;
   }
 
   async function handleAdd() {
     const name = newName.trim();
     if (!name) return;
+    const parentId = newParentId || null;
     setBusy(true);
     try {
-      await createCategory({ name });
+      await createCategory({ name, parentId });
       setNewName('');
-      addToast(`Added ${name}`, 'success');
+      if (parentId) expandId(parentId);
+      const parentName = parentId ? byId.get(parentId)?.name : null;
+      addToast(parentName ? `Added ${name} under ${parentName}` : `Added ${name}`, 'success');
+      closeAdd();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startAddSub(parentCat) {
+    cancelEdit();
+    cancelMove();
+    expandId(parentCat.id);
+    setAddingSubParentId(parentCat.id);
+    setSubName('');
+  }
+
+  function cancelAddSub() {
+    setAddingSubParentId(null);
+    setSubName('');
+  }
+
+  async function saveAddSub(parentCat) {
+    const name = subName.trim();
+    if (!name) return;
+    setBusy(true);
+    try {
+      await createCategory({ name, parentId: parentCat.id });
+      setSubName('');
+      expandId(parentCat.id);
+      addToast(`Added ${name} under ${parentCat.name}`, 'success');
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
@@ -176,6 +349,8 @@ export function CategoriesBody({ autoFocus = false }) {
   }
 
   function startEdit(c) {
+    cancelMove();
+    cancelAddSub();
     editContext.current = { id: c.id, updatedAt: c.updatedAt };
     setEditingId(c.id);
     setEditingName(c.name);
@@ -222,13 +397,87 @@ export function CategoriesBody({ autoFocus = false }) {
     setEditingName('');
   }
 
+  function startMove(c) {
+    cancelEdit();
+    cancelAddSub();
+    setMovingId(c.id);
+    setMoveTargetId(c.parentId || '');
+  }
+
+  function cancelMove() {
+    setMovingId(null);
+    setMoveTargetId('');
+  }
+
+  async function saveMove(c) {
+    const nextParentId = moveTargetId || null;
+    if ((c.parentId || null) === nextParentId) {
+      cancelMove();
+      return;
+    }
+    setBusy(true);
+    try {
+      await window.api.categories.setParent(c.id, nextParentId);
+      await Promise.all([refreshCategories?.(), refreshProducts?.()]);
+      if (nextParentId) expandId(nextParentId);
+      const targetName = nextParentId ? byId.get(nextParentId)?.name : null;
+      addToast(
+        targetName ? `Moved "${c.name}" under ${targetName}` : `Moved "${c.name}" to top level`,
+        'success',
+      );
+      cancelMove();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBulkMove() {
+    if (selected.length === 0) return;
+    const targetParentId = bulkParentId || null;
+    setBulkMoving(true);
+    try {
+      await window.api.categories.bulkSetParent(selected, targetParentId);
+      await Promise.all([refreshCategories?.(), refreshProducts?.()]);
+      if (targetParentId) expandId(targetParentId);
+      const count = selected.length;
+      const noun = count === 1 ? 'category' : 'categories';
+      const targetName = targetParentId ? byId.get(targetParentId)?.name : null;
+      addToast(
+        targetName
+          ? `Moved ${count} ${noun} under ${targetName}`
+          : `Moved ${count} ${noun} to top level`,
+        'success',
+      );
+      setSelection({ ids: [], lastIndex: null });
+      setBulkParentId('');
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setBulkMoving(false);
+    }
+  }
+
   async function handleDelete(c) {
     const inUse = (c.productCount ?? 0) > 0;
+    const childCount = c.children?.length || 0;
+    const parts = [];
+    if (inUse) {
+      parts.push(
+        `${c.productCount} product${c.productCount === 1 ? '' : 's'} reference this category. Their category will be cleared (the products themselves are kept).`,
+      );
+    } else {
+      parts.push('No products directly reference this category.');
+    }
+    if (childCount > 0) {
+      parts.push(
+        `${childCount} sub-categor${childCount === 1 ? 'y' : 'ies'} will be moved up one level.`,
+      );
+    }
     const ok = await confirm({
       title: `Delete "${c.name}"?`,
-      message: inUse
-        ? `${c.productCount} product${c.productCount === 1 ? '' : 's'} reference this category. Their category will be cleared (the products themselves are kept).`
-        : 'No products reference this category yet.',
+      message: parts.join(' '),
       detail: 'This cannot be undone.',
       danger: true,
       confirmLabel: 'Delete category',
@@ -237,6 +486,9 @@ export function CategoriesBody({ autoFocus = false }) {
     setBusy(true);
     try {
       await removeCategory(c.id);
+      if (newParentId === c.id) setNewParentId('');
+      if (addingSubParentId === c.id) cancelAddSub();
+      if (movingId === c.id) cancelMove();
       addToast(`Deleted ${c.name}`, 'success');
     } catch (err) {
       addToast(err.message, 'error');
@@ -245,12 +497,6 @@ export function CategoriesBody({ autoFocus = false }) {
     }
   }
 
-  /**
-   * v0.1.67: bulk delete — loops the same categories:remove IPC the
-   * single-row delete uses, collects per-item failures, one toast, one
-   * refresh. Categories are ON DELETE SET NULL on products, so the
-   * confirm names how many products will lose their category.
-   */
   async function handleBulkDelete() {
     if (selectedCategories.length === 0) return;
     const count = selectedCategories.length;
@@ -268,9 +514,6 @@ export function CategoriesBody({ autoFocus = false }) {
     if (!ok) return;
 
     setDeleting(true);
-    // ponytail: ceiling — loops the raw categories:remove IPC (the same
-    // channel removeCategory calls) so the batch refreshes once. Any
-    // side-effect later added to the store's removeCategory must be mirrored here.
     let deleted = 0;
     const failed = [];
     for (const c of selectedCategories) {
@@ -294,211 +537,451 @@ export function CategoriesBody({ autoFocus = false }) {
     }
   }
 
+  const bulkBusy = deleting || bulkMoving;
+
   return (
     <section className="categories-page">
-      <div className="categories-page__add">
-        <Input
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleAdd(); }}
-          aria-label="New category name"
-          placeholder="New category name, then press Enter"
-          disabled={busy}
-          autoFocus={autoFocus}
+      {categories.length === 0 ? (
+        <EmptyState
+          title="No categories yet"
+          body="Organize products in layers, e.g. Tiles › 300x600mm or Faucet & Accessories."
+          action={<Button variant="primary" onClick={openAdd}>+ New category</Button>}
         />
-        <Button
-          variant="primary"
-          onClick={handleAdd}
-          disabled={busy || !newName.trim()}
-          title={newName.trim()
-            ? `Create category "${newName.trim()}"`
-            : 'Type a name in the input first'}
-        >
-          + Add category
-        </Button>
-      </div>
-      {/* v0.22.14: tiny inline hint so users don't think the button
-          is permanently disabled (we got that feedback). The button
-          enables the moment you type. */}
-      <p className="categories-page__hint muted">
-        Categories group products together. The Library&apos;s sidebar filter
-        uses this list. Click any name to rename it inline.
-      </p>
-
-        {categories.length === 0 ? (
-          <EmptyState
-            title="No categories yet"
-            body="Categories group products for the Library filter, e.g. Basin Faucet or Bathtub. Add your first one above."
-          />
-        ) : (
-          <>
-            <div className="toolbar">
-              <div className="search-wrap">
-                <svg className="search-wrap__icon" width="14" height="14" viewBox="0 0 14 14" fill="none">
-                  <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.4" />
-                  <path d="M9 9l3.5 3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                </svg>
-                <input
-                  type="search"
-                  className="search-input"
-                  placeholder="Search categories…"
-                  aria-label="Search categories"
-                  value={search}
-                  onChange={(e) => { setSearch(e.target.value); setPage(0); }}
-                />
-              </div>
-              <Select
-                className="list-tools__sort"
-                aria-label="Sort categories"
-                value={sortKey}
-                onChange={(e) => { setSortKey(e.target.value); setPage(0); }}
-              >
-                {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </Select>
-              <label className="list-tools__all">
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} />
-                <span>Select all visible</span>
-              </label>
-              <div className="toolbar__spacer" />
-              {/* v0.1.67: summary chip, not a selectable row — select-all
-                  and bulk delete can never touch it. */}
-              <button
-                type="button"
-                className="chip list-tools__unassigned"
-                onClick={() => { setCategoryFilterUnassigned?.(); setActiveModule('library'); }}
-                title={`${unassignedCount} product${unassignedCount === 1 ? '' : 's'} have no category — open them in the Product Library to fix them`}
-              >
-                All · Uncategorized ({unassignedCount})
-              </button>
+      ) : (
+        <>
+          <div className="toolbar">
+            <div className="search-wrap">
+              <svg className="search-wrap__icon" width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M9 9l3.5 3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+              <input
+                type="search"
+                className="search-input"
+                placeholder="Search categories…"
+                aria-label="Search categories"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+              />
             </div>
-
-            {selected.length > 0 ? (
-              <div className="list-bulk-bar">
-                <span className="list-bulk-bar__count">{selected.length} selected</span>
-                <div className="list-bulk-bar__spacer" />
-                <Button variant="danger" onClick={handleBulkDelete} disabled={deleting}>
-                  {deleting ? 'Deleting…' : `Delete ${selected.length}`}
+            <div style={{ width: 175 }}>
+              <SearchableSelect
+                value={sortKey}
+                options={SORT_OPTIONS}
+                onChange={(v) => { setSortKey(v || 'name'); setPage(0); }}
+                placeholder="Sort categories"
+              />
+            </div>
+            {hasAnyHierarchy && !isSearching ? (
+              <div className="categories-toolbar__tree-btns">
+                <Button size="sm" onClick={expandAll} disabled={allExpanded}>
+                  Expand all
                 </Button>
-                <Button onClick={() => setSelection({ ids: [], lastIndex: null })} disabled={deleting}>Clear</Button>
+                <Button size="sm" onClick={collapseAll} disabled={allCollapsed}>
+                  Collapse all
+                </Button>
               </div>
             ) : null}
+            <label className="list-tools__all">
+              <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} />
+              <span>Select all visible</span>
+            </label>
+            <div className="toolbar__spacer" />
+            {addModalOpen === undefined ? (
+              <Button size="sm" variant="primary" onClick={openAdd}>+ New category</Button>
+            ) : null}
+            <button
+              type="button"
+              className="chip list-tools__unassigned"
+              onClick={() => { setCategoryFilterUnassigned?.(); setActiveModule('library'); }}
+              title={`${unassignedCount} product${unassignedCount === 1 ? '' : 's'} have no category — open them in the Product Library to fix them`}
+            >
+              All · Uncategorized ({unassignedCount})
+            </button>
+          </div>
 
-            <div className="categories-page__count muted">
-              {sorted.length} categor{sorted.length === 1 ? 'y' : 'ies'}
-              {search ? ` matching “${search}”` : ''}
+          {selected.length > 0 ? (
+            <div className="list-bulk-bar categories-bulk-bar">
+              <span className="list-bulk-bar__count">{selected.length} selected</span>
+              <div className="categories-bulk-bar__move">
+                <span className="categories-bulk-bar__label">Move under:</span>
+                <div className="categories-bulk-bar__select">
+                  <SearchableSelect
+                    value={bulkParentId}
+                    options={bulkValidTargets}
+                    getValue={(c) => c.id}
+                    getLabel={(c) => c.pathLabel}
+                    getSearchText={(c) => `${c.pathLabel} ${c.name}`}
+                    onChange={(v) => setBulkParentId(v || '')}
+                    emptyLabel="Top-level (no parent)"
+                    emptyValue=""
+                    placeholder="Pick target parent…"
+                    disabled={bulkBusy}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={handleBulkMove}
+                  disabled={bulkBusy}
+                >
+                  {bulkMoving ? 'Moving…' : 'Move selected'}
+                </Button>
+              </div>
+              <div className="list-bulk-bar__spacer" />
+              <Button size="sm" variant="danger" onClick={handleBulkDelete} disabled={bulkBusy}>
+                {deleting ? 'Deleting…' : `Delete ${selected.length}`}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setSelection({ ids: [], lastIndex: null })}
+                disabled={bulkBusy}
+              >
+                Clear
+              </Button>
             </div>
-            {sorted.length === 0 ? (
-              <EmptyState title="No matches" body={`Nothing matches "${search}". Try a shorter search.`} />
-            ) : (
+          ) : null}
+
+          {displayRows.length === 0 ? (
+            <EmptyState title="No matches" body={`Nothing matches "${search}". Try a shorter search.`} />
+          ) : (
             <div className="data-table-wrap">
-            <table className="data-table categories-table">
-              <thead>
-                <tr>
-                  <th className="is-check">
-                    <input
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      onChange={toggleAllVisible}
-                      aria-label="Select all visible"
-                      title="Select all visible"
-                    />
-                  </th>
-                  <th>Name</th>
-                  <th className="is-num">Products</th>
-                  <th className="is-actions" aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-              {visible.map((c, index) => {
-                const isEditing = editingId === c.id;
-                const isSelected = selected.includes(c.id);
-                return (
-                  <tr key={c.id} className={isSelected ? 'is-selected' : undefined}>
-                    <td className="is-check">
+              <table className="data-table categories-table">
+                <thead>
+                  <tr>
+                    <th className="is-check">
                       <input
                         type="checkbox"
-                        checked={isSelected}
-                        onChange={(e) => onRowSelect(index, e)}
-                        aria-label={`Select ${c.name}`}
+                        checked={allVisibleSelected}
+                        onChange={toggleAllVisible}
+                        aria-label="Select all visible"
+                        title="Select all visible"
                       />
-                    </td>
-                    {isEditing ? (
-                      <>
-                        <td>
-                          <Input
-                            aria-label={`Rename ${c.name}`}
-                            value={editingName}
-                            onChange={(e) => setEditingName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') saveEdit();
-                              if (e.key === 'Escape') cancelEdit();
-                            }}
-                            disabled={busy}
-                            autoFocus
-                          />
-                        </td>
-                        <td className="is-num">{c.productCount}</td>
-                        <td className="is-actions">
-                          <Button size="sm" onClick={cancelEdit} disabled={busy}>Cancel</Button>
-                          <Button size="sm" variant="primary" onClick={saveEdit} disabled={busy || !editingName.trim()}>Save</Button>
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td>
-                          <button
-                            type="button"
-                            className="categories-list__name"
-                            onClick={() => startEdit(c)}
-                            title="Click to rename"
-                          >
-                            {c.name}
-                          </button>
-                        </td>
-                        <td className="is-num">{c.productCount}</td>
-                        <td className="is-actions">
-                          <Button size="sm" variant="ghost" onClick={() => startEdit(c)}>Rename</Button>
-                          <Button size="sm" variant="danger" onClick={() => handleDelete(c)} disabled={busy}>Delete</Button>
-                        </td>
-                      </>
-                    )}
+                    </th>
+                    <th>Category</th>
+                    <th className="is-num">Products</th>
+                    <th className="is-actions">Actions</th>
                   </tr>
-                );
-              })}
-              </tbody>
-            </table>
-            </div>
-            )}
+                </thead>
+                <tbody>
+                  {visible.map((c, index) => {
+                    const isEditing = editingId === c.id;
+                    const isMoving = movingId === c.id;
+                    const isSelected = selected.includes(c.id);
+                    const isCollapsed = collapsedIds.has(c.id);
+                    const indentPx = isSearching ? 0 : c.depth * 24;
+                    const directCount = c.productCount || 0;
 
-            {sorted.length > pageSize ? (
-              <Pagination
-                total={sorted.length}
-                pageStart={pageStart}
-                pageEnd={pageEnd}
-                currentPage={currentPage}
-                maxPage={maxPage}
-                pageSize={pageSize}
-                onPageChange={setPage}
-                onPageSizeChange={(s) => { setPageSize(s); setPage(0); }}
-              />
-            ) : null}
-          </>
-        )}
+                    return (
+                      <Fragment key={c.id}>
+                        <tr className={isSelected ? 'is-selected' : undefined}>
+                          <td className="is-check">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => onRowSelect(index, e)}
+                              aria-label={`Select ${c.name}`}
+                            />
+                          </td>
+
+                          {isEditing ? (
+                            <>
+                              <td>
+                                <div
+                                  className="categories-tree__cell"
+                                  style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                                >
+                                  <Input
+                                    aria-label={`Rename ${c.name}`}
+                                    value={editingName}
+                                    onChange={(e) => setEditingName(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') saveEdit();
+                                      if (e.key === 'Escape') cancelEdit();
+                                    }}
+                                    disabled={busy}
+                                    autoFocus
+                                  />
+                                </div>
+                              </td>
+                              <td className="is-num categories-tree__count">
+                                {directCount}
+                                {c.hasChildren ? (
+                                  <span className="categories-tree__count-total">
+                                    {c.totalProductCount} total
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="is-actions">
+                                <Button size="sm" onClick={cancelEdit} disabled={busy}>Cancel</Button>
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  onClick={saveEdit}
+                                  disabled={busy || !editingName.trim()}
+                                >
+                                  Save
+                                </Button>
+                              </td>
+                            </>
+                          ) : isMoving ? (
+                            <>
+                              <td>
+                                <div
+                                  className="categories-tree__cell"
+                                  style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                                >
+                                  <div className="categories-tree__move-row">
+                                    <span className="categories-list__name">{c.name}</span>
+                                    <span className="muted">→</span>
+                                    <div className="categories-tree__move-select">
+                                      <SearchableSelect
+                                        value={moveTargetId}
+                                        options={singleMoveValidTargets}
+                                        getValue={(target) => target.id}
+                                        getLabel={(target) => target.pathLabel}
+                                        getSearchText={(target) => `${target.pathLabel} ${target.name}`}
+                                        onChange={(v) => setMoveTargetId(v || '')}
+                                        emptyLabel="Top-level (no parent)"
+                                        emptyValue=""
+                                        placeholder="Pick target parent…"
+                                        disabled={busy}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="is-num categories-tree__count">
+                                {directCount}
+                                {c.hasChildren ? (
+                                  <span className="categories-tree__count-total">
+                                    {c.totalProductCount} total
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="is-actions">
+                                <Button size="sm" onClick={cancelMove} disabled={busy}>Cancel</Button>
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  onClick={() => saveMove(c)}
+                                  disabled={busy}
+                                >
+                                  Move
+                                </Button>
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td>
+                                <div
+                                  className="categories-tree__cell"
+                                  style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                                >
+                                  {!isSearching ? (
+                                    <span
+                                      className={
+                                        c.depth > 0
+                                          ? 'categories-tree__branch categories-tree__branch--nested'
+                                          : 'categories-tree__branch'
+                                      }
+                                    >
+                                      {c.hasChildren ? (
+                                        <button
+                                          type="button"
+                                          className="categories-tree__toggle"
+                                          onClick={() => toggleCollapse(c.id)}
+                                          aria-label={isCollapsed ? `Expand ${c.name}` : `Collapse ${c.name}`}
+                                          aria-expanded={!isCollapsed}
+                                          title={isCollapsed ? 'Expand sub-categories' : 'Collapse sub-categories'}
+                                        >
+                                          {isCollapsed ? '▸' : '▾'}
+                                        </button>
+                                      ) : (
+                                        <span className="categories-tree__toggle-spacer" aria-hidden="true" />
+                                      )}
+                                    </span>
+                                  ) : null}
+                                  <div className="categories-tree__name-wrap">
+                                    <div className="categories-tree__name-row">
+                                      <button
+                                        type="button"
+                                        className="categories-list__name"
+                                        onClick={() => startEdit(c)}
+                                        title="Click to rename"
+                                      >
+                                        {isSearching && c.depth > 0 ? c.pathLabel : c.name}
+                                      </button>
+                                      {c.hasChildren ? (
+                                        <span
+                                          className="categories-tree__sub-badge"
+                                          title={`${c.children.length} direct sub-categor${c.children.length === 1 ? 'y' : 'ies'}`}
+                                        >
+                                          {c.children.length} sub
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="is-num categories-tree__count">
+                                {directCount} {directCount === 1 ? 'product' : 'products'}
+                                {c.hasChildren ? (
+                                  <span className="categories-tree__count-total">
+                                    {c.totalProductCount} total
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="is-actions">
+                                <Button
+                                  size="sm"
+                                  onClick={() => startAddSub(c)}
+                                  disabled={busy}
+                                  title={`Add a sub-category under "${c.name}"`}
+                                >
+                                  + Sub
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  onClick={() => startMove(c)}
+                                  disabled={busy}
+                                  title={`Change parent of "${c.name}"`}
+                                >
+                                  Move
+                                </Button>
+                                <Button size="sm" onClick={() => startEdit(c)} disabled={busy}>
+                                  Rename
+                                </Button>
+                                <Button size="sm" variant="danger" onClick={() => handleDelete(c)} disabled={busy}>
+                                  Delete
+                                </Button>
+                              </td>
+                            </>
+                          )}
+                        </tr>
+
+                        {addingSubParentId === c.id ? (
+                          <tr className="categories-tree__inline-sub-row">
+                            <td />
+                            <td colSpan={2}>
+                              <div
+                                className="categories-tree__inline-sub"
+                                style={{ paddingLeft: (isSearching ? 1 : c.depth + 1) * 24 }}
+                              >
+                                <span className="muted" aria-hidden="true">└</span>
+                                <Input
+                                  aria-label={`New sub-category under ${c.name}`}
+                                  placeholder={`New sub-category under ${c.name}, then press Enter`}
+                                  value={subName}
+                                  onChange={(e) => setSubName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') saveAddSub(c);
+                                    if (e.key === 'Escape') cancelAddSub();
+                                  }}
+                                  disabled={busy}
+                                  autoFocus
+                                />
+                              </div>
+                            </td>
+                            <td className="is-actions">
+                              <Button size="sm" onClick={cancelAddSub} disabled={busy}>Done</Button>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => saveAddSub(c)}
+                                disabled={busy || !subName.trim()}
+                              >
+                                Add
+                              </Button>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {displayRows.length > 0 ? (
+            <Pagination
+              total={displayRows.length}
+              pageStart={pageStart}
+              pageEnd={pageEnd}
+              currentPage={currentPage}
+              maxPage={maxPage}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={(s) => { setPageSize(s); setPage(0); }}
+            />
+          ) : null}
+        </>
+      )}
+
+      <Modal open={isAddOpen} title="New Category" onClose={closeAdd}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="field">
+            <span className="field__label">Category Name *</span>
+            <Input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim()) handleAdd(); }}
+              aria-label="New category name"
+              placeholder="e.g. Porcelain Tiles or 600x600mm"
+              disabled={busy}
+              autoFocus={autoFocus || isAddOpen}
+            />
+          </label>
+          <label className="field">
+            <span className="field__label">Parent Category (optional)</span>
+            <SearchableSelect
+              value={newParentId}
+              options={flatTree}
+              getValue={(c) => c.id}
+              getLabel={(c) => c.pathLabel}
+              getSearchText={(c) => `${c.pathLabel} ${c.name}`}
+              onChange={(v) => setNewParentId(v || '')}
+              emptyLabel="Top-level category"
+              emptyValue=""
+              placeholder="Top-level category"
+              disabled={busy}
+            />
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            <Button onClick={closeAdd} disabled={busy}>Cancel</Button>
+            <Button variant="primary" onClick={handleAdd} disabled={busy || !newName.trim()}>
+              {busy ? 'Creating…' : 'Create Category'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </section>
   );
 }
 
 /**
  * Stand-alone page variant — wraps CategoriesBody with the usual
- * .page chrome + PageHeader. Kept exported so any future code path
- * that wants to deep-link directly to a categories page can; the
- * sidebar nav doesn't currently route to it (Settings tab does).
+ * .page chrome + PageHeader matching Brands.
  */
 export function Categories() {
+  const [addModalOpen, setAddModalOpen] = useState(false);
   return (
     <div className="page">
-      <PageHeader title="Categories" />
-      <CategoriesBody />
+      <PageHeader
+        title="Categories"
+        subtitle="Organize products in layers (e.g. Tiles › 300x600mm). Select rows to bulk-move or click a name to rename."
+        actions={(
+          <Button variant="primary" onClick={() => setAddModalOpen(true)}>
+            + New category
+          </Button>
+        )}
+      />
+      <CategoriesBody
+        addModalOpen={addModalOpen}
+        onOpenAddModal={() => setAddModalOpen(true)}
+        onCloseAddModal={() => setAddModalOpen(false)}
+      />
     </div>
   );
 }

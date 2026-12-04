@@ -45,7 +45,9 @@ function companyContextPatch(id) {
     pendingPoSupplierId: null,
     pendingCatalogProjectId: null,
     pendingCatalogTemplateId: null,
+    pendingLabelTemplateId: null,
     pendingLibraryProductId: null,
+    pendingLibraryProductTab: null,
     pendingLabelProducts: null,
     pendingCatalogProducts: null,
   };

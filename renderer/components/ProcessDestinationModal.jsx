@@ -2,15 +2,16 @@ import { useEffect } from 'react';
 import { Modal } from './ui.jsx';
 
 /**
- * Lightweight router modal: when the user clicks "Process →" on a Library
- * row or side panel, ask where they want to go. v0.26.16: three
- * destinations now — Image Workspace (crop/watermark/bg removal),
- * AI Studio (image-to-image), Overlay Studio (template-based composite).
+ * Lightweight Studio chooser: opens when the user clicks "Studio" on a Library
+ * row or "Open in Studio…" inside a product's Images tab. Lists the 3
+ * single-product studio destinations — Image Workspace (crop/watermark/bg
+ * removal), AI Studio (image-to-image), Overlay Studio (template composite).
+ * Social Grid lives under Studio & E-Commerce → Social and in bulk selection.
  *
- * Keyboard shortcuts: `W` → Workspace, `A` → AI Studio, `O` → Overlay
- * Studio, `S` → Social Grid, Esc cancels (via the shared Modal).
+ * Keyboard shortcuts: `W` → Workspace, `A` → AI Studio, `O` → Overlay Studio,
+ * Esc cancels (via the shared Modal).
  */
-export function ProcessDestinationModal({ open, product, onClose, onPickWorkspace, onPickAiStudio, onPickOverlay, onPickSocial }) {
+export function ProcessDestinationModal({ open, product, onClose, onPickWorkspace, onPickAiStudio, onPickOverlay }) {
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
@@ -26,27 +27,24 @@ export function ProcessDestinationModal({ open, product, onClose, onPickWorkspac
       } else if (e.key === 'o' || e.key === 'O') {
         e.preventDefault();
         onPickOverlay?.();
-      } else if (e.key === 's' || e.key === 'S') {
-        e.preventDefault();
-        onPickSocial?.();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onPickWorkspace, onPickAiStudio, onPickOverlay, onPickSocial]);
+  }, [open, onPickWorkspace, onPickAiStudio, onPickOverlay]);
 
   if (!open) return null;
 
   const title = product?.sku
-    ? `Process ${product.sku}`
-    : 'Process product';
+    ? `Open ${product.sku} in Studio`
+    : 'Open in Studio';
 
   return (
     <Modal open onClose={onClose} title={title}>
       <p className="process-dest__lead">
-        Where would you like to take this product next?
+        Choose a Studio tool for this product&apos;s photos:
       </p>
-      <div className="process-dest__grid">
+      <div className="process-dest__grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
         <button
           type="button"
           className="process-dest__card"
@@ -82,10 +80,6 @@ export function ProcessDestinationModal({ open, product, onClose, onPickWorkspac
           <kbd className="process-dest__kbd">A</kbd>
         </button>
 
-        {/* v0.26.16: third destination — Overlay Studio. Opens the
-            apply-template modal pre-targeted at this product. Only
-            rendered when the caller wires onPickOverlay (Library
-            does; future surfaces can opt in or skip). */}
         {onPickOverlay ? (
           <button
             type="button"
@@ -102,31 +96,6 @@ export function ProcessDestinationModal({ open, product, onClose, onPickWorkspac
               Composite a template (text, barcode, frame) onto this product&apos;s main image.
             </div>
             <kbd className="process-dest__kbd">O</kbd>
-          </button>
-        ) : null}
-
-        {/* v0.1.62: fourth destination — Social Grid. Only wired by the
-            Library. A grid holds several products, so this is the entry point
-            for "make a post from this product" (and the user can widen it to
-            the current filter inside). */}
-        {onPickSocial ? (
-          <button
-            type="button"
-            className="process-dest__card"
-            onClick={onPickSocial}
-          >
-            <svg className="process-dest__icon" width="32" height="32" viewBox="0 0 24 24" fill="none" aria-hidden>
-              {/* 2x2 grid icon */}
-              <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-              <rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-              <rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-              <rect x="13" y="13" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-            </svg>
-            <div className="process-dest__label">Social Grid</div>
-            <div className="process-dest__sub">
-              Make a ready-to-post grid image from this product (or the whole filter) with a saved template.
-            </div>
-            <kbd className="process-dest__kbd">S</kbd>
           </button>
         ) : null}
       </div>

@@ -54,21 +54,37 @@ export function OverlayControls({ overlays = [], onChange }) {
     });
   }
 
+  async function uploadAssetPath() {
+    const source = await window.api.files.pickImageFile();
+    if (!source) return null;
+    const { relativePath } = await window.api.watermarks.upload(source);
+    if (!relativePath) throw new Error('The image could not be imported');
+    return relativePath;
+  }
+
   async function addImage() {
     try {
       // The artwork is imported into the company's assets under `watermarks` —
       // the same place the Overlay Studio keeps logos and stamps, and the same
       // channel its editor uses (so client mode already works: the file is read
       // on the Mac the user is sitting at and uploaded to the server).
-      const source = await window.api.files.pickImageFile();
-      if (!source) return;
-      const { relativePath } = await window.api.watermarks.upload(source);
-      if (!relativePath) throw new Error('The image could not be imported');
+      const relativePath = await uploadAssetPath();
+      if (!relativePath) return;
       add({
         id: newId(), type: 'image', text: '', src: relativePath,
         anchor: 'cc', offsetX: 0, offsetY: 0, size: 420, color: '#0f172a',
         weight: 800, opacity: 0.18, rotation: 0,
       });
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  }
+
+  async function replaceImage(id) {
+    try {
+      const relativePath = await uploadAssetPath();
+      if (!relativePath) return;
+      patch(id, { src: relativePath });
     } catch (err) {
       addToast(err.message, 'error');
     }
@@ -118,7 +134,10 @@ export function OverlayControls({ overlays = [], onChange }) {
                     <div className="control-grid">
                       <label className="field">
                         <span className="field__label">Colour</span>
-                        <Input type="color" value={o.color} onChange={(e) => patch(o.id, { color: e.target.value })} />
+                        <div className="ovl-color-row">
+                          <Input type="color" value={o.color || '#0f172a'} onChange={(e) => patch(o.id, { color: e.target.value })} />
+                          <span className="ovl-color-hex">{String(o.color || '#0f172a').toUpperCase()}</span>
+                        </div>
                       </label>
                       <label className="field">
                         <span className="field__label">Weight</span>
@@ -133,7 +152,7 @@ export function OverlayControls({ overlays = [], onChange }) {
                 ) : (
                   <div className="overlay-row__image">
                     <span className="overlay-row__image-name">{summaryOf(o)}</span>
-                    <Button variant="ghost" onClick={addImage}>Replace…</Button>
+                    <Button variant="ghost" size="sm" onClick={() => replaceImage(o.id)}>Replace…</Button>
                   </div>
                 )}
 

@@ -15,12 +15,224 @@ let _companies;
 function getCompanies() { return _companies ?? (_companies = require('./companies')); }
 let _brands;
 function getBrands() { return _brands ?? (_brands = require('./brands')); }
+let _categories;
+function getCategories() { return _categories ?? (_categories = require('./categories')); }
 let _imageManager;
 function getImageManager() { return _imageManager ?? (_imageManager = require('../imageManager')); }
 // v0.22.6: audit log. Late-required so it doesn't get pulled in
 // during DB init (auditLog.js requires getDb()).
 let _audit;
 function getAudit() { return _audit ?? (_audit = require('./auditLog')); }
+
+const VALID_PRODUCT_TYPES = new Set(['goods', 'service', 'bundle']);
+
+function normalizeProductType(raw) {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return VALID_PRODUCT_TYPES.has(v) ? v : 'goods';
+}
+
+function rowToBundleItem(r) {
+  return {
+    id: r.id,
+    bundleProductId: r.bundle_product_id,
+    componentProductId: r.component_product_id,
+    qtyPerBundle: Number(r.qty_per_bundle ?? 1),
+    slotName: r.slot_name ?? '',
+    isDefault: Boolean(r.is_default),
+    sortOrder: Number(r.sort_order ?? 0),
+    componentSku: r.component_sku ?? '',
+    componentName: r.component_name ?? '',
+    componentStockQty: r.component_stock_qty == null ? null : Number(r.component_stock_qty),
+    componentPriceRetail: r.component_price_retail == null ? null : Number(r.component_price_retail),
+    componentPriceWholesale: r.component_price_wholesale == null ? null : Number(r.component_price_wholesale),
+    componentUnit: r.component_unit ?? '',
+  };
+}
+
+/**
+ * Compute how many complete bundle sets can be assembled from current
+ * component stock:
+ *   - Fixed components (!slotName): Math.floor(compStock / qtyPerBundle)
+ *   - Swappable choice slots (grouped by slotName):
+ *       Math.max(...slotOptions.map(o => Math.floor(o.compStock / o.qtyPerBundle)))
+ *   - Bundle buildable stock = Math.min(...) across all fixed items & choice slots
+ *     (or 0 if the bundle has no components).
+ */
+function computeBundleStock(bundleItems) {
+  if (!Array.isArray(bundleItems) || bundleItems.length === 0) return 0;
+  const capacities = [];
+  const slotGroups = new Map();
+
+  for (const item of bundleItems) {
+    const compStock = Math.max(0, Number(item.componentStockQty ?? 0));
+    const qtyPer = Number(item.qtyPerBundle) > 0 ? Number(item.qtyPerBundle) : 1;
+    const cap = Math.floor(compStock / qtyPer);
+    const slot = String(item.slotName ?? '').trim();
+    if (!slot) {
+      capacities.push(cap);
+    } else {
+      const list = slotGroups.get(slot);
+      if (list) list.push(cap);
+      else slotGroups.set(slot, [cap]);
+    }
+  }
+
+  for (const caps of slotGroups.values()) {
+    capacities.push(Math.max(...caps));
+  }
+
+  return capacities.length > 0 ? Math.min(...capacities) : 0;
+}
+
+function getBundleItems(bundleProductId) {
+  if (!bundleProductId) return [];
+  const rows = getDb()
+    .prepare(
+      `SELECT bi.*,
+              p.sku AS component_sku,
+              p.name AS component_name,
+              p.stock_qty AS component_stock_qty,
+              p.price_retail AS component_price_retail,
+              p.price_wholesale AS component_price_wholesale,
+              p.unit AS component_unit
+         FROM product_bundle_items bi
+         JOIN products p ON p.id = bi.component_product_id
+        WHERE bi.bundle_product_id = ?
+        ORDER BY bi.sort_order ASC, bi.id ASC`,
+    )
+    .all(bundleProductId);
+  return rows.map(rowToBundleItem);
+}
+
+function saveBundleItems(bundleProductId, items = []) {
+  if (!bundleProductId) throw new Error('bundleProductId is required');
+  if (!Array.isArray(items)) throw new Error('items must be an array');
+  const db = getDb();
+  const bundleRow = db.prepare('SELECT id FROM products WHERE id = ?').get(bundleProductId);
+  if (!bundleRow) throw new Error('Bundle product not found');
+
+  const normalized = [];
+  for (let idx = 0; idx < items.length; idx++) {
+    const raw = items[idx] || {};
+    const componentProductId = typeof raw.componentProductId === 'string' ? raw.componentProductId.trim() : '';
+    if (!componentProductId) throw new Error(`Component #${idx + 1} is missing componentProductId`);
+    if (componentProductId === bundleProductId) {
+      throw new Error('A bundle cannot include itself as a component');
+    }
+    const qtyPerBundle = Number(raw.qtyPerBundle);
+    if (!Number.isFinite(qtyPerBundle) || qtyPerBundle <= 0) {
+      throw new Error(`Component #${idx + 1} qtyPerBundle must be a positive number`);
+    }
+    const slotName = String(raw.slotName ?? '').trim();
+    normalized.push({
+      id: newId(),
+      bundleProductId,
+      componentProductId,
+      qtyPerBundle,
+      slotName,
+      rawDefault: raw.isDefault,
+      sortOrder: Number.isFinite(Number(raw.sortOrder)) ? Number(raw.sortOrder) : idx,
+    });
+  }
+
+  // Normalize isDefault per choice slot: fixed items always 1; within each
+  // non-empty slot, ensure exactly one default (preferring the first item not
+  // explicitly marked false, or the first item in the slot).
+  const slotBuckets = new Map();
+  for (const item of normalized) {
+    if (!item.slotName) {
+      item.isDefault = 1;
+    } else {
+      const bucket = slotBuckets.get(item.slotName);
+      if (bucket) bucket.push(item);
+      else slotBuckets.set(item.slotName, [item]);
+    }
+  }
+  for (const bucket of slotBuckets.values()) {
+    let defaultIdx = bucket.findIndex((i) => i.rawDefault === true || i.rawDefault === 1);
+    if (defaultIdx === -1) {
+      defaultIdx = bucket.findIndex((i) => i.rawDefault !== false && i.rawDefault !== 0);
+    }
+    if (defaultIdx === -1) defaultIdx = 0;
+    bucket.forEach((item, i) => {
+      item.isDefault = i === defaultIdx ? 1 : 0;
+    });
+  }
+
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM product_bundle_items WHERE bundle_product_id = ?').run(bundleProductId);
+    const ins = db.prepare(
+      `INSERT INTO product_bundle_items (
+        id, bundle_product_id, component_product_id, qty_per_bundle, slot_name, is_default, sort_order
+      ) VALUES (
+        @id, @bundleProductId, @componentProductId, @qtyPerBundle, @slotName, @isDefault, @sortOrder
+      )`,
+    );
+    for (const item of normalized) {
+      ins.run({
+        id: item.id,
+        bundleProductId: item.bundleProductId,
+        componentProductId: item.componentProductId,
+        qtyPerBundle: item.qtyPerBundle,
+        slotName: item.slotName,
+        isDefault: item.isDefault,
+        sortOrder: item.sortOrder,
+      });
+    }
+    db.prepare('UPDATE products SET updated_at = ?, updated_by_user_id = ? WHERE id = ?')
+      .run(Date.now(), getCallerUserId(), bundleProductId);
+  });
+  tx();
+
+  return getBundleItems(bundleProductId);
+}
+
+/**
+ * Enrich one or more mapped product objects with `bundleItems`,
+ * `bundleStockQty`, and virtual `stockQty` when `productType === 'bundle'`.
+ * Batch-fetches all bundle items in a single SQL query to avoid N+1 on list().
+ */
+function attachBundleInfo(productList) {
+  if (!Array.isArray(productList) || productList.length === 0) return productList;
+  const bundleIds = productList
+    .filter((p) => p && p.productType === 'bundle')
+    .map((p) => p.id);
+  if (bundleIds.length === 0) return productList;
+
+  const rows = getDb()
+    .prepare(
+      `SELECT bi.*,
+              p.sku AS component_sku,
+              p.name AS component_name,
+              p.stock_qty AS component_stock_qty,
+              p.price_retail AS component_price_retail,
+              p.price_wholesale AS component_price_wholesale,
+              p.unit AS component_unit
+         FROM product_bundle_items bi
+         JOIN products p ON p.id = bi.component_product_id
+        WHERE bi.bundle_product_id IN (SELECT value FROM json_each(?))
+        ORDER BY bi.sort_order ASC, bi.id ASC`,
+    )
+    .all(JSON.stringify(bundleIds));
+
+  const byBundle = new Map();
+  for (const r of rows) {
+    const mapped = rowToBundleItem(r);
+    const list = byBundle.get(mapped.bundleProductId);
+    if (list) list.push(mapped);
+    else byBundle.set(mapped.bundleProductId, [mapped]);
+  }
+
+  for (const p of productList) {
+    if (!p || p.productType !== 'bundle') continue;
+    const items = byBundle.get(p.id) || [];
+    const virtualStock = computeBundleStock(items);
+    p.bundleItems = items;
+    p.bundleStockQty = virtualStock;
+    p.stockQty = virtualStock;
+  }
+  return productList;
+}
 
 function rowToProduct(row) {
   if (!row) return null;
@@ -29,6 +241,7 @@ function rowToProduct(row) {
     companyId: row.company_id,
     sku: row.sku,
     name: row.name,
+    productType: row.product_type || 'goods',
     brandId: row.brand_id,
     barcode: row.barcode,
     secondaryCode: row.secondary_code,
@@ -55,6 +268,7 @@ function rowToProduct(row) {
     stockQty: row.stock_qty == null ? null : Number(row.stock_qty),
     variantAttributes: row.variant_attributes ?? null,
     countryOfOrigin: row.country_of_origin ?? null,
+    defaultLabelTemplateId: row.default_label_template_id ?? null,
     // v0.49.47/48: logistics & sourcing — feed PO line prefills + landed cost.
     supplierId: row.supplier_id ?? null,
     supplierSku: row.supplier_sku ?? null,
@@ -123,7 +337,7 @@ function buildIdInFilter(col, values) {
 
 function list(companyId, filters = {}) {
   if (!companyId) return [];
-  const { search, brandIds, categoryIds, status, processStatus, attentionFilter } = filters;
+  const { search, brandIds, categoryIds, categoryId, status, processStatus, attentionFilter } = filters;
   const params = [companyId];
   // The indexed correlated lookups are deliberate. A previous grouped-join
   // version scanned every product_images row twice before applying the
@@ -155,7 +369,13 @@ function list(companyId, filters = {}) {
   sql += brandFilter.fragment;
   params.push(...brandFilter.params);
 
-  const categoryFilter = buildIdInFilter('category_id', categoryIds);
+  const requestedCategoryIds = Array.isArray(categoryIds)
+    ? categoryIds
+    : (categoryId !== undefined ? [categoryId] : null);
+  const expandedCategoryIds = requestedCategoryIds
+    ? getCategories().expandCategoryIds(companyId, requestedCategoryIds, getDb())
+    : requestedCategoryIds;
+  const categoryFilter = buildIdInFilter('category_id', expandedCategoryIds);
   sql += categoryFilter.fragment;
   params.push(...categoryFilter.params);
 
@@ -207,7 +427,12 @@ function list(companyId, filters = {}) {
     const ids = getDb()
       .prepare('SELECT * FROM products WHERE company_id = ?')
       .all(companyId)
-      .filter((r) => matchProductSearch(compiledSearch, { sku: r.sku, name: r.name, color: r.color_finish, barcode: r.barcode }))
+      .filter((r) => matchProductSearch(compiledSearch, {
+        sku: r.secondary_code ? `${r.sku || ''} ${r.secondary_code}` : r.sku,
+        name: r.name,
+        color: r.color_finish,
+        barcode: r.barcode,
+      }))
       .map((r) => r.id);
     if (ids.length === 0) return [];
     sql += ' AND p.id IN (SELECT value FROM json_each(?))';
@@ -215,7 +440,8 @@ function list(companyId, filters = {}) {
   }
   sql += ' ORDER BY p.updated_at DESC';
   const rows = getDb().prepare(sql).all(...params);
-  return (attentionFilter === 'missingPrice' ? rows.filter((row) => !rowHasAnyPrice(row)) : rows).map(rowToProduct);
+  const mapped = (attentionFilter === 'missingPrice' ? rows.filter((row) => !rowHasAnyPrice(row)) : rows).map(rowToProduct);
+  return attachBundleInfo(mapped);
 }
 
 function get(id) {
@@ -229,7 +455,9 @@ function get(id) {
        FROM products p WHERE p.id = ?`,
     )
     .get(id);
-  return rowToProduct(row);
+  const prod = rowToProduct(row);
+  if (prod && prod.productType === 'bundle') attachBundleInfo([prod]);
+  return prod;
 }
 
 function getBySku(companyId, sku) {
@@ -243,6 +471,42 @@ function getBySku(companyId, sku) {
        FROM products p WHERE p.company_id = ? AND p.sku = ?`,
     )
     .get(companyId, sku);
+  const prod = rowToProduct(row);
+  if (prod && prod.productType === 'bundle') attachBundleInfo([prod]);
+  return prod;
+}
+
+function normalizeBarcode(raw) {
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Look up a product by exact barcode (trimmed, case-insensitive) within a
+ * company, optionally excluding one product ID (for edit checks).
+ */
+function getByBarcode(companyId, barcode, excludeId = null) {
+  const norm = normalizeBarcode(barcode);
+  if (!companyId || !norm) return null;
+  const db = getDb();
+  const row = excludeId
+    ? db
+      .prepare(
+        `SELECT * FROM products
+          WHERE company_id = ? AND id != ?
+            AND barcode IS NOT NULL AND TRIM(barcode) = ? COLLATE NOCASE
+          LIMIT 1`,
+      )
+      .get(companyId, excludeId, norm)
+    : db
+      .prepare(
+        `SELECT * FROM products
+          WHERE company_id = ?
+            AND barcode IS NOT NULL AND TRIM(barcode) = ? COLLATE NOCASE
+          LIMIT 1`,
+      )
+      .get(companyId, norm);
   return rowToProduct(row);
 }
 
@@ -360,6 +624,14 @@ function create(input, opts = {}) {
   if (existing) {
     throw new Error(`SKU "${sku}" already exists for this company`);
   }
+  const barcode = normalizeBarcode(input.barcode);
+  if (barcode) {
+    const barcodeOwner = getByBarcode(input.companyId, barcode);
+    if (barcodeOwner) {
+      const label = barcodeOwner.name ? `${barcodeOwner.sku} (${barcodeOwner.name})` : barcodeOwner.sku;
+      throw new Error(`Barcode "${barcode}" is already assigned to ${label}. Use a different barcode or generate an unused one.`);
+    }
+  }
   /* v0.1.27: a different SKU that slugs to the same folder would share this
    * product's images on disk — see findAssetDirCollision. */
   const clash = findAssetDirCollision(input.companyId, { sku, brandId: input.brandId ?? null }, null, opts.assetDirIndex);
@@ -380,20 +652,20 @@ function create(input, opts = {}) {
         status, tags, description, price_retail, price_wholesale, prices,
         price_retail_currency, price_wholesale_currency,
         custom_fields, expiry_date, tax_rate, reorder_point, reorder_quantity,
-        track_inventory, variant_attributes, country_of_origin,
+        track_inventory, variant_attributes, country_of_origin, default_label_template_id,
         supplier_id, supplier_sku, hs_code, carton_qty,
         carton_w_cm, carton_h_cm, carton_d_cm, weight_per_unit_kg,
-        process_status, created_at, updated_at, updated_by_user_id, stock_qty
+        process_status, created_at, updated_at, updated_by_user_id, stock_qty, product_type
       ) VALUES (
         @id, @companyId, @sku, @name, @brandId, @barcode, @secondaryCode,
         @categoryId, @subcategory, @colorFinish, @variant, @unit,
         @status, @tags, @description, @priceRetail, @priceWholesale, @prices,
         @priceRetailCurrency, @priceWholesaleCurrency,
         @customFields, @expiryDate, @taxRate, @reorderPoint, @reorderQuantity,
-        @trackInventory, @variantAttributes, @countryOfOrigin,
+        @trackInventory, @variantAttributes, @countryOfOrigin, @defaultLabelTemplateId,
         @supplierId, @supplierSku, @hsCode, @cartonQty,
         @cartonWCm, @cartonHCm, @cartonDCm, @weightPerUnitKg,
-        @processStatus, @createdAt, @updatedAt, @updatedByUserId, @stockQty
+        @processStatus, @createdAt, @updatedAt, @updatedByUserId, @stockQty, @productType
       )`,
     )
     .run({
@@ -402,7 +674,7 @@ function create(input, opts = {}) {
       sku,
       name: input.name ?? null,
       brandId: input.brandId ?? null,
-      barcode: input.barcode ?? null,
+      barcode,
       secondaryCode: input.secondaryCode ?? null,
       categoryId: input.categoryId ?? null,
       subcategory: input.subcategory ?? null,
@@ -424,8 +696,10 @@ function create(input, opts = {}) {
       reorderQuantity: input.reorderQuantity ?? null,
       trackInventory: input.trackInventory ? 1 : 0,
       stockQty: input.stockQty ?? null,
+      productType: normalizeProductType(input.productType),
       variantAttributes: input.variantAttributes ?? null,
       countryOfOrigin: input.countryOfOrigin ?? null,
+      defaultLabelTemplateId: input.defaultLabelTemplateId ?? null,
       // v0.49.48: logistics & sourcing.
       supplierId: input.supplierId ?? null,
       supplierSku: input.supplierSku ?? null,
@@ -472,7 +746,7 @@ const UPDATABLE = {
   sku: { col: 'sku' },
   name: { col: 'name' },
   brandId: { col: 'brand_id' },
-  barcode: { col: 'barcode' },
+  barcode: { col: 'barcode', transform: normalizeBarcode },
   secondaryCode: { col: 'secondary_code' },
   categoryId: { col: 'category_id' },
   subcategory: { col: 'subcategory' },
@@ -494,8 +768,10 @@ const UPDATABLE = {
   reorderQuantity: { col: 'reorder_quantity' },
   trackInventory: { col: 'track_inventory', transform: (v) => (v ? 1 : 0) },
   stockQty: { col: 'stock_qty' },
+  productType: { col: 'product_type', transform: normalizeProductType },
   variantAttributes: { col: 'variant_attributes' },
   countryOfOrigin: { col: 'country_of_origin' },
+  defaultLabelTemplateId: { col: 'default_label_template_id' },
   // v0.49.48: logistics & sourcing.
   supplierId: { col: 'supplier_id' },
   supplierSku: { col: 'supplier_sku' },
@@ -566,6 +842,18 @@ function update(id, patch, opts = {}) {
   if (patch.sku && patch.sku !== existing.sku) {
     const clash = getBySku(existing.companyId, patch.sku);
     if (clash) throw new Error(`SKU "${patch.sku}" already exists for this company`);
+  }
+
+  if ('barcode' in patch) {
+    const nextBarcode = normalizeBarcode(patch.barcode);
+    const targetCompanyId = ('companyId' in patch && patch.companyId) ? patch.companyId : existing.companyId;
+    if (nextBarcode) {
+      const barcodeOwner = getByBarcode(targetCompanyId, nextBarcode, id);
+      if (barcodeOwner) {
+        const label = barcodeOwner.name ? `${barcodeOwner.sku} (${barcodeOwner.name})` : barcodeOwner.sku;
+        throw new Error(`Barcode "${nextBarcode}" is already assigned to ${label}. Use a different barcode or generate an unused one.`);
+      }
+    }
   }
 
   // Detect a path-affecting change before writing. The product fields we
@@ -1374,8 +1662,19 @@ async function duplicate(id, { includeImages = true } = {}) {
     cartonHCm: original.cartonHCm,
     cartonDCm: original.cartonDCm,
     weightPerUnitKg: original.weightPerUnitKg,
+    productType: original.productType,
     processStatus: 'unprocessed',
   });
+
+  if (original.productType === 'bundle' && Array.isArray(original.bundleItems) && original.bundleItems.length > 0) {
+    saveBundleItems(created.id, original.bundleItems.map((b) => ({
+      componentProductId: b.componentProductId,
+      qtyPerBundle: b.qtyPerBundle,
+      slotName: b.slotName,
+      isDefault: b.isDefault,
+      sortOrder: b.sortOrder,
+    })));
+  }
 
   if (includeImages) {
     // Copy each product_images row from the original to the new
@@ -1438,6 +1737,7 @@ module.exports = { customFieldKeys,
   list,
   get,
   getBySku,
+  getByBarcode,
   create,
   update,
   remove,
@@ -1448,4 +1748,7 @@ module.exports = { customFieldKeys,
   recomputeProcessStatus,
   bulkUpsert,
   touchUpdated,
+  getBundleItems,
+  saveBundleItems,
+  computeBundleStock,
 };

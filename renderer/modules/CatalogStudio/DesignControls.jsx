@@ -238,8 +238,28 @@ export function DesignControls({ config, onChange, priceGroups = [], coverTitle 
             ))}
           </div>
           <div className="catalog-field-grid">
-            <Field label="Primary color">{({ id }) => <Input id={id} type="color" value={c.primaryColor || '#111827'} onChange={(e) => onChange({ primaryColor: e.target.value })} />}</Field>
-            <Field label="Accent color">{({ id }) => <Input id={id} type="color" value={c.accentColor || '#6366f1'} onChange={(e) => onChange({ accentColor: e.target.value })} />}</Field>
+            <Field label="Primary color">
+              {({ id }) => {
+                const hex = /^#[0-9a-f]{6}$/i.test(String(c.primaryColor || '')) ? c.primaryColor : '#111827';
+                return (
+                  <div className="ovl-color-row">
+                    <Input id={id} type="color" value={hex} onChange={(e) => onChange({ primaryColor: e.target.value })} />
+                    <span className="ovl-color-hex">{hex.toUpperCase()}</span>
+                  </div>
+                );
+              }}
+            </Field>
+            <Field label="Accent color">
+              {({ id }) => {
+                const hex = /^#[0-9a-f]{6}$/i.test(String(c.accentColor || '')) ? c.accentColor : '#6366f1';
+                return (
+                  <div className="ovl-color-row">
+                    <Input id={id} type="color" value={hex} onChange={(e) => onChange({ accentColor: e.target.value })} />
+                    <span className="ovl-color-hex">{hex.toUpperCase()}</span>
+                  </div>
+                );
+              }}
+            </Field>
           </div>
         </div>
       </details>

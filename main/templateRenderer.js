@@ -414,27 +414,53 @@ function formatBarcodeHumanText(content, format) {
   return s;
 }
 
-/** Two-dimensional symbols: these have a fixed shape and are never stretched. */
-const TWO_D_BARCODES = new Set(['qrcode']);
+const BARCODE_BCID_MAP = {
+  ean13:      'ean13',
+  ean8:       'ean8',
+  upca:       'upca',
+  upce:       'upce',
+  code128:    'code128',
+  'gs1-128':  'gs1-128',
+  itf14:      'itf14',
+  code39:     'code39',
+  code93:     'code93',
+  codabar:    'rationalizedCodabar',
+  qrcode:     'qrcode',
+  datamatrix: 'datamatrix',
+  pdf417:     'pdf417',
+};
+const RETAIL_GUARD_BARCODES = new Set(['ean13', 'ean8', 'upca', 'upce']);
+const TWO_D_BARCODES = new Set(['qrcode', 'datamatrix', 'pdf417']);
+
+function resolveServerBarcodeStyle(el) {
+  const fmt = el?.format ?? 'code128';
+  if (TWO_D_BARCODES.has(fmt)) return 'minimal';
+  if (el?.showText === false) return 'minimal';
+  if (el?.barcodeStyle === 'classic' || el?.barcodeStyle === 'modern' || el?.barcodeStyle === 'minimal') {
+    return el.barcodeStyle;
+  }
+  return RETAIL_GUARD_BARCODES.has(fmt) ? 'classic' : 'modern';
+}
+
+function normalizeServerHex(color, fallback = '#000000') {
+  const s = String(color ?? '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+  if (/^#[0-9a-f]{3}$/i.test(s)) return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toUpperCase();
+  return fallback;
+}
 
 async function renderBarcodeElement(el, ctx, imgW, imgH, px = 1) {
-  const content = fillTokens(el.content ?? '', ctx).trim();
+  let content = fillTokens(el.content ?? '', ctx).trim();
   if (!content) return null;
-  const bcid = {
-    code128: 'code128',
-    code39:  'code39',
-    ean13:   'ean13',
-    upca:    'upca',
-    qrcode:  'qrcode',
-  }[el.format] ?? 'code128';
+  const format = el.format ?? 'code128';
+  const bcid = BARCODE_BCID_MAP[format] ?? 'code128';
+  if (format === 'codabar' && /^[0-9\-$:/.+]+$/.test(content)) {
+    content = `A${content}A`;
+  }
 
   const boxW = Math.max(Math.round(64 * px), Math.round((el.width ?? 0.25) * imgW));
   const boxH = Math.max(Math.round(32 * px), Math.round((el.height ?? 0.08) * imgH));
 
-  // The background pill (when there is one) IS the element's box, and the
-  // symbol sits inside it by the padding — the editor has always drawn it that
-  // way (border-box). The pill used to be the box PLUS the padding, so it
-  // spilled past the outline the editor showed.
   const padding = Math.round((el.bg?.padding ?? 0) * px);
   const radius  = Math.round((el.bg?.radius  ?? 0) * px);
   const bgColor = el.bg?.color ?? null;
@@ -443,92 +469,152 @@ async function renderBarcodeElement(el, ctx, imgW, imgH, px = 1) {
   const targetW = Math.max(1, boxW - inset * 2);
   const targetH = Math.max(1, boxH - inset * 2);
 
-  const showText = el.showText !== false && bcid !== 'qrcode';
-  // Bars take ~78% of vertical space when text is shown; text takes
-  // ~22%. Same ratio as the editor preview so what-you-see matches.
-  const barsH = showText ? Math.round(targetH * 0.78) : targetH;
-  const textH = Math.max(0, targetH - barsH);
+  const is2D = TWO_D_BARCODES.has(format);
+  const style = resolveServerBarcodeStyle(el);
+  const isClassic = !is2D && style === 'classic';
+  const showModernText = !is2D && style === 'modern';
 
-  // Render bars-only with bwip-js. `includetext: false` skips the
-  // bottom digits; we draw them ourselves below.
-  let barsPng;
-  try {
-    barsPng = await bwipjs.toBuffer({
-      bcid,
-      text: content,
-      scale: 3,                 // hi-res raster; resized down with Sharp
-      // A bar height is a 1-D idea; given to a QR code it stretches the
-      // symbol out of square, so 2-D codes keep bwip's own (square) shape.
-      ...(TWO_D_BARCODES.has(bcid) ? {} : { height: Math.max(8, Math.round(barsH / 4)) }),
-      includetext: false,
-      paddingwidth: 0,
-      paddingheight: 0,
-      backgroundcolor: 'FFFFFF',
-    });
-  } catch (err) {
-    throw new Error(`Barcode "${content}" couldn't be encoded as ${bcid}: ${err.message}`, { cause: err });
-  }
-
-  // A 1-D barcode fills the box: scaled uniformly across (SCANNERS only care
-  // about relative bar widths, which a uniform horizontal scale keeps), with
-  // whatever bar height the box gives it — the editor draws the same. A QR code
-  // has a fixed square shape, so it is CONTAINED in the box on the white plate
-  // instead of being squashed into it (barcodePreview.js does the same).
-  const resizedBars = await sharp(barsPng)
-    .resize(targetW, barsH, TWO_D_BARCODES.has(bcid)
-      ? { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } }
-      : { fit: 'fill' })
-    .png()
-    .toBuffer();
-
-  // v0.1.5: element opacity — see renderTextElement. The opaque white
-  // scanner-contrast background is deliberately NOT faded; only the bars
-  // and digits are, matching the editor where the white plate stays solid.
+  const barHex = normalizeServerHex(el.barColor, '#000000');
+  const textHex = normalizeServerHex(el.textColor, barHex);
+  const transparentPlate = Boolean(el.transparentPlate);
+  const quietZone = Math.max(0, Math.min(24, Number(el.quietZone ?? (isClassic ? 4 : 0)) || 0));
+  const ecLevel = ['L', 'M', 'Q', 'H'].includes(el.ecLevel) ? el.ecLevel : 'M';
   const elOpacity = Math.max(0, Math.min(1, Number(el.opacity ?? 1)));
 
-  // Compose bars + text on a transparent canvas of the target size.
-  const layers = [{ input: resizedBars, left: 0, top: 0 }];
-  const showDigits = showText && textH >= 8 * px;
-  if (showDigits) {
-    const humanText = formatBarcodeHumanText(content, bcid);
-    // Scale font size to the allocated text height — 70% of the slot
-    // gives a readable label without crowding the bars above.
-    const fontPx = Math.max(Math.round(8 * px), Math.round(textH * 0.7));
-    // Letter-spacing for readability of grouped digits.
-    const textSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${textH}">
-      <text x="${targetW / 2}" y="${textH * 0.78}"
-        text-anchor="middle"
-        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-        font-size="${fontPx}"
-        font-variant-numeric="tabular-nums"
-        letter-spacing="${Math.round(fontPx * 0.04)}"
-        fill="#000">${escapeXml(humanText)}</text>
-    </svg>`;
-    const textBuf = await sharp(Buffer.from(textSvg)).png().toBuffer();
-    layers.push({ input: textBuf, left: 0, top: barsH });
+  let foregroundCard;
+
+  if (isClassic) {
+    // Classic Retail: bwip-js draws authentic extended guard bars & OCR-B digits.
+    // Match bar height in mm to targetW / targetH so the barcode fills the element
+    // border edge-to-edge without tall squishing or side letterboxing.
+    const classicSize = Math.max(6, Math.min(18, Number(el.classicTextSize ?? 10) || 10));
+    const isRetail = RETAIL_GUARD_BARCODES.has(format);
+    const padY = Math.round(quietZone * 0.4);
+    const classicOpts = {
+      bcid,
+      text: content,
+      includetext: true,
+      textsize: classicSize,
+      ...(isRetail ? {} : { textxalign: 'center', textyoffset: 2 }),
+      barcolor: barHex.slice(1),
+      textcolor: textHex.slice(1),
+      paddingwidth: quietZone,
+      paddingheight: padY,
+      ...(isRetail && el.guardWhitespace !== false ? { guardwhitespace: true } : {}),
+    };
+    let barMm = 18;
+    try {
+      const PX_PER_MM_AT_SCALE_2 = 2.834645669 * 2;
+      const probeSvg = bwipjs.toSVG({ ...classicOpts, scale: 2, height: 20 });
+      const match = probeSvg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+      if (match) {
+        const vw = Number(match[1]);
+        const vh = Number(match[2]);
+        const boxAspect = targetW / Math.max(1, targetH);
+        if (vw > 0 && vh > 0 && boxAspect > 0) {
+          const extraPx = vh - 20 * PX_PER_MM_AT_SCALE_2;
+          const desiredVh = vw / boxAspect;
+          barMm = Math.max(4, Math.min(80, Math.round(((desiredVh - extraPx) / PX_PER_MM_AT_SCALE_2) * 10) / 10));
+        }
+      }
+    } catch { /* fall back to 18 mm */ }
+    let classicPng;
+    try {
+      classicPng = await bwipjs.toBuffer({
+        ...classicOpts,
+        scale: 4,
+        height: barMm,
+      });
+    } catch (err) {
+      throw new Error(`Barcode "${content}" couldn't be encoded as ${bcid}: ${err.message}`, { cause: err });
+    }
+    foregroundCard = await sharp(classicPng)
+      .resize(targetW, targetH, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png()
+      .toBuffer();
+  } else {
+    const ratio = Math.max(0.55, Math.min(0.90, Number(el.barHeightRatio ?? 0.76) || 0.76));
+    const barsH = showModernText ? Math.max(8, Math.round(targetH * ratio)) : targetH;
+    const textH = Math.max(0, targetH - barsH);
+
+    let barsPng;
+    try {
+      barsPng = await bwipjs.toBuffer({
+        bcid,
+        text: content,
+        scale: 3,
+        ...(is2D ? {} : { height: Math.max(8, Math.round(barsH / 4)) }),
+        includetext: false,
+        barcolor: barHex.slice(1),
+        paddingwidth: quietZone,
+        paddingheight: Math.round(quietZone * 0.4),
+        ...(format === 'qrcode' ? { eclevel: ecLevel } : {}),
+      });
+    } catch (err) {
+      throw new Error(`Barcode "${content}" couldn't be encoded as ${bcid}: ${err.message}`, { cause: err });
+    }
+
+    const resizedBars = await sharp(barsPng)
+      .resize(targetW, barsH, is2D
+        ? { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }
+        : { fit: 'fill' })
+      .png()
+      .toBuffer();
+
+    const layers = [{ input: resizedBars, left: 0, top: 0 }];
+    const showDigits = showModernText && textH >= 8 * px;
+    if (showDigits) {
+      const humanText = formatBarcodeHumanText(content, format);
+      const tf = el.textFont || {};
+      const gapPx = Math.max(0, Math.round(Number(tf.gap ?? 4) * px));
+      const availH = Math.max(6, textH - gapPx);
+      const fontPx = tf.size ? Math.max(Math.round(8 * px), Math.round(Number(tf.size) * px)) : Math.max(Math.round(8 * px), Math.round(availH * 0.78));
+      const weight = tf.weight || '600';
+      const spacing = Number(tf.letterSpacing ?? 1) * px;
+      const family = tf.family || 'Inter, "Helvetica Neue", Arial, sans-serif';
+      const textSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${textH}">
+        <text x="${targetW / 2}" y="${gapPx + availH * 0.80}"
+          text-anchor="middle"
+          font-family="${escapeXml(family)}"
+          font-size="${fontPx}"
+          font-weight="${escapeXml(weight)}"
+          font-variant-numeric="tabular-nums"
+          letter-spacing="${spacing}"
+          fill="${escapeXml(textHex)}">${escapeXml(humanText)}</text>
+      </svg>`;
+      const textBuf = await sharp(Buffer.from(textSvg)).png().toBuffer();
+      layers.push({ input: textBuf, left: 0, top: barsH });
+    }
+
+    const transparentBase = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${targetH}"></svg>`;
+    foregroundCard = await sharp(Buffer.from(transparentBase))
+      .composite(layers)
+      .png()
+      .toBuffer();
   }
 
-  // Underlying white background — barcodes need a light background
-  // for scanner contrast even when the surrounding element bg is off.
-  const baseSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${targetH}">
-    <rect width="${targetW}" height="${targetH}" fill="#ffffff" />
-  </svg>`;
-  let barcodeCard = await sharp(Buffer.from(baseSvg))
-    .composite(layers)
-    .png()
-    .toBuffer();
-
-  // Fade bars + digits together, after they're flattened onto the plate, so
-  // the plate's white stays fully opaque. `dest-in` with a uniform grey
-  // multiplies the layer alpha by the grey level.
+  // Fade bars + digits together before compositing over the plate, so when an
+  // opaque white plate is enabled, its white gaps stay 255.
   if (elOpacity < 1) {
     const mask = Buffer.from(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${targetH}">` +
-      `<rect x="0" y="0" width="${targetW}" height="${barsH + (showDigits ? textH : 0)}" ` +
-      `fill="#000" fill-opacity="${elOpacity}"/></svg>`,
+      `<rect x="0" y="0" width="${targetW}" height="${targetH}" fill="#000" fill-opacity="${elOpacity}"/></svg>`,
     );
-    barcodeCard = await sharp(barcodeCard)
+    foregroundCard = await sharp(foregroundCard)
       .composite([{ input: mask, blend: 'dest-in' }])
+      .png()
+      .toBuffer();
+  }
+
+  let barcodeCard;
+  if (transparentPlate) {
+    barcodeCard = foregroundCard;
+  } else {
+    const baseSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${targetH}">
+      <rect width="${targetW}" height="${targetH}" fill="#ffffff" />
+    </svg>`;
+    barcodeCard = await sharp(Buffer.from(baseSvg))
+      .composite([{ input: foregroundCard, left: 0, top: 0 }])
       .png()
       .toBuffer();
   }

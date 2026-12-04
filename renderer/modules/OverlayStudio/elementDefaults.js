@@ -37,12 +37,50 @@ export const ANCHORS = [
 ];
 
 export const BARCODE_FORMATS = [
-  { value: 'code128', label: 'Code 128 (alphanumeric)' },
-  { value: 'code39',  label: 'Code 39' },
-  { value: 'ean13',   label: 'EAN-13 (13 digits)' },
-  { value: 'upca',    label: 'UPC-A (12 digits)' },
-  { value: 'qrcode',  label: 'QR code' },
+  // Retail 1D
+  { value: 'ean13',      label: 'EAN-13 (13 digits)',          group: 'Retail 1D',          hint: '12 or 13 digits (standard retail product barcode)' },
+  { value: 'ean8',       label: 'EAN-8 (8 digits)',            group: 'Retail 1D',          hint: '7 or 8 digits (compact retail packages)' },
+  { value: 'upca',       label: 'UPC-A (12 digits)',           group: 'Retail 1D',          hint: '11 or 12 digits (North American retail)' },
+  { value: 'upce',       label: 'UPC-E (8 digits)',            group: 'Retail 1D',          hint: '7 or 8 digits starting with 0 or 1' },
+  // Logistics / SKU 1D
+  { value: 'code128',    label: 'Code 128 (alphanumeric)',     group: 'Logistics / SKU 1D', hint: 'Any letters, digits, or symbols' },
+  { value: 'gs1-128',    label: 'GS1-128 (logistics)',         group: 'Logistics / SKU 1D', hint: 'Application identifiers like (01)12345678901231' },
+  { value: 'itf14',      label: 'ITF-14 (carton / 14 digits)', group: 'Logistics / SKU 1D', hint: '13 or 14 digits (shipping cartons & cases)' },
+  { value: 'code39',     label: 'Code 39',                     group: 'Logistics / SKU 1D', hint: 'A–Z, 0–9, and - . $ / + % space' },
+  { value: 'code93',     label: 'Code 93',                     group: 'Logistics / SKU 1D', hint: 'Compact ASCII alphanumeric' },
+  { value: 'codabar',    label: 'Codabar',                     group: 'Logistics / SKU 1D', hint: 'Digits + - $ : / . + wrapped in A–D' },
+  // 2D Codes
+  { value: 'qrcode',     label: 'QR code',                     group: '2D Codes',           hint: 'URLs, text, SKUs, or any token mix' },
+  { value: 'datamatrix', label: 'Data Matrix',                 group: '2D Codes',           hint: 'Compact square 2D sticker code' },
+  { value: 'pdf417',     label: 'PDF417',                      group: '2D Codes',           hint: 'Stacked 2D barcode for specs & labels' },
 ];
+
+export const RETAIL_GUARD_FORMATS = new Set(['ean13', 'ean8', 'upca', 'upce']);
+export const TWO_D_BARCODE_FORMATS = new Set(['qrcode', 'datamatrix', 'pdf417']);
+
+export const BARCODE_STYLES = [
+  { value: 'classic', label: 'Classic Retail' },
+  { value: 'modern',  label: 'Clean Modern' },
+  { value: 'minimal', label: 'Bars only' },
+];
+
+export function resolveBarcodeStyle(el) {
+  if (!el || TWO_D_BARCODE_FORMATS.has(el.format)) return 'minimal';
+  if (el.showText === false) return 'minimal';
+  if (el.barcodeStyle === 'classic' || el.barcodeStyle === 'modern' || el.barcodeStyle === 'minimal') {
+    return el.barcodeStyle;
+  }
+  return RETAIL_GUARD_FORMATS.has(el.format) ? 'classic' : 'modern';
+}
+
+export function normalizeBarcodeHex(color, fallback = '#000000') {
+  const s = String(color || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+  if (/^#[0-9a-f]{3}$/i.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toUpperCase();
+  }
+  return fallback;
+}
 
 export const IMAGE_SOURCES = [
   { value: 'brand-icon',        label: "Brand icon (product's brand)" },
@@ -52,6 +90,31 @@ export const IMAGE_SOURCES = [
   // 'asset:<path>' handled separately in the inspector — upload flow comes
   // in Phase 4 when we hook the existing asset import path through.
 ];
+
+export const OVERLAY_ELEMENT_PRESETS = [
+  { key: 'text',      label: 'Text',       type: 'text',    patch: { content: '{name}', x: 0.5, y: 0.08, anchor: 'tc' } },
+  { key: 'sku',       label: 'SKU',        type: 'text',    patch: { content: '{sku}', x: 0.04, y: 0.96, anchor: 'bl', font: { size: 42, weight: 'bold', color: '#FFFFFF' }, bg: { color: '#111111', opacity: 0.92, padding: 14, radius: 8 } } },
+  { key: 'price',     label: 'Price',      type: 'text',    patch: { content: '$' + '{price_retail}', x: 0.96, y: 0.96, anchor: 'br', font: { size: 52, weight: 'bold', color: '#FFFFFF' }, bg: { color: '#E11D48', opacity: 0.96, padding: 16, radius: 10 } } },
+  { key: 'logo',      label: 'Brand logo', type: 'image',   patch: { source: 'brand-icon', x: 0.04, y: 0.04, anchor: 'tl', width: 0.16, height: 0.16, opacity: 1 } },
+  { key: 'watermark', label: 'Watermark',  type: 'image',   patch: { source: 'brand-icon', x: 0.5, y: 0.5, anchor: 'c', width: 0.36, height: 0.36, opacity: 0.25, rotation: -20 } },
+  { key: 'image',     label: 'Image',      type: 'image',   patch: { source: 'brand-icon', x: 0.96, y: 0.04, anchor: 'tr', width: 0.16, height: 0.16, opacity: 1 } },
+  { key: 'barcode',   label: 'Barcode',    type: 'barcode', patch: { format: 'ean13', content: '{barcode}', barcodeStyle: 'classic', quietZone: 4, guardWhitespace: true, classicTextSize: 10, x: 0.96, y: 0.96, anchor: 'br', width: 0.28, height: 0.13 } },
+  { key: 'qrcode',    label: 'QR code',    type: 'barcode', patch: { format: 'qrcode', content: '{sku}', x: 0.96, y: 0.96, anchor: 'br', width: 0.16, height: 0.16, showText: false } },
+  { key: 'date',      label: 'Date',       type: 'text',    patch: { content: '{date_short}', x: 0.96, y: 0.04, anchor: 'tr', font: { size: 32, weight: 'normal', color: '#111111' }, bg: { color: '#FFFFFF', opacity: 0.85, padding: 10, radius: 6 } } },
+];
+
+export function createElementFromPreset(presetKey) {
+  const preset = OVERLAY_ELEMENT_PRESETS.find((p) => p.key === presetKey);
+  if (!preset) return defaultElement(presetKey);
+  const base = defaultElement(preset.type);
+  const patch = preset.patch || {};
+  return {
+    ...base,
+    ...patch,
+    ...(base.font || patch.font ? { font: { ...(base.font || {}), ...(patch.font || {}) } } : {}),
+    ...(base.bg || patch.bg ? { bg: { ...(base.bg || {}), ...(patch.bg || {}) } } : {}),
+  };
+}
 
 export function defaultElement(type) {
   const base = {
@@ -88,13 +151,25 @@ export function defaultElement(type) {
     return {
       ...base,
       x: 0.95, y: 0.95, anchor: 'br',
-      // Code128's natural rendered aspect is roughly 4:1 (bars + human-readable
-      // line); a 0.28 × 0.07 box gives that ratio without weird letterboxing.
-      // Was 0.28 × 0.10 in v0.10.0 — looked stretched-tall.
-      width: 0.28, height: 0.07,
-      content: '{sku}',
-      format: 'code128',
+      width: 0.28, height: 0.13,
+      content: '{barcode}',
+      format: 'ean13',
       showText: true,
+      barcodeStyle: 'classic',
+      barColor: '#000000',
+      textColor: '#000000',
+      transparentPlate: false,
+      quietZone: 4,
+      guardWhitespace: true,
+      classicTextSize: 10,
+      barHeightRatio: 0.76,
+      textFont: {
+        family: 'Inter, "Helvetica Neue", Arial, sans-serif',
+        size: null,
+        weight: '600',
+        letterSpacing: 1,
+        gap: 4,
+      },
       bg: { color: '#FFFFFF', opacity: 1, padding: 12, radius: 6 },
     };
   }

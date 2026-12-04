@@ -12,7 +12,7 @@ for (const [name, start, end, call] of blocks) test(`${name} cancels obsolete se
   for (const allowed of [false, true]) {
     let pending = 'A'; let editing = { id: 'A' }; let shown = false;
     const ctx = { useCallback: (fn) => fn, beforePanelChange: async () => allowed,
-      revealPanel: () => { shown = true; }, setCreateNonce() {},
+      revealPanel: () => { shown = true; }, setCreateNonce() {}, setEditingInitialTab() {},
       useAppStore: { getState: () => ({ clearPendingLibraryNav: () => { pending = null; } }) },
       setEditing: (next) => { editing = typeof next === 'function' ? next(editing) : next; } };
     vm.createContext(ctx);

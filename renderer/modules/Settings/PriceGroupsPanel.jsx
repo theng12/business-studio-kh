@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../../store/index.js';
-import { Button, Input } from '../../components/ui.jsx';
+import { Badge, Button, Input } from '../../components/ui.jsx';
+
+const BUILTIN_DEFAULTS = [
+  { key: 'retail', label: 'Retail' },
+  { key: 'wholesale', label: 'Wholesale' },
+];
+const RESERVED_KEYS = new Set(['retail', 'wholesale', 'retail-price', 'wholesale-price']);
+const SUGGESTED_TIERS = ['VIP', 'Special', 'Project', 'Contractor', 'Export'];
 
 /**
  * v0.1.55: named price groups for the active company.
@@ -16,11 +23,16 @@ import { Button, Input } from '../../components/ui.jsx';
  * Edits are local until committed (blur / Add / Remove) so typing a name does
  * not write a row per keystroke.
  */
-function slugKey(label, taken) {
-  const base = String(label ?? '')
+function normalizeKey(label) {
+  return String(label ?? '')
+    .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'group';
+    .replace(/^-+|-+$/g, '');
+}
+
+function slugKey(label, taken) {
+  const base = normalizeKey(label) || 'group';
   let key = base;
   let n = 2;
   while (taken.has(key)) { key = `${base}-${n}`; n += 1; }
@@ -67,13 +79,23 @@ export function PriceGroupsPanel() {
     }
   }
 
-  function addGroup() {
-    const label = draftLabel.trim();
+  function addGroup(customName) {
+    const label = String(customName ?? draftLabel).trim();
     if (!label) return;
-    const key = slugKey(label, new Set(rows.map((g) => g.key)));
+    const norm = normalizeKey(label);
+    if (RESERVED_KEYS.has(norm)) {
+      addToast('Retail and Wholesale are built-in defaults already on every product.', 'info');
+      return;
+    }
+    if (rows.some((g) => normalizeKey(g.label || g.key) === norm)) {
+      addToast(`Price group “${label}” already exists.`, 'info');
+      return;
+    }
+    const taken = new Set([...rows.map((g) => g.key), 'retail', 'wholesale']);
+    const key = slugKey(label, taken);
     const next = [...rows, { key, label }];
     setRows(next);
-    setDraftLabel('');
+    if (customName == null) setDraftLabel('');
     void persist(next, `Price group “${label}” added`);
   }
 
@@ -82,6 +104,14 @@ export function PriceGroupsPanel() {
   }
 
   function commitRename() {
+    for (const g of rows) {
+      const clean = String(g.label || '').trim();
+      if (!clean || RESERVED_KEYS.has(normalizeKey(clean))) {
+        addToast('Retail and Wholesale are built-in defaults — restored previous name.', 'info');
+        setRows(company.priceGroups ?? []);
+        return;
+      }
+    }
     void persist(rows, null);
   }
 
@@ -91,48 +121,69 @@ export function PriceGroupsPanel() {
     void persist(next, `Price group “${label}” removed`);
   }
 
+  const unusedSuggestions = SUGGESTED_TIERS.filter((name) => (
+    !rows.some((g) => normalizeKey(g.label || g.key) === normalizeKey(name))
+  ));
+
   return (
     <div className="price-groups">
       <p className="settings-note" role="note">
-        A price group is an extra price a product can carry — for example
-        {' '}<strong>Retail</strong>, <strong>Wholesale</strong> or <strong>Export</strong>.
-        Once a group exists here, every product gets an amount + currency row for it,
-        and you can pick the group when rendering a catalog or a social post.
+        <strong>Retail</strong> and <strong>Wholesale</strong> are built-in on every product.
+        Add custom price groups below — for example <strong>VIP</strong>, <strong>Special</strong>,
+        {' '}<strong>Project</strong>, or <strong>Contractor</strong> — to add extra amount + currency
+        rows on each product and pick them in catalogs or social posts.
       </p>
+
+      <ul className="price-groups__list">
+        {BUILTIN_DEFAULTS.map((g) => (
+          <li key={g.key} className="price-groups__row price-groups__row--builtin">
+            <span className="price-groups__builtin-label">{g.label}</span>
+            <Badge tone="neutral">Built-in</Badge>
+            <span className="price-groups__key" title="Built-in product price field">{g.key}</span>
+          </li>
+        ))}
+        {rows.map((g) => (
+          <li key={g.key} className="price-groups__row">
+            <Input
+              value={g.label}
+              aria-label={`Rename ${g.label}`}
+              onChange={(e) => renameGroup(g.key, e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            />
+            <span className="price-groups__key" title="Stored key — products reference this">{g.key}</span>
+            <Button variant="ghost" disabled={busy} onClick={() => removeGroup(g.key, g.label)}>Remove</Button>
+          </li>
+        ))}
+      </ul>
 
       {rows.length === 0 ? (
         <p className="setting-row__hint">
-          No price groups yet. Add one below — for example “Wholesale” or “Export”.
+          No custom tiers yet. Add one below — for example “VIP”, “Special”, “Project”, or “Contractor”.
         </p>
-      ) : (
-        <ul className="price-groups__list">
-          {rows.map((g) => (
-            <li key={g.key} className="price-groups__row">
-              <Input
-                value={g.label}
-                aria-label={`Rename ${g.label}`}
-                onChange={(e) => renameGroup(g.key, e.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-              />
-              <span className="price-groups__key" title="Stored key — products reference this">{g.key}</span>
-              <Button variant="ghost" disabled={busy} onClick={() => removeGroup(g.key, g.label)}>Remove</Button>
-            </li>
-          ))}
-        </ul>
-      )}
+      ) : null}
 
       <div className="price-groups__add">
         <Input
           value={draftLabel}
-          placeholder="New price group name (e.g. Export)"
+          placeholder="New custom price group (e.g. VIP, Contractor)"
           onChange={(e) => setDraftLabel(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addGroup(); } }}
         />
-        <Button variant="primary" disabled={busy || !draftLabel.trim()} onClick={addGroup}>
+        <Button variant="primary" disabled={busy || !draftLabel.trim()} onClick={() => addGroup()}>
           Add group
         </Button>
       </div>
+
+      {unusedSuggestions.length > 0 ? (
+        <div className="pg-suggestions__chips">
+          {unusedSuggestions.map((name) => (
+            <Button key={name} size="sm" disabled={busy} onClick={() => addGroup(name)}>
+              + {name}
+            </Button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

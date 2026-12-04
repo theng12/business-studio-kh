@@ -33,7 +33,7 @@ const SOURCE_KINDS = ['asset_acquire', 'asset_open', 'asset_depreciation', 'asse
   // Finance expenses (docs/FINANCE_PLAN.md): an expense journal and its
   // reversal both carry 'finance_expense' with sourceId = the expense id;
   // an account's dated opening balance carries 'finance_opening'.
-  'finance_expense', 'finance_opening'];
+  'finance_expense', 'finance_opening', 'manual'];
 // accum_disposal / accum_reval (A2): accumulated depreciation taken off on a
 // disposal or eliminated on a revaluation — kept apart from accum_dep so
 // "depreciation charged to date" stays a plain SUM of accum_dep.
@@ -42,7 +42,7 @@ const SOURCE_KINDS = ['asset_acquire', 'asset_open', 'asset_depreciation', 'asse
 const LINE_ROLES = ['cost', 'accum_dep', 'accum_disposal', 'accum_reval', 'dep_expense', 'dep_catch_up', 'gain', 'loss', 'clearing', 'equity', 'impairment', 'revaluation', 'reval_pl',
   // Finance: the category's expense line, the money-account line, and the
   // opening-equity side of a dated account opening balance.
-  'expense', 'money', 'opening_equity'];
+  'expense', 'money', 'opening_equity', 'manual'];
 
 /** §5.3 — the seeded chart. The accountant may renumber or rename; the app posts by system_key. */
 const SEED_ACCOUNTS = [
