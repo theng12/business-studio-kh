@@ -2,4 +2,8 @@
 
 Open tasks and known defects for this repository only; updated in the same commit whenever work starts, changes, or closes.
 
-- [ ] **Sparkle install-and-relaunch is not proven end to end** — 0.1.127 fixed the update check starting (it now waits for the hold listener and retries a refused hold 3× with 1 s/3 s backoff), and the order is proven in that release's gate; what is unexercised is the last step, where Sparkle installs and relaunches the host, because it terminates and relaunches with no arguments and would open the default data folder. Deferred by the owner on 2026-11-25 as non-blocking (*"none of this is a blocker"*), so it is accepted, not passed. Issue row `20261125-28`. **Next:** with the owner's go for one visible window, run it against a throwaway data folder and record the before/after versions and the relaunch line.
+No open work remains.
+
+## Closed
+
+- [x] **Sparkle install-and-relaunch is proven end to end (`20261125-28`, closed 2026-12-05)** — Executed isolated live Sparkle update from staged `0.1.131` (`PID=8782`) to published `0.1.132` against an isolated `--data-dir` scratch directory under `$HOME` temporary staging (`$PWD/.cache/tmp/sparkle-e2e`) with owner approval. Verified hold acquisition (`[khsparkle] hold taken; starting Sparkle`), update detection (`update found 0.1.132`), download, install (`kh-sparkle:state :: 1` -> `2`), process swap, and relaunch (`E2E_PASS: version=0.1.132 first_pid=8782 relaunched_pids=[9118]`).
