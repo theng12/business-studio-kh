@@ -21,10 +21,26 @@ function extractId(arg) {
 
 function register({ expose, emitCatalogChange }) {
   expose('ecommerce:getSettings', (companyId) => ecom.getSettings(companyId));
-  expose('ecommerce:saveSettings', (companyId, patch) => ecom.saveSettings(companyId, patch || {}));
-  expose('ecommerce:listOrders', (companyId, opts) => ecom.listOrders(companyId, opts || {}));
-  expose('ecommerce:createOrder', (companyId, input) => ecom.createOrder(companyId, input || {}));
-  expose('ecommerce:updateOrderStatus', (id, patch) => ecom.updateOrderStatus(id, patch || {}));
+  expose('ecommerce:saveSettings', (arg, legacyPatch) => {
+    const companyId = typeof arg === 'string' ? arg : arg?.companyId;
+    const patch = (typeof arg === 'string' ? legacyPatch : arg?.patch) || {};
+    return ecom.saveSettings(companyId, patch);
+  });
+  expose('ecommerce:listOrders', (arg, legacyOpts) => {
+    const companyId = typeof arg === 'string' ? arg : arg?.companyId;
+    const opts = (typeof arg === 'string' ? legacyOpts : arg?.opts) || {};
+    return ecom.listOrders(companyId, opts);
+  });
+  expose('ecommerce:createOrder', (arg, legacyInput) => {
+    const companyId = typeof arg === 'string' ? arg : arg?.companyId;
+    const input = (typeof arg === 'string' ? legacyInput : arg?.input) || {};
+    return ecom.createOrder(companyId, input);
+  });
+  expose('ecommerce:updateOrderStatus', (arg, legacyPatch) => {
+    const id = typeof arg === 'string' ? arg : arg?.id;
+    const patch = (typeof arg === 'string' ? legacyPatch : arg?.patch) || {};
+    return ecom.updateOrderStatus(id, patch);
+  });
   expose('ecommerce:convertOrderToInvoice', (orderId) => ecom.convertOrderToInvoice(orderId));
   expose('ecommerce:listLayouts', (arg) => {
     const companyId = typeof arg === 'string' ? arg : arg?.companyId;
@@ -80,7 +96,11 @@ function register({ expose, emitCatalogChange }) {
     }
     return res;
   });
-  expose('ecommerce:sendTelegramTest', (companyId, message) => ecom.sendTelegramTest(companyId, message));
+  expose('ecommerce:sendTelegramTest', (arg, legacyMessage) => {
+    const companyId = typeof arg === 'string' ? arg : arg?.companyId;
+    const message = typeof arg === 'string' ? legacyMessage : arg?.message;
+    return ecom.sendTelegramTest(companyId, message);
+  });
   expose('ecommerce:khqrPreview', async (opts = {}) => {
     const o = opts && typeof opts === 'object' ? opts : {};
     if (o.imagePath && typeof o.imagePath === 'string' && o.imagePath.trim()) {

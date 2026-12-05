@@ -26,7 +26,11 @@ function register({ expose, emitCatalogChange }) {
   expose('purchasingOps:deleteReturn', (id) => ops.deleteReturn(id));
 
   expose('purchasingOps:supplierStatements', (companyId) => ops.getSupplierStatements(companyId));
-  expose('purchasingOps:supplierLedger', (companyId, supplierId) => ops.getSupplierLedger(companyId, supplierId));
+  expose('purchasingOps:supplierLedger', (arg, legacySupplierId) => {
+    const companyId = typeof arg === 'string' ? arg : arg?.companyId;
+    const supplierId = typeof arg === 'string' ? legacySupplierId : arg?.supplierId;
+    return ops.getSupplierLedger(companyId, supplierId);
+  });
   expose('purchasingOps:recordSupplierPayment', (input) => {
     const res = ops.recordSupplierPayment(input);
     emitCatalogChange({ kind: 'purchaseOrder', action: 'update', companyId: input.companyId });

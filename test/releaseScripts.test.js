@@ -51,7 +51,7 @@ test('packaging signs with the shared KH identity through electron-builder, neve
   const updaterSh = fs.readFileSync(path.join(root, 'scripts', 'build-updater-dmg.sh'), 'utf8');
   assert.doesNotMatch(updaterSh, /codesign[^\n]*--deep[^\n]*--sign/);
   assert.doesNotMatch(updaterSh, /codesign --force[^\n]*"\$APP"/);
-  assert.ok(updaterSh.includes("grep -x 'Authority=KH Studio Local Signing'"),
+  assert.ok(updaterSh.includes('grep -x "Authority=${MEDIA_SIGNING_IDENTITY:-KH Studio Local Signing}"'),
     'an app that is not signed by the shared identity is refused');
 });
 

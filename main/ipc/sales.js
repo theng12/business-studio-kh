@@ -4,7 +4,11 @@
 const sales = require('../db/sales');
 
 function register({ expose, emitCatalogChange }) {
-  expose('sales:listDocs', (companyId, opts) => sales.listDocs(companyId, opts || {}));
+  expose('sales:listDocs', (arg, legacyOpts) => {
+    const companyId = typeof arg === 'string' ? arg : arg?.companyId;
+    const opts = (typeof arg === 'string' ? legacyOpts : arg?.opts) || {};
+    return sales.listDocs(companyId, opts);
+  });
   expose('sales:getDoc', (id) => sales.getDoc(id));
   expose('sales:createDoc', (input) => {
     const doc = sales.createDoc(input);
@@ -14,12 +18,16 @@ function register({ expose, emitCatalogChange }) {
     }
     return doc;
   });
-  expose('sales:updateDoc', (id, patch) => {
-    const doc = sales.updateDoc(id, patch || {});
+  expose('sales:updateDoc', (arg, legacyPatch) => {
+    const id = typeof arg === 'string' ? arg : arg?.id;
+    const patch = (typeof arg === 'string' ? legacyPatch : arg?.patch) || {};
+    const doc = sales.updateDoc(id, patch);
     emitCatalogChange({ kind: 'sales', action: 'update', id: doc.id, companyId: doc.companyId });
     return doc;
   });
-  expose('sales:convertDoc', (sourceId, targetDocType) => {
+  expose('sales:convertDoc', (arg, legacyTargetDocType) => {
+    const sourceId = typeof arg === 'string' ? arg : arg?.sourceId;
+    const targetDocType = typeof arg === 'string' ? legacyTargetDocType : arg?.targetDocType;
     const doc = sales.convertDoc(sourceId, targetDocType);
     emitCatalogChange({ kind: 'sales', action: 'create', id: doc.id, companyId: doc.companyId });
     return doc;

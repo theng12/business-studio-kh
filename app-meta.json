@@ -1,0 +1,11 @@
+{
+  "name": "Business Studio KH",
+  "bundle_id": "com.terranash.mediastudiokh",
+  "bundle_name": "Business Studio KH.app",
+  "type": "business",
+  "tagline": "Product library, ERP, labels, catalogs and channels in one workspace.",
+  "description": "Runs the day-to-day of your business: product library, image and overlay studio, brand-aware labels and catalogs, selling, purchasing, inventory, customers and loyalty, double-entry accounting, payroll, fuel, fixed assets, Bakong KHQR and Telegram. Works on one Mac or across several Macs sharing one database.",
+  "hold_url": "http://127.0.0.1:13181/api/maintenance/hold",
+  "hold_since": "0.1.110",
+  "kind": "app-dmg"
+}

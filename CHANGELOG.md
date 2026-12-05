@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.132 — 2026-12-05
+
+- FIX — Packed all 30 multi-argument ERP preload IPC calls (Selling, Purchasing Operations, Inventory, Customers & Loyalty, Reports, Accounting & VAT, and E-Commerce) into single-object payloads and updated their handlers and validators so filters, edits, state transitions, reversals, and Telegram test messages are never dropped over local IPC or client-mode RPC.
+- Internal — Added `app-meta.json` at the repo root for fleet catalog publishing (`kh-releases`), added `test/erpPreloadIpc.test.js` regression coverage, and respected `MEDIA_SIGNING_IDENTITY` in `scripts/build-updater-dmg.sh`.
+
 ## 0.1.131 — 2026-12-05
 
 - NEW — Full ERP suites for Selling (quotes, sales orders, invoices, returns, POS/kiosk checkout), Purchasing (suppliers, RFQs, purchase orders, goods receipts, supplier bills), Inventory (warehouses, stock movements, stocktakes, reorder points, landed cost), Customers & Loyalty (groups, ledger, loyalty tiers), and Double-Entry Accounting (chart of accounts, journal entries, fiscal periods, reconciliation, tax/P&L/balance-sheet reports), plus executive Overviews and consolidated sidebar navigation.
